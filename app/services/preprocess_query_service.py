@@ -2,6 +2,8 @@ import asyncio
 import re
 from typing import Dict, Any, Optional
 
+from app.utils.phone_utils import build_phone_extraction_rule
+
 
 class PreprocessQueryService:
     """专门处理用户问题预处理的服务。"""
@@ -277,7 +279,8 @@ JSON 必须且只能包含以下两个字段：
       - 例如：“限速产品”、“上网功能”、“优惠活动”、“具体业务”、“某业务”。
       - 这些词只作为上下文描述，**不**视为 product。
    - "time": 如“昨天”、“上周五”、“2024年3月”等时间表达。
-   - "phone": 用户手机号或固话（如15020868271、010-12345678），**注意：客服热线如10086不视为phone**。
+   - "phone": 用户号码，包含 11 位手机号（如15020868271）、固话（如010-12345678），以及 12 位区号号码（3 位区号 + 9 位数字，如531000716709）。**注意：客服热线如10086不视为phone**。
+__PHONE_RULE__
    - "location": 营业厅、城市、区域等地点描述。
    *注意：即使某类为空，也保留字段为 []。*
 
@@ -341,7 +344,15 @@ JSON 必须且只能包含以下两个字段：
 【示例5：通用名词不提取】
 输入："客户询问高清语音视频通话产品和上网功能"
 输出：{"cleaned_question": "客户询问某业务和上网功能", "extracted_info": {"product": ["高清语音视频通话产品"], "time": [], "phone": [], "location": []}}
-        """
+
+【示例6：12 位区号号码整体提取（关键）】
+输入："531000716709 客户咨询包月量"
+输出：{"cleaned_question": "客户咨询某业务", "extracted_info": {"product": [], "time": [], "phone": ["531000716709"], "location": []}}
+
+【示例7：11 位手机号与 12 位区号号码并存，按出现顺序整体提取】
+输入："15020868271 和 531000716709 分别查一下余额"
+输出：{"cleaned_question": "客户咨询某业务", "extracted_info": {"product": [], "time": [], "phone": ["15020868271", "531000716709"], "location": []}}
+        """.replace("__PHONE_RULE__", build_phone_extraction_rule())
 
         return await self.llm_client._invoke_json(
             system_prompt=system_prompt,

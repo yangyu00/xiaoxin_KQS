@@ -1,25 +1,13 @@
-import re
 from typing import Dict
 
 from loguru import logger
 
 from app.core.config import config
 from app.core.dependencies import preprocess_service
+from app.utils.phone_utils import extract_first_phone, is_valid_phone
 from app.utils.redis_client import redis_client
 from app.utils.tracked_node import tracked_node
 from app.workflow.state import GraphState
-
-
-def is_valid_phone(phone: str) -> bool:
-    """校验是否为合规的11位中国大陆手机号"""
-    pattern = re.compile(r"^1[3-9]\d{9}$")
-    return bool(pattern.match(phone))
-
-
-def extract_first_phone(text: str) -> str | None:
-    """提取文本中第一次出现的11位手机号，没找到返回 None"""
-    match = re.search(r"1[3-9]\d{9}", text)
-    return match.group() if match else ""
 
 
 @tracked_node(
@@ -67,7 +55,8 @@ async def preprocess_query(state: GraphState) -> Dict:
             minimal_question = result.get("minimal_question", "")
             cleaned_question = result.get("cleaned_question", "")
 
-        # 3. 如果提取到了手机号且存在 session_id，更新 Redis 映射
+        # 3. 号码入缓存：优先用大模型抽取结果（已兼容 11 位 / 12 位），
+        #    同时保留从原始问题文本兜底正则提取的号码，避免模型漏抽 12 位区号号码。
         session_id = state.get("session_id")
         phone_list = extracted_info.get("phone", [])
 
@@ -87,18 +76,21 @@ async def preprocess_query(state: GraphState) -> Dict:
             extracted_info["phone"] = []
             phone_list = []
 
-            # 4. 如果未提取到手机号，但存在 session_id，尝试从 Redis 获取 cached_phone
+        # 4. 本轮模型结果无号码时：优先保留问题文本兜底提取的号码，再回退 Redis 历史映射
         if session_id and not phone_list:
             try:
-                cached_phone = await redis_client.get(session_id)
-                if cached_phone:
-                    logger.info(f"本轮未提取到手机号，从 Redis 命中 session_id={session_id} 的手机号: {cached_phone}")
-                    # 将获取到的手机号填回 extracted_info
+                redis_phone = await redis_client.get(session_id)
+                if redis_phone:
+                    cached_phone = redis_phone
+                    logger.info(f"本轮未抽到号码，从 Redis 命中 session_id={session_id} 的号码: {cached_phone}")
+                    extracted_info["phone"] = [cached_phone]
+                elif cached_phone:
+                    logger.info(f"本轮从问题文本兜底提取到号码: {cached_phone}")
                     extracted_info["phone"] = [cached_phone]
                 else:
-                    logger.warning(f"本轮未提取到手机号，且 Redis 中未找到 session_id={session_id} 的映射")
+                    logger.warning(f"本轮未提取到号码，且 Redis 中未找到 session_id={session_id} 的映射")
             except Exception as e:
-                logger.error(f"从 Redis 获取 session_id={session_id} 的手机号失败: {str(e)}")
+                logger.error(f"从 Redis 获取 session_id={session_id} 的号码失败: {str(e)}")
 
         return {
             "original_question": original_question,
