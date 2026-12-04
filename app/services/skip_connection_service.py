@@ -136,7 +136,8 @@ class SkipConnectionService:
               ],
               "location": [],
               "errinfo": "",
-              "prodid": ""
+              "prodid": "",
+              "prodname": ""
             },
             "cached_phone": "19862023503"
           },
@@ -319,7 +320,8 @@ class SkipConnectionService:
               "endtime": "",
               "time_jf": "",
               "prodid": "",
-              "errinfo": ""
+              "errinfo": "",
+              "prodname": ""
             },
             "nk_query_parameter": {
               "TELNUM": "19862023503",

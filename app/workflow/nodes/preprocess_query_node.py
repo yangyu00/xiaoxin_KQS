@@ -35,10 +35,12 @@ async def preprocess_query(state: GraphState) -> Dict:
 
         err_info = await preprocess_service.extract_err_info(state["original_question"], state["additional_info"])
         inv_id = await preprocess_service.extract_inv_id(state["original_question"], state["additional_info"])
+        prodname = await preprocess_service.extract_prodname(state["original_question"], state["additional_info"])
         result = await preprocess_service.get_prodid(state["original_question"], state["additional_info"])
 
         extracted_info["errinfo"] = err_info
         extracted_info["inv_id"] = inv_id
+        extracted_info["prodname"] = prodname
         extracted_info["prodid"] = result["prodid"]
 
         # 2. 判断附件信息是否为报错信息，若是报错信息，则用附件内容替换原始问题
@@ -55,50 +57,42 @@ async def preprocess_query(state: GraphState) -> Dict:
             minimal_question = result.get("minimal_question", "")
             cleaned_question = result.get("cleaned_question", "")
 
-        # 3. 号码口径统一：模型抽取结果优先，原始问题正则兜底保底；
-        #    session_id 只决定"是否读写 Redis 历史映射"，不决定本轮能否使用号码。
+        # 3. 号码入缓存：优先用大模型抽取结果（已兼容 11 位 / 12 位），
+        #    同时保留从原始问题文本兜底正则提取的号码，避免模型漏抽 12 位区号号码。
         session_id = state.get("session_id")
         phone_list = extracted_info.get("phone", [])
-        if not isinstance(phone_list, list):
-            phone_list = [phone_list] if phone_list else []
 
-        # 文本兜底先算出来，保证模型漏抽 12 位区号号码时仍可用
-        text_phone = extract_first_phone(original_question)
-        cached_phone = text_phone
+        cached_phone = extract_first_phone(original_question)
 
-        # 模型结果合法时优先覆盖文本兜底值（不再因 session_id 缺失被清空）
-        for one_phone in phone_list:
-            if is_valid_phone(one_phone):
-                cached_phone = one_phone
-                break
+        if session_id and phone_list:
+            for one_phone in phone_list:
+                if is_valid_phone(one_phone):
+                    cached_phone = one_phone
+                    break
 
-        # 4. 本轮文本与模型都没给号码时，才回退 Redis 历史映射（仅 session_id 存在时）
-        phone_from_redis = False
-        if not cached_phone and session_id:
-            try:
-                redis_phone = await redis_client.get(session_id)
-                if redis_phone and is_valid_phone(str(redis_phone)):
-                    cached_phone = str(redis_phone)
-                    phone_from_redis = True
-                    logger.info(f"本轮未抽到号码，从 Redis 命中 session_id={session_id} 的号码: {cached_phone}")
-            except Exception as e:
-                logger.error(f"从 Redis 获取 session_id={session_id} 的号码失败: {str(e)}")
+            if cached_phone:
+                await redis_client.set(session_id, cached_phone)
+                logger.info(f"已更新 Redis 映射：session_id={session_id}, phone={cached_phone}")
 
-        # 5. 无论有没有 session_id，都把最终号码回写到 extracted_info，
-        #    供 info_query / 下游节点统一取用；有 session_id、号码非空且不是刚从 Redis 读出时才落 Redis。
-        if cached_phone:
-            extracted_info["phone"] = [cached_phone]
-            if session_id and not phone_from_redis:
-                try:
-                    await redis_client.set(session_id, cached_phone)
-                    logger.info(f"已更新 Redis 映射：session_id={session_id}, phone={cached_phone}")
-                except Exception as e:
-                    logger.error(f"更新 Redis 映射失败: {str(e)}")
-            elif text_phone:
-                logger.info(f"本轮从问题文本兜底提取到号码（无 session_id，不写 Redis）: {cached_phone}")
         else:
             extracted_info["phone"] = []
-            logger.warning("本轮未提取到号码，且无可用 Redis 历史映射")
+            phone_list = []
+
+        # 4. 本轮模型结果无号码时：优先保留问题文本兜底提取的号码，再回退 Redis 历史映射
+        if session_id and not phone_list:
+            try:
+                redis_phone = await redis_client.get(session_id)
+                if redis_phone:
+                    cached_phone = redis_phone
+                    logger.info(f"本轮未抽到号码，从 Redis 命中 session_id={session_id} 的号码: {cached_phone}")
+                    extracted_info["phone"] = [cached_phone]
+                elif cached_phone:
+                    logger.info(f"本轮从问题文本兜底提取到号码: {cached_phone}")
+                    extracted_info["phone"] = [cached_phone]
+                else:
+                    logger.warning(f"本轮未提取到号码，且 Redis 中未找到 session_id={session_id} 的映射")
+            except Exception as e:
+                logger.error(f"从 Redis 获取 session_id={session_id} 的号码失败: {str(e)}")
 
         return {
             "original_question": original_question,

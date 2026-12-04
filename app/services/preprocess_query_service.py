@@ -50,6 +50,19 @@ class PreprocessQueryService:
             return match.group(1)
         return ""
 
+    async def extract_prodname(self, original_question: str, additional_info: Optional[str]) -> str:
+        """
+        提取产品名称：取句子中所有方括号 [] 内容里「包含中文」的最后一项。
+        末尾的纯英文/数字追踪码（如 [ms-6kn9v]）不含中文，会被自动排除。
+        """
+        all_text = str(original_question) + "。" + str(additional_info)
+        # 逐个取出 [] 内的内容（不含方括号本身），不跨括号匹配
+        bracket_contents = re.findall(r'\[([^\[\]]*)\]', all_text)
+        chinese_pattern = re.compile(r'[\u4e00-\u9fff]')
+        candidates = [content.strip() for content in bracket_contents
+                      if chinese_pattern.search(content)]
+        return candidates[-1] if candidates else ""
+
     async def get_prodid(self, original_question: str, additional_info: Optional[str]) -> Dict[str, Any]:
         all_text = str(original_question) + "\n\n" + str(additional_info)
         sys_prompt = """
