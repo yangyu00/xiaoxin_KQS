@@ -1,0 +1,74 @@
+# 文件级搬迁清单
+# 格式：原始包体路径 -> 交付物路径
+# 来源：codeload.github.com/yangyu00/xiaoxin_KQS/tar.gz/refs/heads/master
+
+app/__init__.py -> app/__init__.py
+app/core/__init__.py -> app/core/__init__.py
+app/core/general_knowledge.py -> app/resources/general_knowledge.py
+app/services/__init__.py -> app/services/__init__.py
+app/services/answer_generation_service.py -> app/services/answer_generation.py
+app/services/attachment_data_extract_service.py -> app/services/attachment_data_extraction.py
+app/services/attachment_judge_service.py -> app/services/attachment_judge.py
+app/services/base_llm_service.py -> app/services/base_llm.py
+app/services/candidate_add_service.py -> app/services/candidate_add.py
+app/services/candidate_selection_service.py -> app/services/candidate_selection.py
+app/services/get_similar_qa_service.py -> app/services/get_similar_qa.py
+app/services/info_query_service.py -> app/services/info_query.py
+app/services/multiAPI_service.py -> app/services/multi_api.py
+app/services/preprocess_query_service.py -> app/services/preprocess_query.py
+app/services/qa_matching_service.py -> app/services/qa_matching.py
+app/services/rag_service.py -> app/services/rag.py（数据模型移至 app/domain/models.py）
+app/services/redirection_service.py -> app/services/redirection.py
+app/services/retrieved_add_service.py -> app/services/retrieved_add.py
+app/services/rule_match_service.py -> app/services/rule_match.py
+app/services/skip_connection_service.py -> app/services/skip_connection.py
+app/services/stuff_matched_qa_service.py -> app/services/stuff_matched_qa.py
+app/services/troubleshoot_service.py -> app/services/troubleshoot.py
+app/utils/__init__.py -> app/infrastructure/__init__.py
+app/utils/file_tools.py -> app/infrastructure/file_tools.py
+app/utils/gbase.py -> app/infrastructure/gbase.py（重写，凭据改注入）
+app/utils/get_api_code_extend.py -> app/infrastructure/api_code_extend.py
+app/utils/get_history_log.py -> app/infrastructure/history_log.py
+app/utils/get_keywords_and_maps.py -> app/infrastructure/keywords.py
+app/utils/minio_tools.py -> app/infrastructure/minio_client.py
+app/utils/phone_utils.py -> app/infrastructure/phone.py
+app/utils/redis_client.py -> app/infrastructure/redis_client.py
+app/utils/nengkai/__init__.py -> app/infrastructure/nengkai/__init__.py
+app/utils/nengkai/get_balance_data.py -> app/infrastructure/nengkai/balance.py
+app/utils/nengkai/get_baoyuefei_data.py -> app/infrastructure/nengkai/baoyuefei.py
+app/workflow/__init__.py -> app/workflow/__init__.py
+
+# ── 由重写文件替代（逻辑保留，结构重写）──────────────────────
+app/main.py -> app/main.py + app/api/{routes,schemas}.py
+app/core/config.py -> app/core/settings.py
+app/core/dependencies.py -> app/core/context.py
+app/core/llm_clients.py -> （并入 app/core/context.py）
+app/models/__init__.py -> （删除：空包）
+app/models/schemas.py -> （删除：死代码，模型并入 app/domain/models.py）
+app/workflow/state.py -> app/domain/state.py（新增 initial_state 工厂）
+app/workflow/graph.py -> app/workflow/{graph,routing,nodes,handlers}.py
+app/workflow/nodes/*.py（15 个）-> app/workflow/handlers.py + app/workflow/nodes.py
+app/utils/tracked_node.py -> app/workflow/tracking.py
+
+# ── 测试脚本（首次迁移后二次规整）────────────────────────────
+my_test_unit/ask_test.py -> tests/manual/ask_smoke.py
+my_test_unit/get_similar_qa_test.py -> tests/manual/get_similar_qa_smoke.py
+my_test_unit/look_data.py -> tests/manual/look_data.py
+my_test_unit/phone_extraction_test.py -> tests/test_phone_extraction.py（改写为 pytest 用例）
+my_test_unit/rule_match_test.py -> tests/manual/rule_match_smoke.py
+my_test_unit/connectivity_test/llm_test.py -> tests/manual/llm_connectivity.py
+my_test_unit/connectivity_test/sql_api_test.py -> tests/manual/sql_api_connectivity.py
+# 需外部服务的脚本统一放入 tests/manual/，由 pytest 的 norecursedirs 排除。
+
+# ── 删除 / 保留 ──────────────────────────────────────────────
+.env -> 保留：32 个原键值一字未改，另补齐 13 个原硬编码/默认值参数（共 45 键）
+.idea/（10 个 IDE 配置文件）-> 删除
+
+# ── 新增（原仓库无对应文件）──────────────────────────────────
+# .env.example, .gitignore, pyproject.toml, README.md
+# .env 中的 13 个回填键（原值硬编码于 gbase.py / config.py，代码里已移除）
+# app/core/{logging,messages}.py, app/domain/models.py
+# app/infrastructure/http.py, app/api/{__init__,routes,schemas}.py
+# app/workflow/{nodes,handlers,tracking,routing}.py
+# tests/conftest.py, tests/test_{state,settings,messages,workflow}.py
+# docs/{ARCHITECTURE,REFACTORING}.md

@@ -1,0 +1,30 @@
+# 本地内网部署：.env 随仓库交付，仅忽略本机个人覆盖文件
+.env.local
+.env.*.local
+
+# 密钥文件（若有独立证书/私钥）
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# 运行产物
+logs/
+*.log
+
+# IDE（原仓库误提交的 .idea/ 已移除）
+.idea/
+.vscode/
+.DS_Store
