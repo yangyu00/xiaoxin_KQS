@@ -7,6 +7,7 @@ from app.core.config import config
 from app.utils.nengkai.get_baoyuefei_data import get_subsid_by_tel, get_baoyuefei_data
 from app.utils.nengkai.get_balance_data import get_balance_data
 from app.utils.redis_client import redis_client
+from app.utils.phone_utils import extract_first_phone
 
 
 class InfoQueryService:
@@ -25,10 +26,9 @@ class InfoQueryService:
                              region_num: Optional[str], start_time: Optional[str],
                              end_time: Optional[str], time_jf: Optional[str],
                              prodid: Optional[str], errinfo: Optional[str],
-                             inv_id: Optional[str], cycle: Optional[str],
-                             prodname: Optional[str]) -> str:
+                             inv_id: Optional[str], cycle: Optional[str]) -> str:
         """生成缓存键"""
-        params = f"{api_code}:{phone or ''}:{region_num or ''}:{start_time or ''}:{end_time or ''}:{time_jf or ''}:{prodid or ''}:{errinfo or ''}:{inv_id or ''}:{cycle or ''}:{prodname or ''}"
+        params = f"{api_code}:{phone or ''}:{region_num or ''}:{start_time or ''}:{end_time or ''}:{time_jf or ''}:{prodid or ''}:{errinfo or ''}:{inv_id or ''}:{cycle or ''}"
         return f"info_query:{params}"
 
     async def _process_yesy_zjyebd(self, result: Dict[str, Any]) -> Dict[str, Any]:
@@ -126,7 +126,6 @@ class InfoQueryService:
                        errinfo: Optional[str],
                        inv_id: Optional[str],
                        cycle: Optional[str],
-                       prodname: Optional[str],
                        staff_no: str = "00000000") -> Dict[str, Any]:
         """
         调用用户信息查询接口。
@@ -140,7 +139,6 @@ class InfoQueryService:
             end_time: 查询截至时间
             time_jf: 查询缴费时间
             prodid: 产品ID编码
-            prodname: 产品名称（报错文案中含中文的最后一个方括号内容）
             errinfo: 自定义错误信息
             inv_id: 资源序号
             cycle: 账期日期 YYYYMMDD
@@ -154,7 +152,7 @@ class InfoQueryService:
         """
         # === 1. 查询前：尝试从 Redis 获取缓存 ===
         cache_key = await self._get_cache_key(api_code, phone, region_num, start_time, end_time, time_jf,
-                                              prodid, errinfo, inv_id, cycle, prodname)
+                                              prodid, errinfo, inv_id, cycle)
 
         try:
             cached_result = await redis_client.get(cache_key)
@@ -178,7 +176,6 @@ class InfoQueryService:
                 "endtime": end_time,
                 "time_jf": time_jf,
                 "prodid": prodid,
-                "prodname": prodname,
                 "errinfo": errinfo,
                 "inv_id": inv_id,
                 "cycle": cycle
@@ -458,12 +455,27 @@ class InfoQueryService:
             create_time: Optional[str],
             user_id: Optional[str],
             session_id: Optional[str],
-    ) -> Tuple[List[Dict], Dict, Dict, str]:
+            cached_phone: Optional[str] = None,
+    ) -> Tuple[List[Dict], Dict, Dict, Optional[str]]:
         """
         批量为 QA 条目注入 ref_info 字段。
-        手机号从 extracted_info 字典中提取。
+        号码口径统一：优先用 preprocess 节点传来的 cached_phone（模型抽取 / 文本正则兜底 / Redis 历史），
+        缺失时依次回退 extracted_info.phone、原始问题正则兜底；后续所有查询参数共用该值。
         """
-        cached_phone = self._extract_phone(extracted_info)
+        extracted_info = extracted_info or {}
+
+        # 1) 节点透传的兜底号码 > extracted_info.phone > 原始问题正则兜底
+        state_phone = cached_phone.strip() if isinstance(cached_phone, str) else cached_phone
+        if not state_phone:
+            state_phone = self._extract_phone(extracted_info)
+        if not state_phone:
+            state_phone = extract_first_phone(original_question) or None
+        cached_phone = state_phone
+
+        # 2) 回写 extracted_info.phone，保证任何下游再读该字段时口径一致
+        if cached_phone:
+            extracted_info["phone"] = [cached_phone]
+
         time_info = await self._parse_time_range(original_question, extracted_info, create_time)
         retrieved_map = self._build_retrieved_map(retrieved_qa)
 
@@ -507,7 +519,6 @@ class InfoQueryService:
             "time_tj": time_info.get("time_tj", ""),
             "time_jf": time_info.get("time_jf", ""),
             "prodid": extracted_info.get("prodid", ""),
-            "prodname": extracted_info.get("prodname", ""),
             "errinfo": extracted_info.get("errinfo", ""),
             "inv_id": extracted_info.get("inv_id", ""),
             "cycle": cycle,
@@ -584,7 +595,6 @@ class InfoQueryService:
                         prodid=extracted_info.get("prodid", ""),
                         errinfo=extracted_info.get("errinfo", ""),
                         inv_id=extracted_info.get("inv_id", ""),
-                        prodname=extracted_info.get("prodname", ""),
                         cycle=cycle
                     )
                 )
@@ -628,7 +638,10 @@ class InfoQueryService:
             ref_info = api_results.get(api_code) if api_code is not None else "该问题无需查询用户信息"
             enriched.append({**item, "ref_info": ref_info, "api_code": api_code})
 
-        await redis_client.set(session_id, cached_phone)
+        # 只有 session_id 与号码都存在时才写 Redis 历史映射；
+        # 无 session_id 不影响本轮使用，也不把 None / 空串写成缓存值。
+        if session_id and cached_phone:
+            await redis_client.set(session_id, cached_phone)
 
         return enriched, zc_query_parameter, nk_query_parameter, cached_phone
 
