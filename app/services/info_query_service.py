@@ -7,6 +7,7 @@ from app.core.config import config
 from app.utils.nengkai.get_baoyuefei_data import get_subsid_by_tel, get_baoyuefei_data
 from app.utils.nengkai.get_balance_data import get_balance_data
 from app.utils.redis_client import redis_client
+from app.utils.phone_utils import extract_first_phone
 
 
 class InfoQueryService:
@@ -454,12 +455,27 @@ class InfoQueryService:
             create_time: Optional[str],
             user_id: Optional[str],
             session_id: Optional[str],
-    ) -> Tuple[List[Dict], Dict, Dict, str]:
+            cached_phone: Optional[str] = None,
+    ) -> Tuple[List[Dict], Dict, Dict, Optional[str]]:
         """
         批量为 QA 条目注入 ref_info 字段。
-        手机号从 extracted_info 字典中提取。
+        号码口径统一：优先用 preprocess 节点传来的 cached_phone（模型抽取 / 文本正则兜底 / Redis 历史），
+        缺失时依次回退 extracted_info.phone、原始问题正则兜底；后续所有查询参数共用该值。
         """
-        cached_phone = self._extract_phone(extracted_info)
+        extracted_info = extracted_info or {}
+
+        # 1) 节点透传的兜底号码 > extracted_info.phone > 原始问题正则兜底
+        state_phone = cached_phone.strip() if isinstance(cached_phone, str) else cached_phone
+        if not state_phone:
+            state_phone = self._extract_phone(extracted_info)
+        if not state_phone:
+            state_phone = extract_first_phone(original_question) or None
+        cached_phone = state_phone
+
+        # 2) 回写 extracted_info.phone，保证任何下游再读该字段时口径一致
+        if cached_phone:
+            extracted_info["phone"] = [cached_phone]
+
         time_info = await self._parse_time_range(original_question, extracted_info, create_time)
         retrieved_map = self._build_retrieved_map(retrieved_qa)
 
@@ -622,7 +638,10 @@ class InfoQueryService:
             ref_info = api_results.get(api_code) if api_code is not None else "该问题无需查询用户信息"
             enriched.append({**item, "ref_info": ref_info, "api_code": api_code})
 
-        await redis_client.set(session_id, cached_phone)
+        # 只有 session_id 与号码都存在时才写 Redis 历史映射；
+        # 无 session_id 不影响本轮使用，也不把 None / 空串写成缓存值。
+        if session_id and cached_phone:
+            await redis_client.set(session_id, cached_phone)
 
         return enriched, zc_query_parameter, nk_query_parameter, cached_phone
 

@@ -15,7 +15,12 @@ from typing import Dict, Any
 )
 async def info_query(state: GraphState) -> Dict[str, Any]:
     original_question = state.get("original_question")
-    extracted_info = state.get("extracted_info")
+    # 取一份副本，避免直接改动 state 中被引用的对象
+    extracted_info = dict(state.get("extracted_info") or {})
+    # preprocess 的正则兜底号码就存在 state.cached_phone，必须透传给查询服务
+    cached_phone = (state.get("cached_phone") or "").strip()
+    if cached_phone:
+        extracted_info["phone"] = [cached_phone]
     retrieved_qa = state.get("retrieved_qa") or []
     matched_qa = state.get("matched_qa")
     region_num = state.get("region_num")
@@ -23,7 +28,7 @@ async def info_query(state: GraphState) -> Dict[str, Any]:
     session_id = state.get("session_id")
     create_time = state.get("create_time")
     try:
-        updated, zc_query_parameter, nk_query_parameter, cached_phone = await info_query_service.enrich_qa_with_info(
+        updated, zc_query_parameter, nk_query_parameter, resolved_phone = await info_query_service.enrich_qa_with_info(
             original_question=original_question,
             qa_list=matched_qa,
             index_key="matched_index",
@@ -32,12 +37,16 @@ async def info_query(state: GraphState) -> Dict[str, Any]:
             region_num=region_num,
             user_id=user_id,
             session_id=session_id,
-            create_time=create_time
+            create_time=create_time,
+            cached_phone=cached_phone
         )
+        if resolved_phone:
+            extracted_info["phone"] = [resolved_phone]
         return {"matched_qa": updated,
                 "zc_query_parameter": zc_query_parameter,
                 "nk_query_parameter": nk_query_parameter,
-                "cached_phone": cached_phone,
+                "cached_phone": resolved_phone,
+                "extracted_info": extracted_info,
                 "after_info_query": True,
                 "error": None}
 
