@@ -25,10 +25,11 @@ class InfoQueryService:
     async def _get_cache_key(api_code: str, phone: Optional[str],
                              region_num: Optional[str], start_time: Optional[str],
                              end_time: Optional[str], time_jf: Optional[str],
-                             prodid: Optional[str], errinfo: Optional[str],
-                             inv_id: Optional[str], cycle: Optional[str]) -> str:
+                             prodid: Optional[str], prodname: Optional[str],
+                             errinfo: Optional[str], inv_id: Optional[str],
+                             cycle: Optional[str]) -> str:
         """生成缓存键"""
-        params = f"{api_code}:{phone or ''}:{region_num or ''}:{start_time or ''}:{end_time or ''}:{time_jf or ''}:{prodid or ''}:{errinfo or ''}:{inv_id or ''}:{cycle or ''}"
+        params = f"{api_code}:{phone or ''}:{region_num or ''}:{start_time or ''}:{end_time or ''}:{time_jf or ''}:{prodid or ''}:{prodname or ''}:{errinfo or ''}:{inv_id or ''}:{cycle or ''}"
         return f"info_query:{params}"
 
     async def _process_yesy_zjyebd(self, result: Dict[str, Any]) -> Dict[str, Any]:
@@ -123,6 +124,7 @@ class InfoQueryService:
                        end_time: Optional[str],
                        time_jf: Optional[str],
                        prodid: Optional[str],
+                       prodname: Optional[str],
                        errinfo: Optional[str],
                        inv_id: Optional[str],
                        cycle: Optional[str],
@@ -139,6 +141,7 @@ class InfoQueryService:
             end_time: 查询截至时间
             time_jf: 查询缴费时间
             prodid: 产品ID编码
+            prodname: 产品名称（取方括号内容中含中文的最后一项）
             errinfo: 自定义错误信息
             inv_id: 资源序号
             cycle: 账期日期 YYYYMMDD
@@ -152,7 +155,7 @@ class InfoQueryService:
         """
         # === 1. 查询前：尝试从 Redis 获取缓存 ===
         cache_key = await self._get_cache_key(api_code, phone, region_num, start_time, end_time, time_jf,
-                                              prodid, errinfo, inv_id, cycle)
+                                              prodid, prodname, errinfo, inv_id, cycle)
 
         try:
             cached_result = await redis_client.get(cache_key)
@@ -176,6 +179,7 @@ class InfoQueryService:
                 "endtime": end_time,
                 "time_jf": time_jf,
                 "prodid": prodid,
+                "prodname": prodname,
                 "errinfo": errinfo,
                 "inv_id": inv_id,
                 "cycle": cycle
@@ -519,6 +523,7 @@ class InfoQueryService:
             "time_tj": time_info.get("time_tj", ""),
             "time_jf": time_info.get("time_jf", ""),
             "prodid": extracted_info.get("prodid", ""),
+            "prodname": extracted_info.get("prodname", ""),
             "errinfo": extracted_info.get("errinfo", ""),
             "inv_id": extracted_info.get("inv_id", ""),
             "cycle": cycle,
@@ -593,6 +598,7 @@ class InfoQueryService:
                         end_time=time_info.get("endtime", ""),
                         time_jf=time_info.get("time_jf", ""),
                         prodid=extracted_info.get("prodid", ""),
+                        prodname=extracted_info.get("prodname", ""),
                         errinfo=extracted_info.get("errinfo", ""),
                         inv_id=extracted_info.get("inv_id", ""),
                         cycle=cycle

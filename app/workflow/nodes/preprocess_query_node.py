@@ -35,10 +35,12 @@ async def preprocess_query(state: GraphState) -> Dict:
 
         err_info = await preprocess_service.extract_err_info(state["original_question"], state["additional_info"])
         inv_id = await preprocess_service.extract_inv_id(state["original_question"], state["additional_info"])
+        prodname = await preprocess_service.extract_prodname(state["original_question"], state["additional_info"])
         result = await preprocess_service.get_prodid(state["original_question"], state["additional_info"])
 
         extracted_info["errinfo"] = err_info
         extracted_info["inv_id"] = inv_id
+        extracted_info["prodname"] = prodname
         extracted_info["prodid"] = result["prodid"]
 
         # 2. 判断附件信息是否为报错信息，若是报错信息，则用附件内容替换原始问题
