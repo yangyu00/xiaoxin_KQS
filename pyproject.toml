@@ -1,7 +1,7 @@
 [project]
 name = "xiaoxin-kqs"
 version = "2.0.0"
-description = "智能知识问答系统（FastAPI + LangGraph），重构版"
+description = "智能知识问答系统（FastAPI + LangGraph）"
 requires-python = ">=3.11"
 readme = "README.md"
 
