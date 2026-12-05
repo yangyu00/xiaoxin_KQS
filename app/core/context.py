@@ -10,7 +10,7 @@ import httpx
 from loguru import logger
 
 from app.core.settings import Settings, settings
-from app.infrastructure.gbase import GBasePool
+from app.data_acquisition.party_interfaces.gbase import GBasePool
 from app.infrastructure.http import create_async_client
 from app.infrastructure.redis_client import RedisClient, redis_client
 from app.services.answer_generation import AnswerGenerationService
@@ -19,13 +19,13 @@ from app.services.attachment_judge import AttachmentJudgeService
 from app.services.base_llm import BaseLLMService
 from app.services.candidate_selection import CandidateSelectionService
 from app.services.get_similar_qa import GetSimilarQAService
-from app.services.info_query import InfoQueryService
+from app.data_acquisition.party_interfaces.info_query import InfoQueryService
 from app.services.multi_api import MultiAPIService
 from app.services.preprocess_query import PreprocessQueryService
 from app.services.qa_matching import QAMatchingService
-from app.services.rag import RAGService
+from app.data_acquisition.vector_retrieval.client import RAGService
 from app.services.redirection import RedirectionService
-from app.services.retrieved_add import RetrievedAddService
+from app.data_acquisition.vector_retrieval.retrieved_add import RetrievedAddService
 from app.services.rule_match import RuleMatchService
 from app.services.skip_connection import SkipConnectionService
 from app.services.stuff_matched_qa import StuffMatchedQAService

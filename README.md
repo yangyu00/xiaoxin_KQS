@@ -6,7 +6,7 @@
 
 本仓库是一个「检索 + 匹配 + 业务数据查询 + 流式生成」的客服问答后端：接收自然语言问题（可带附件、历史会话 ID、区域编号），经 LangGraph 状态机编排后，返回供前台客服人员直接使用的回复（`app/services/answer_generation.py` 的系统提示词明确要求「供前台客服人员直接使用」）。仓库不含前端页面、向量检索服务本体、LLM 服务与业务数据库，这些均为通过 `*_URL` 与凭据键指向的外部上游。
 
-一次请求的端到端链路：`app/api/routes.py` 把请求体转成 `initial_state()` 构造的 `GraphState`（33 个键，`total=False`，见 `app/domain/state.py`）；`app/workflow/graph.py` 在 `lifespan` 中把 15 个 `NodeSpec`、9 条条件边与 6 条静态边编译成 `CompiledStateGraph`，入口节点为 `skip_connection`；每个节点由 `app/workflow/handlers.py` 描述「算什么」，由 `make_node` 统一处理计时、`logs` / `messages` 事件与异常兜底；业务算法落在 `app/services/`，外部连接落在 `app/infrastructure/`。`/ask` 以 `text/event-stream` 逐节点推送事件并以 `data: [DONE]` 结束，`/getSimilarQA` 从 `get_similar_qa` 事件取回结果后返回 `SearchResponseData` JSON，`/health` 只返回健康状态。
+一次请求的端到端链路：`app/api/routes.py` 把请求体转成 `initial_state()` 构造的 `GraphState`（33 个键，`total=False`，见 `app/domain/state.py`）；`app/workflow/graph.py` 在 `lifespan` 中把 15 个 `NodeSpec`、9 条条件边与 6 条静态边编译成 `CompiledStateGraph`，入口节点为 `skip_connection`；每个节点由 `app/workflow/handlers.py` 描述「算什么」，由 `make_node` 统一处理计时、`logs` / `messages` 事件与异常兜底；业务算法落在 `app/services/`，两类取数实现按来源落在 `app/data_acquisition/`（向量检索 / 甲方接口），其余外部连接落在 `app/infrastructure/`。`/ask` 以 `text/event-stream` 逐节点推送事件并以 `data: [DONE]` 结束，`/getSimilarQA` 从 `get_similar_qa` 事件取回结果后返回 `SearchResponseData` JSON，`/health` 只返回健康状态。
 
 核心能力：历史会话状态恢复、附件内容抽取与报错附件改写、问题清洗与要素抽取（错误信息 / 资源序号 / 产品名称 / 产品 ID / 号码）、RAG 检索与规则过滤、LLM 候选筛选与 QA 匹配、按匹配条目 `metadata` 触发用户信息查询或多接口 / 排障、跳转、LLM 流式答案生成与附件展示判断。每个节点的耗时记入 `node_durations` / `total_duration`，同名节点重复执行以 `#2/#3…` 计数，无次数上限。
 
@@ -20,10 +20,13 @@ xiaoxin_kqs/
 │   ├── main.py                  # create_app() 工厂：只组装
 │   ├── api/                     # HTTP 契约：schemas.py / routes.py
 │   ├── core/                    # settings / context / logging / messages
-│   ├── domain/                  # GraphState / 复用的 Pydantic 模型
+│   ├── data_acquisition/        # 数据获取层：两类取数按来源分模块（见其 README）
+│   │   ├── vector_retrieval/    #   A：Milvus 中间件 / 向量检索，含 metadata 契约
+│   │   └── party_interfaces/    #   B：甲方接口 zc / nk / GBase，含参数提取
+│   ├── domain/                  # GraphState；models.py 为 A 侧契约的兼容转发
 │   ├── workflow/                # graph / routing / nodes / handlers / tracking
-│   ├── services/                # 17 个业务服务（另含 metadata_utils 共享模块）
-│   ├── infrastructure/          # Redis / GBase / MinIO / HTTP / 解析工具
+│   ├── services/                # 业务算法；rag / retrieved_add / metadata_utils / info_query 为兼容转发
+│   ├── infrastructure/          # Redis / MinIO / HTTP / 解析工具；GBase / nengkai 为兼容转发
 │   └── resources/               # 通用知识等静态数据
 ├── tests/                       # 50 个纯逻辑单元测试（无需外部服务）
 │   └── manual/                  # 需外部服务的手动连通性 / 冒烟脚本
@@ -147,7 +150,8 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 | 接入层 | `app/api` | 参数校验、状态构造、SSE 响应 | workflow / domain |
 | 编排层 | `app/workflow` | 图装配、分支决策、节点横切逻辑 | services / core / domain |
 | 业务层 | `app/services` | 检索、匹配、查询、生成等具体算法 | infrastructure / core / domain |
-| 基础设施层 | `app/infrastructure` | Redis、GBase、MinIO、HTTP、文件与号码工具 | core |
+| 数据获取层 | `app/data_acquisition` | 两类取数实现：向量检索（metadata） / 甲方接口（zc / nk / GBase） | core / domain / infrastructure |
+| 基础设施层 | `app/infrastructure` | Redis、MinIO、HTTP、文件与号码工具；GBase / nengkai 旧路径仅转发 | core |
 | 领域层 | `app/domain` | `GraphState` 与跨层复用的数据模型 | 无 |
 | 核心层 | `app/core` | 配置、依赖容器、日志、统一话术 | 无 |
 
@@ -156,6 +160,20 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 HTTP 客户端与 GBase 连接池在 `AppContext.__post_init__` 中集中构造，由 FastAPI `lifespan`
 创建并挂到 `app.state`，关闭时统一释放；Redis 使用 `app/infrastructure/redis_client.py` 的模块级共享实例，仅挂载到 `self.redis`。节点依赖由 `make_node(spec, ctx, debug=...)`
 闭包注入。
+
+### 数据获取分层（两类取数模块）
+
+项目的数据获取按来源拆成两个独立模块，均位于 `app/data_acquisition/`：
+
+| 模块 | 来源 | 关键实现 | 模块级 README |
+| --- | --- | --- | --- |
+| `vector_retrieval/` | 部署的中间件进程查 Milvus，返回相似 QA 与 `metadata` | `RAGService`、`RetrievedAddService`、`metadata.py`、`keywords_client.py`、`models.py` | [metadata 字段清单与作用](app/data_acquisition/vector_retrieval/README.md) |
+| `party_interfaces/` | 甲方查询接口：智策中枢 zc、能开 nk、GBase | `InfoQueryService`（编排）、`ZCClient`、`NKClient`、`QueryParameterBuilder`、`nengkai/`、`gbase.py` | [zc 参数与提取方式、nk 各业务入参](app/data_acquisition/party_interfaces/README.md) |
+
+- zc 采用「全量提取参数、一次性下发、接收方自动过滤」；nk 每个业务维护专属入参和处理逻辑。
+- B 侧不直接读 metadata 原文，只通过 A 侧的 `metadata.extract_full_code` 拿接口编码。
+- 旧的 `app/services/rag.py` / `retrieved_add.py` / `metadata_utils.py` / `info_query.py`、`app/infrastructure/gbase.py` / `nengkai/*` / `keywords.py` / `api_code_extend.py` 与 `app/domain/models.py` 保留为兼容转发层（仅 re-export）；`AppContext` 与主要业务服务已直接引用新模块，后续维护只改 `app/data_acquisition/`。
+- 边界、迁移映射与新增接口 / 字段的约定见 [app/data_acquisition/README.md](app/data_acquisition/README.md)。
 
 ### 一次请求的链路
 
@@ -247,11 +265,11 @@ NodeSpec(
 - **加节点**：写 handler → 加一条 `NodeSpec` → 在 `routing.py` 补边；无需新建文件。
 - **换实现**：在 `AppContext.__post_init__` 替换服务构造，节点代码零改动。
 - **换配置源**：修改 `Settings`（如接入配置中心），其余层不感知。
-- **加外部服务**：在 `app/infrastructure` 增加客户端并纳入 `AppContext.aclose()`。
+- **加外部服务**：通用连接在 `app/infrastructure` 增加客户端并纳入 `AppContext.aclose()`；向量检索 / 甲方查询接口分别在 `app/data_acquisition/vector_retrieval/`、`app/data_acquisition/party_interfaces/` 维护（见两个模块 README）。
 
 ## 设计与实现说明
 
-服务层仍有部分自建 `httpx.AsyncClient`；已在 `infrastructure/http.py` 提供共享工厂并由 `RAGService` 先行接入。
+服务层仍有部分自建 `httpx.AsyncClient`；已在 `infrastructure/http.py` 提供共享工厂，由 `app/data_acquisition/vector_retrieval/client.py` 的 `RAGService` 先行接入（经 `AppContext` 注入）。
 
 
 ## 验证

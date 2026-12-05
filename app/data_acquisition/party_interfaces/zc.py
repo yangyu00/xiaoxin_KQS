@@ -1,0 +1,183 @@
+"""智策中枢接口（zc）查询客户端。
+
+策略：本项目侧尽可能全量下发 businessInfo 参数，用不到的参数由接口接收方自行过滤；
+因此本模块不维护「每个 api_code 需要哪些入参」的白名单，只负责组装、缓存与结果重整。
+
+从原 ``app/services/info_query.py`` 的 ``zc_query`` / ``_get_cache_key`` /
+``_process_yesy_zjyebd`` 拆出，行为保持不变。
+"""
+from typing import Any, Dict, Optional
+
+import httpx
+from loguru import logger
+
+from app.core.settings import settings
+from app.infrastructure.redis_client import redis_client
+
+
+class ZCClient:
+    def __init__(self, base_url: str | None = None, timeout: int | None = None, cache=None) -> None:
+        self.base_url = base_url or settings.ZC_USER_INFO_API_URL
+        self.timeout = timeout if timeout is not None else settings.INFO_QUERY_TIMEOUT
+        self.cache = cache if cache is not None else redis_client
+        self.api_client = httpx.AsyncClient(timeout=self.timeout)
+
+    @staticmethod
+    async def _get_cache_key(api_code: str, phone: Optional[str],
+                             region_num: Optional[str], start_time: Optional[str],
+                             end_time: Optional[str], time_jf: Optional[str],
+                             prodid: Optional[str], prodname: Optional[str],
+                             errinfo: Optional[str], inv_id: Optional[str],
+                             cycle: Optional[str]) -> str:
+        """生成缓存键"""
+        params = f"{api_code}:{phone or ''}:{region_num or ''}:{start_time or ''}:{end_time or ''}:{time_jf or ''}:{prodid or ''}:{prodname or ''}:{errinfo or ''}:{inv_id or ''}:{cycle or ''}"
+        return f"info_query:{params}"
+
+    async def _process_yesy_zjyebd(self, result: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        专门处理 api_code 为 YESY_ZJYEBD 的返回数据，进行结构重整。
+        Args:
+            result: 从上游接口获取的原始数据。
+
+        Returns:
+            重整后的数据字典。
+        """
+        # 1. 初始化目标结构
+        re_result = {
+            "charts": {
+                "name": "余额趋势变化图",
+                "maxValue": None,
+                "x": [],
+                "y": [
+                    {
+                        "name": "余额",
+                        "data": []
+                    },
+                ],
+            },
+            "api_data": {}
+        }
+
+        # 2. 根据逻辑填充数据
+        change_balance_list = result.get('CHANGE_BALANCE', [])
+        if isinstance(change_balance_list, list):
+            for row in change_balance_list:
+                re_result['charts']['x'].append(row.get('日期'))
+                re_result['charts']['y'][0]['data'].append(row.get('期初余额'))
+            # 将原始数据也存入 api_data
+            re_result['api_data']['CHANGE_BALANCE'] = change_balance_list
+
+        return re_result
+
+    async def query(self,
+                    user_id: str,
+                    api_code: str,
+                    phone: Optional[str],
+                    region_num: Optional[str],
+                    start_time: Optional[str],
+                    end_time: Optional[str],
+                    time_jf: Optional[str],
+                    prodid: Optional[str],
+                    prodname: Optional[str],
+                    errinfo: Optional[str],
+                    inv_id: Optional[str],
+                    cycle: Optional[str],
+                    staff_no: str = "00000000") -> Dict[str, Any]:
+        """
+        调用用户信息查询接口。
+        Args:
+            user_id: 入参工号,
+            api_code: 接口编码（如 "XXXX"）
+            phone: 用户手机号
+            region_num: 区域编码
+            staff_no: 固定的编号，"00000000"
+            start_time: 查询开始时间
+            end_time: 查询截至时间
+            time_jf: 查询缴费时间
+            prodid: 产品ID编码
+            prodname: 产品名称（取方括号内容中含中文的最后一项）
+            errinfo: 自定义错误信息
+            inv_id: 资源序号
+            cycle: 账期日期 YYYYMMDD
+
+        Returns:
+            {
+                "success": bool,
+                "data": {...} or None,
+                "error": str or None
+            }
+        """
+        # === 1. 查询前：尝试从 Redis 获取缓存 ===
+        cache_key = await self._get_cache_key(api_code, phone, region_num, start_time, end_time, time_jf,
+                                              prodid, prodname, errinfo, inv_id, cycle)
+
+        try:
+            cached_result = await self.cache.get(cache_key)
+            if cached_result is not None:
+                logger.info(f"缓存命中: {cache_key}")
+                return cached_result
+        except Exception as e:
+            logger.error(f"读取缓存失败，降级为直接调用接口: {str(e)}")
+
+        logger.info(f"缓存未命中，调用实际接口: {cache_key}")
+
+        # === 2. 接口查询逻辑：全量下发 businessInfo ===
+        payload = {
+            "staffNo": staff_no,
+            "apiCode": api_code,
+            "businessInfo": {
+                "operid": user_id,
+                "servnumber": phone,
+                "region": region_num,
+                "starttime": start_time,
+                "endtime": end_time,
+                "time_jf": time_jf,
+                "prodid": prodid,
+                "prodname": prodname,
+                "errinfo": errinfo,
+                "inv_id": inv_id,
+                "cycle": cycle
+
+            }
+        }
+
+        try:
+            logger.info(f"调用智测中枢信息接口: {api_code}")
+            logger.info(f"智测中枢信息接口参数: {payload}")
+            response = await self.api_client.post(self.base_url, json=payload)
+            response.raise_for_status()
+            result = response.json()
+
+            # === 针对特定 api_code 进行数据重整 ===
+            final_result_data = result.get("result")
+            if "YESY_ZJYEBD" in api_code:
+                final_result_data = await self._process_yesy_zjyebd(result.get("result", {}))
+
+            response_data = {
+                "success": True,
+                "data": final_result_data,
+                "error": None
+            }
+
+            # === 3. 查询后：将结果存入 Redis 缓存 ===
+            try:
+                await self.cache.set(cache_key, response_data)
+                logger.debug(f"缓存已保存: {cache_key}")
+            except Exception as cache_err:
+                logger.warning(f"保存缓存失败，但不影响主流程: {str(cache_err)}")
+
+            return response_data
+
+        except Exception as e:
+            logger.exception(f"调用接口 {api_code} 失败")
+            return {
+                "success": False,
+                "data": None,
+                "error": f"用户信息查询异常: {str(e)}"
+            }
+
+    # 兼容旧调用名
+    zc_query = query
+
+    async def close(self) -> None:
+        await self.api_client.aclose()

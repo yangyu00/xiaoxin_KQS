@@ -1,5 +1,9 @@
 from typing import List, Dict, Any
-from app.services.metadata_utils import extract_multi_api, extract_redirection
+from app.data_acquisition.vector_retrieval.metadata import (
+    extract_multi_api,
+    extract_redirection,
+    needs_info_query as metadata_needs_info_query,
+)
 
 
 class StuffMatchedQAService:
@@ -61,7 +65,7 @@ class StuffMatchedQAService:
             # --- 检查是否是多接口 ---
             is_multi_api = extract_multi_api(actual_qa)
             # 检查是否需要用户信息（看 metadata 是否有 '查询sql/接口'）
-            if actual_qa.get("metadata", {}).get("查询sql/接口"):
+            if metadata_needs_info_query(actual_qa):
                 needs_info_query = True
 
             matched_qa_list = [matched_entry]

@@ -3,7 +3,7 @@ from typing import TypedDict, Literal, List, Dict, Union
 
 from loguru import logger
 
-from app.services.rag import RAGService
+from app.data_acquisition.vector_retrieval.client import RAGService
 
 
 # 定义匹配项：可以是纯文本，也可以是正则
