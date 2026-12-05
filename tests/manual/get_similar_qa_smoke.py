@@ -6,7 +6,7 @@ SEARCH_ENDPOINT = f"{BASE_URL}/getSimilarQA"
 TEST_CASES = [
     {
         "query": "15020868270 宽带移机故障",
-        "region_num": None  # 根据接口定义，region_num 是可选的
+        "region_num": None
     }
 ]
 

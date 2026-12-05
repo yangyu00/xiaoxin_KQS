@@ -59,8 +59,6 @@ class SkipConnectionService:
             if not isinstance(entry, dict):
                 continue
 
-            # --- 新增的双重校验逻辑 ---
-
             # 校验 1: type 必须是 "logs"
             if entry.get("type") != "logs":
                 continue

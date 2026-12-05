@@ -1,6 +1,6 @@
 """测试意图 LLM 端点是否可正常调用。
 
-从随包 .env 读取 INT_LLM_API_KEY / INT_LLM_BASE_URL / INT_LLM_MODEL_NAME。
+从 `tests/.env` 加载配置，由 `os.getenv` 读取 `INT_LLM_API_KEY` / `INT_LLM_BASE_URL` / `INT_LLM_MODEL_NAME`。
 """
 
 import os

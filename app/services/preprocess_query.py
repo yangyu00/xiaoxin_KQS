@@ -145,7 +145,6 @@ JSON 必须且只能包含以下两个字段：
                 prodid_list = []
 
             # 合并所有提取到的 ID 并去重，同时保持它们在 JSON 返回结果中的相对顺序
-            # 这里先放 prodid 后放 privid，或者根据你业务的重要性调整顺序
             all_ids = []
             seen = set()
             for pid in prodid_list + privid_list:

@@ -93,10 +93,8 @@ class InfoQueryService:
         nk_query_parameter = self.parameters.build_nk_query_parameter(cached_phone, cycle)
 
         # --- 第三阶段：并发查询执行 ---
-        # 1. 初始化结果字典
         api_results: Dict[str, Any] = {}
 
-        # 2. 创建任务
         api_tasks: Dict[str, asyncio.Task] = {}
 
         for api_full_code in api_to_items:
@@ -143,11 +141,9 @@ class InfoQueryService:
             else:
                 api_results[api_full_code] = "未知接口类型"
 
-        # 3. 并发等待结果
         if api_tasks:
             task_results = await asyncio.gather(*api_tasks.values(), return_exceptions=True)
 
-            # 4. 结果回填
             for (api_code, task_obj), result in zip(api_tasks.items(), task_results):
                 if isinstance(result, Exception):
                     logger.error(f"并发查询 {api_code} 时发生未捕获异常: {result}")

@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 import httpx
 import asyncio
 
-# 定位项目根目录以加载 .env
+# 以 tests/ 目录为基准定位 .env（tests/.env）
 BASE_DIR = Path(__file__).resolve().parent.parent
 env_path = BASE_DIR / ".env"
 load_dotenv(dotenv_path=env_path)
@@ -38,8 +38,7 @@ async def api_test(api_code: str, phone: str, region_num: str = None):
             response.raise_for_status()
             result = response.json()
 
-            # 根据 service 逻辑，成功时返回 {"success": True, "data": ..., "error": None}
-            data = result.get("result")  # 注意：service 中取的是 result["result"]
+            data = result.get("result")  # 上游响应取 result 字段
             if data is not None:
                 print("✅ 用户信息服务调用成功！")
                 print("返回数据（截断）：", str(data)[:500] + ("..." if len(str(data)) > 500 else ""))

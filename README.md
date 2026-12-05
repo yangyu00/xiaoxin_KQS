@@ -10,7 +10,7 @@
 
 核心能力：历史会话状态恢复、附件内容抽取与报错附件改写、问题清洗与要素抽取（错误信息 / 资源序号 / 产品名称 / 产品 ID / 号码）、RAG 检索与规则过滤、LLM 候选筛选与 QA 匹配、按匹配条目 `metadata` 触发用户信息查询或多接口、跳转、LLM 流式答案生成与附件展示判断。每个节点的耗时记入 `node_durations` / `total_duration`，同名节点重复执行以 `#2/#3…` 计数，无次数上限。
 
-运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；环境变量只在 `app/core/settings.py` 读取，随包 `.env` 与 `.env.example` 共 40 个键；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
+运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 40 个键；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
 
 时间口径依赖宿主机本地时区：`app/data_acquisition/party_interfaces/parameters.py` 的 `parse_time_range` / `compute_cycle` 与 `app/services/answer_generation.py` 使用无时区信息的 `datetime.now()`；仓库未提供 `TZ` 配置项，部署时需保证容器时区与业务口径一致。
 
@@ -115,8 +115,8 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 
 ## 配置约定
 
-- 所有环境变量只在 `app/core/settings.py` 读取，业务代码不调用 `os.getenv`。
-- `.idea/` 当前仍随包存在（9 个文件）；`.env.example` 作为换环境时的字段模板保留。
+- 应用主体的环境变量只在 `app/core/settings.py` 读取，业务代码不调用 `os.getenv`；`tests/manual/llm_connectivity.py` 与 `sql_api_connectivity.py` 例外，直接调用 `os.getenv`。
+- `.idea/` 随包存在（9 个文件）；`.env.example` 是换环境时的字段模板。
 
 
 必填配置与缺失行为（`Settings.validate()` 逐项检查，缺一即在启动阶段抛
@@ -165,6 +165,9 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 | `GBASE_HOST` / `GBASE_PORT`、`REDIS_HOST` / `REDIS_PORT`、`RAG_SERVICE_URL` 及 `settings.py` 中其余 `*_URL` 端点 | `Settings` 使用代码内默认值，不阻断启动 | （待部署方填写；仓库不提供取值） |
 
 上表取值与凭据属外部依赖，由部署环境提供；获取渠道与责任人由部署方填写，本仓库不列取值、不提供凭据。
+
+补充：`tests/manual/llm_connectivity.py` 与 `sql_api_connectivity.py` 不读仓库根 `.env`，两脚本按 `Path(__file__).resolve().parent.parent / ".env"`（即 `tests/.env`）加载；所读 `INT_LLM_*` / `ZC_USER_INFO_API_URL` 的键名与缺失行为见上表，属外部依赖；本仓库不列取值、不提供凭据。
+
 
 ## 架构与工作流
 
@@ -280,8 +283,8 @@ NodeSpec(
 )
 ```
 
-`make_node` 统一负责：processing 事件、计时、`node_durations`/`total_duration` 累计、
-结果事件、异常兜底与错误日志。同名节点重复执行以 `#2/#3…` 记录，无次数上限。
+`make_node` 统一负责：`messages` 事件（`node_state="processing"`）、计时、`node_durations`/`total_duration` 累计、
+`logs` 事件、异常兜底与错误日志。同名节点重复执行以 `#2/#3…` 记录，无次数上限。
 
 ### 扩展点
 
@@ -292,7 +295,7 @@ NodeSpec(
 
 ## 设计与实现说明
 
-部分客户端仍自建 `httpx.AsyncClient`；已在 `infrastructure/http.py` 提供共享工厂，由 `vector_retrieval/client.py` 的 `RAGService` 先行接入（经 `AppContext` 注入），`party_interfaces/zc.py` 的客户端则由 `AppContext.aclose()` 统一释放。
+部分客户端自建 `httpx.AsyncClient`；`infrastructure/http.py` 提供共享工厂，`vector_retrieval/client.py` 的 `RAGService` 经 `AppContext` 注入该客户端，`party_interfaces/zc.py` 的客户端由 `AppContext.aclose()` 统一释放。
 
 
 ## 验证
@@ -307,4 +310,14 @@ ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
 判定标准：`pytest -q` 以 `50 passed` 结束；`ruff check` 以 `All checks passed!` 结束；
 `compileall` 静默且退出码为 0 即通过。这三项不依赖外部服务；`tests/manual/` 下的脚本
 需在上游全部可达后手动执行。
+
+`tests/manual/` 脚本的执行命令与可判定成功信号（成功信号取自脚本 stdout 打印）：
+
+- `python tests/manual/llm_connectivity.py`：出现 `✅ LLM 调用成功！` 视为连通。
+- `python tests/manual/sql_api_connectivity.py --api-code <api_code> --phone <phone> [--region-num <region_num>]`：出现 `✅ 用户信息服务调用成功！` 视为连通；`<api_code>` / `<phone>` / `<region_num>` 由部署方提供（属外部依赖）。
+- `python tests/manual/ask_smoke.py`：出现 `✅ 流结束` 视为流完整结束。
+- `python tests/manual/get_similar_qa_smoke.py`：出现 `✅ 响应状态码: 200` 视为连通。
+- `python tests/manual/rule_match_smoke.py`：stdout 出现 `匹配到的索引: [...]` 视为执行完成。
+- `tests/manual/look_data.py`：只定义 `retrieved_qa` / `candidate_qa` 样例数据，无 `main` 入口，不单独执行。
+
 
