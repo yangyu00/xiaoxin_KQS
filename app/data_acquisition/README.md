@@ -48,22 +48,6 @@ app/data_acquisition/
 
 关键点：**B 侧不直接读 metadata 原文**，只通过 `vector_retrieval.metadata.extract_full_code` 拿到 `接口-XXX` / `能开-XXX` 编码；A 侧不调用任何甲方业务接口。
 
-## 模块归属（原路径已删除）
-
-拆分时同步删除了下表的原路径文件；所有引用直达本目录下对应模块。
-
-| 原路径（已从仓库删除） | 现模块 | 说明 |
-| --- | --- | --- |
-| `app/services/rag.py` | `vector_retrieval/client.py` | `RAGService` |
-| `app/services/retrieved_add.py` | `vector_retrieval/retrieved_add.py` | `RetrievedAddService` |
-| `app/services/metadata_utils.py` + `InfoQueryService._extract_full_code` | `vector_retrieval/metadata.py` | metadata 解析统一收敛 |
-| `app/infrastructure/keywords.py` | `vector_retrieval/keywords_client.py` | `get_keywords` / `get_ids` |
-| `app/domain/models.py` | `vector_retrieval/models.py` | `SearchResultItem` / `SearchResponseData` / `QueryByIdsRequest` |
-| `app/services/info_query.py` | `party_interfaces/info_query.py` + `zc.py` + `nk.py` + `parameters.py` | 按职责拆分：编排 / zc / nk / 参数 |
-| `app/infrastructure/gbase.py` | `party_interfaces/gbase.py` | `GBasePool` |
-| `app/infrastructure/api_code_extend.py` | `party_interfaces/api_code_extend.py` | `get_api_code_extend` |
-| `app/infrastructure/nengkai/*.py` | `party_interfaces/nengkai/*.py` | 余额 / 包月费业务 |
-
 ## 维护约定
 
 - 新增 / 修改取数实现，只改 `app/data_acquisition/` 下对应模块；不要在 `app/services/` / `app/infrastructure/` 补回转发文件或同名实现。

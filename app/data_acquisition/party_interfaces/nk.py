@@ -16,9 +16,6 @@ class NKClient:
         self.gbase = gbase
 
     async def query(self, api_name: str, params: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        调用能开查询接口。
-        """
         try:
             logger.info(f"调用能开接口: {api_name}")
             logger.info(f"能开接口可调用参数: {params}")

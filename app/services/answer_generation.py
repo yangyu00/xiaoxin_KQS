@@ -84,7 +84,6 @@ class AnswerGenerationService:
         cached_phone = "无缓存电话" if not cached_phone else cached_phone
         api_code_extend = await get_api_code_extend(api_code)
 
-        #########################################
         writer = get_stream_writer()
         processing_event = {
             "type": "messages",
@@ -93,7 +92,6 @@ class AnswerGenerationService:
             "output": f"知识ID: {access_key}, 查询接口: {api_code} {api_code_extend}, 缓存电话：{cached_phone}"
         }
         writer(processing_event)
-        #########################################
         if matched_index is None:
             msg = OUT_OF_SCOPE
             self._emit_stream_event("answer_chunk", msg)

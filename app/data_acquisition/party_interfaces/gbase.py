@@ -1,6 +1,6 @@
 """GBase 异步连接池（甲方侧数据库）。
 
-连接参数由 ``settings.GBASE`` 从环境读取，源码中不含连接参数。"""
+连接参数由 ``settings.GBASE`` 从环境读取；源码中另备本地开发默认值。"""
 from __future__ import annotations
 
 from typing import Any

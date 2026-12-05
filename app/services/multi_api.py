@@ -44,7 +44,6 @@ class MultiAPIService:
             "nk_query_parameter": nk_query_parameter,
         }
 
-        #########################################
         writer = get_stream_writer()
         processing_event = {
             "type": "messages",
@@ -53,7 +52,6 @@ class MultiAPIService:
             "output": f"知识ID: {access_key}, 查询接口: 多接口, 缓存电话：{cached_phone}"
         }
         writer(processing_event)
-        #########################################
 
         full_response = ""
 

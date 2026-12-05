@@ -27,7 +27,6 @@ class BaseLLMService:
             model=model,
             api_key=api_key,
             temperature=temperature,
-            # 显式放进 model_kwargs，避免不同 langchain-openai 版本把它当非默认参数转移并告警
             model_kwargs={"stream_options": {"include_usage": True}},
             extra_body={"chat_template_kwargs": {"enable_thinking": False}},
         )

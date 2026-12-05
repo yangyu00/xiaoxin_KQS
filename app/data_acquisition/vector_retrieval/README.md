@@ -81,4 +81,4 @@
 
 - 新增 metadata 键：先在本表登记「字段 / 形态 / 读取位置 / 作用」，再在 `metadata.py` 增加解析函数；不要在业务服务里散落 `metadata.get("新键")`。
 - B 侧只允许通过 `metadata.extract_full_code` 取接口编码，不得直接解析 `查询sql/接口` 字符串。
-- 原 `app/services/rag.py`、`retrieved_add.py`、`metadata_utils.py`、`app/infrastructure/keywords.py`、`app/domain/models.py` 已删除；检索实现与协议模型只存在于本模块，引用方直达 `app/data_acquisition/vector_retrieval/`。
+- 检索实现与协议模型只存在于本模块，引用方直达 `app/data_acquisition/vector_retrieval/`。

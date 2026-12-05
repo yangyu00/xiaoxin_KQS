@@ -54,7 +54,7 @@ class PreprocessQueryService:
         """
         提取产品名称（prodname）：取句子中所有方括号 [] 内容里「包含中文」的最后一项。
 
-        口径与 extract_err_info / extract_inv_id 一致：拼接 original_question + additional_info 后做正则提取。
+        拼接 original_question + additional_info 后做正则提取。
         例如：
         "档1：[全省消费券礼遇活动-180元]失败：奖品[2.13---WIFI6路由器180元（带货上门）]"
         "依赖的奖品[2.13---WIFI6路由器180元(绑定终端硬件受理)]不存在……！[ms-6kn9v]"

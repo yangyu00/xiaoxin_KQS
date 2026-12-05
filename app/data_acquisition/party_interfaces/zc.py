@@ -95,7 +95,7 @@ class ZCClient:
             prodname: 产品名称（取方括号内容中含中文的最后一项）
             errinfo: 自定义错误信息
             inv_id: 资源序号
-            cycle: 账期日期 YYYYMMDD
+            cycle: 账期日期 YYYYMM01
 
         Returns:
             {

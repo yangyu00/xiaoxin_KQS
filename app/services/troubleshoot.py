@@ -41,7 +41,6 @@ class TroubleshootService:
             "troubleshoot_id": troubleshoot_id
         }
 
-        #########################################
         writer = get_stream_writer()
         processing_event = {
             "type": "messages",
@@ -50,7 +49,6 @@ class TroubleshootService:
             "output": f"知识ID: {troubleshoot_id}, 缓存电话：{cached_phone}"
         }
         writer(processing_event)
-        #########################################
 
         full_response = ""
 

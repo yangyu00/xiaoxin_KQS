@@ -131,6 +131,18 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 | `GBASE_USER` / `GBASE_PASSWORD` | 两者非空 | 阻断启动 |
 
 其余键在 `Settings` 中均带默认值，缺失不阻断启动（`validate()` 仅检查上表三组）。
+
+
+非必填键的键名与代码内默认值（`app/core/settings.py`；缺失时使用该值）：
+
+| 键组 | 键名（默认值） | 缺失行为 |
+| --- | --- | --- |
+| 服务运行 | `API_HOST`(0.0.0.0)、`API_PORT`(23333)、`API_OP_MODE`(prod)、`API_LLM_LOG`(0)、`WARMUP_ON_STARTUP`(true)、`CONFIDENCE_THRESHOLD`(0.8) | 使用代码内默认值，不阻断启动 |
+| 意图 / 答案 LLM | `INT_LLM_TEMPERATURE`(0.1)、`ANS_LLM_TEMPERATURE`(0.1)；两组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 默认空串 | 两组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 由 `validate()` 检查，缺一即阻断启动；温度项使用默认值 |
+| Redis | `REDIS_HOST`(localhost)、`REDIS_PORT`(6379)、`REDIS_DB`(0)、`REDIS_PASSWORD`(空串转 `None`)、`REDIS_MAX_CONNECTIONS`(10)、`REDIS_DEFAULT_EXPIRE`(1800) | 使用代码内默认值，不阻断启动 |
+| MinIO | `MINIO_HOST`(localhost)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false)；`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` 默认空串 | 密钥两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
+| GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera)；`GBASE_USER` / `GBASE_PASSWORD` 默认空串 | 用户 / 密码两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
+| 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`PROD_USER_INFO_API_URL`、`BILL_USER_INFO_API_URL`、`TROUBLESHOOT_SERVICE_URL`、`TROUBLESHOOT_DB_URL`、`MULTIAPI_SERVICE_URL`、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`（默认 `http://localhost:8001` ~ `http://localhost:8005`，逐键见 `app/core/settings.py`）、`INFO_QUERY_TIMEOUT`(300)、`VLM2MD_URL`(http://localhost:23345/api/vLM/getContentMd)、`FILE2MD_URL`(http://localhost:23346/convert/upload) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供 |
 上述上游地址与凭据属外部依赖，由部署环境提供；本文档不列取值。
 全部配置项共 45 个键，键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 仅检查上表三组。
 
@@ -188,7 +200,6 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 
 - zc 采用「全量提取参数、一次性下发、接收方自动过滤」；nk 每个业务维护专属入参和处理逻辑。
 - B 侧不直接读 metadata 原文，只通过 A 侧的 `metadata.extract_full_code` 拿接口编码。
-- 旧的 `app/services/rag.py` / `retrieved_add.py` / `metadata_utils.py` / `info_query.py`、`app/infrastructure/gbase.py` / `nengkai/*` / `keywords.py` / `api_code_extend.py` 与 `app/domain/models.py` 已删除；所有引用直达 `app/data_acquisition/`，后续维护只改这里。
 - 边界、模块归属与新增接口 / 字段的约定见 [app/data_acquisition/README.md](app/data_acquisition/README.md)。
 
 ### 一次请求的链路

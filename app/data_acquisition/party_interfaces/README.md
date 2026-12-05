@@ -4,7 +4,7 @@
 
 - 数据来源：甲方提供的查询接口，取「用户问题里出现的用户 / 产品等信息」对应的业务数据。
 - 与第一部分的分工见 [`../README.md`](../README.md)：本模块**不查 Milvus、不解析 metadata 原文**，只接收 `vector_retrieval.metadata.extract_full_code` 解析出的接口编码。
-- 参数策略（按项目约定）：
+- 参数策略：
   - **zc（智策中枢）**：接口接收方会自动过滤用不到的参数，因此本项目侧只负责**尽可能正确地全量提取参数并一次性下发**，不维护「每个 apiCode 需要哪些入参」的白名单。
   - **nk（能开）**：每个业务都有专门的访问入参与处理逻辑，按业务名逐个分派、逐个实现。
   - **GBase**：甲方数据库，当前只用于按号码查 `subsid`，支撑 nk 的包月费业务。
@@ -96,7 +96,7 @@
 | pure_code | 规则 |
 | --- | --- |
 | `YESY_ZJYEBD`（余额变动） | `endtime` 为空则取当前时间；`starttime = endtime - 30 天`，格式 `YYYY-MM-DD 00:00:00` |
-| `YYSY_QFBTJCX`（欠费不停机） | `time_tj` 为 8 位数字时：起止时间改为该日 `00:00:00` ~ `23:59:59`；否则 `starttime` / `endtime` 置空串 |
+| `YYSY_QFBTJCX`（欠费不停机） | `time_tj` 为 8 位数字且能解析为合法日期时：起止时间改为该日 `00:00:00` ~ `23:59:59`；否则 `starttime` / `endtime` 置空串 |
 | `YESY_JFBKJCX`（缴费不开机） | `time_jf` 为 8 位数字且是合法日期才保留；否则清空 `time_jf` 并把起止时间置空串 |
 
 ### 两份参数字典的差异（维护时请注意）
@@ -172,14 +172,7 @@ SELECT subsid FROM subscriber WHERE servnumber=%s AND active='1'
 
 ## 维护约定
 
-拆分时已删除下表原路径文件；所有引用直达本模块。`InfoQueryService` 只做编排，调用直接落到 `ZCClient.query` / `NKClient.query`。
-
-| 原路径（已从仓库删除） | 现实现 |
-| --- | --- |
-| `app/services/info_query.py` | `info_query.py` + `zc.py` + `nk.py` + `parameters.py` |
-| `app/infrastructure/gbase.py` | `gbase.py` |
-| `app/infrastructure/api_code_extend.py` | `api_code_extend.py` |
-| `app/infrastructure/nengkai/balance.py` / `baoyuefei.py` | `nengkai/balance.py` / `nengkai/baoyuefei.py` |
+`InfoQueryService` 只做编排，调用直接落到 `ZCClient.query` / `NKClient.query`。
 
 - 改 zc 入参：只动 `parameters.py`（提取 / 组装）与 `zc.py`（`businessInfo` 全量下发），不在 `info_query.py` 里按 apiCode 写入参白名单。
 - 改 nk 业务：只动 `nengkai/` 对应文件与 `nk.py` 分派，并把入参 / 处理逻辑登记到本 README。
