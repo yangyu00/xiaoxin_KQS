@@ -10,7 +10,7 @@
 
 核心能力：历史会话状态恢复、附件内容抽取与报错附件改写、问题清洗与要素抽取（错误信息 / 资源序号 / 产品名称 / 产品 ID / 号码）、RAG 检索与规则过滤、LLM 候选筛选与 QA 匹配、按匹配条目 `metadata` 触发用户信息查询或多接口 / 排障、跳转、LLM 流式答案生成与附件展示判断。每个节点的耗时记入 `node_durations` / `total_duration`，同名节点重复执行以 `#2/#3…` 计数，无次数上限。
 
-运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；环境变量只在 `app/core/settings.py` 读取，随包 `.env` 与 `.env.example` 共 45 个键；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
+运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；环境变量只在 `app/core/settings.py` 读取，随包 `.env` 与 `.env.example` 共 41 个键；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
 
 时间口径依赖宿主机本地时区：`app/data_acquisition/party_interfaces/parameters.py` 的 `parse_time_range` / `compute_cycle` 与 `app/services/answer_generation.py` 使用无时区信息的 `datetime.now()`；仓库未提供 `TZ` 配置项，部署时需保证容器时区与业务口径一致。
 
@@ -35,7 +35,7 @@ xiaoxin_kqs/
 │   └── manual/                  # 需外部服务的手动连通性 / 冒烟脚本
 ├── pyproject.toml
 ├── Dockerfile                   # 单阶段容器构建（不含 compose 编排）
-├── .env                         # 随包交付的配置，共 45 个键
+├── .env                         # 随包交付的配置，共 41 个键
 └── .env.example                 # 字段模板，用于换环境时对照
 ```
 
@@ -52,8 +52,6 @@ uvicorn app.main:app --host 0.0.0.0 --port 23333
 ```
 
 `.env` 已随包提供；换环境时对照 `.env.example` 改对应行。
-其中 `PROD_USER_INFO_API_URL` / `BILL_USER_INFO_API_URL` 在随包 `.env` 中为空，
-文件内已加注释标出，按需补上端点。
 
 > 服务依赖外部 LLM、Redis、GBase、MinIO 与 RAG 服务。启动时会校验必填配置，
 > 缺失会以明确的错误信息阻断，而不是在运行中途抛出 `KeyError`。
@@ -137,14 +135,14 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 
 | 键组 | 键名（默认值） | 缺失行为 |
 | --- | --- | --- |
-| 服务运行 | `API_HOST`(0.0.0.0)、`API_PORT`(23333)、`API_OP_MODE`(prod)、`API_LLM_LOG`(0)、`WARMUP_ON_STARTUP`(true)、`CONFIDENCE_THRESHOLD`(0.8) | 使用代码内默认值，不阻断启动 |
+| 服务运行 | `API_HOST`(0.0.0.0)、`API_PORT`(23333)、`API_OP_MODE`(prod)、`API_LLM_LOG`(0)、`WARMUP_ON_STARTUP`(true) | 使用代码内默认值，不阻断启动 |
 | 意图 / 答案 LLM | `INT_LLM_TEMPERATURE`(0.1)、`ANS_LLM_TEMPERATURE`(0.1)；两组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 默认空串 | 两组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 由 `validate()` 检查，缺一即阻断启动；温度项使用默认值 |
 | Redis | `REDIS_HOST`(localhost)、`REDIS_PORT`(6379)、`REDIS_DB`(0)、`REDIS_PASSWORD`(空串转 `None`)、`REDIS_MAX_CONNECTIONS`(10)、`REDIS_DEFAULT_EXPIRE`(1800) | 使用代码内默认值，不阻断启动 |
 | MinIO | `MINIO_HOST`(localhost)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false)；`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` 默认空串 | 密钥两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera)；`GBASE_USER` / `GBASE_PASSWORD` 默认空串 | 用户 / 密码两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
-| 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`PROD_USER_INFO_API_URL`、`BILL_USER_INFO_API_URL`、`TROUBLESHOOT_SERVICE_URL`、`TROUBLESHOOT_DB_URL`、`MULTIAPI_SERVICE_URL`、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`（默认 `http://localhost:8001` ~ `http://localhost:8005`，逐键见 `app/core/settings.py`）、`INFO_QUERY_TIMEOUT`(300)、`VLM2MD_URL`(http://localhost:23345/api/vLM/getContentMd)、`FILE2MD_URL`(http://localhost:23346/convert/upload) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供 |
+| 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`TROUBLESHOOT_SERVICE_URL`、`MULTIAPI_SERVICE_URL`、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`（默认 `http://localhost:8001` ~ `http://localhost:8005`，逐键见 `app/core/settings.py`）、`INFO_QUERY_TIMEOUT`(300)、`VLM2MD_URL`(http://localhost:23345/api/vLM/getContentMd)、`FILE2MD_URL`(http://localhost:23346/convert/upload) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供 |
 上述上游地址与凭据属外部依赖，由部署环境提供；本文档不列取值。
-全部配置项共 45 个键，键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 仅检查上表三组。
+全部配置项共 41 个键，键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 仅检查上表三组。
 
 **GraphState 键清单（33 个，`app/domain/state.py`）**：`initial_state()` 构造的初始状态为
 `history_id=None`、`file_id_list=None`、`user_id=None`、`create_time=None`、`session_id=None`、
@@ -165,7 +163,6 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 | `INT_LLM_*` / `ANS_LLM_*` 的 `BASE_URL` / `API_KEY` / `MODEL_NAME` | `Settings.validate()` 报缺项，`lifespan` 抛 `RuntimeError` 阻断启动 | （待部署方填写；仓库不提供取值） |
 | `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`、`GBASE_USER` / `GBASE_PASSWORD` | 同上，阻断启动 | （待部署方填写；仓库不提供取值） |
 | `GBASE_HOST` / `GBASE_PORT`、`REDIS_HOST` / `REDIS_PORT`、`RAG_SERVICE_URL` 及 `settings.py` 中其余 `*_URL` 端点 | `Settings` 使用代码内默认值，不阻断启动 | （待部署方填写；仓库不提供取值） |
-| `PROD_USER_INFO_API_URL` / `BILL_USER_INFO_API_URL` | 随包 `.env` 中为空；`Settings` 返回空串，不阻断启动 | （待部署方填写；仓库不提供取值） |
 
 上表取值与凭据属外部依赖，由部署环境提供；获取渠道与责任人由部署方填写，本仓库不列取值、不提供凭据。
 

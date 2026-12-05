@@ -54,12 +54,10 @@ def test_scalar_parsing():
         **FULL_ENV,
         "MINIO_SECURE": "TRUE",
         "API_PORT": "9000",
-        "CONFIDENCE_THRESHOLD": "0.9",
         "WARMUP_ON_STARTUP": "false",
     })
     assert cfg.MINIO.secure is True
     assert cfg.API_PORT == 9000
-    assert cfg.CONFIDENCE_THRESHOLD == 0.9
     assert cfg.WARMUP_ON_STARTUP is False
 
 

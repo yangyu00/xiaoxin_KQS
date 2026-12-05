@@ -136,8 +136,6 @@
 
 **subsid 缺失处理**：`baoyuefei` 先调 `get_subsid_by_tel(tel, gbase_pool)`；查不到时直接返回 `{"success": False, "data": None, "error": "未能根据手机号 ... 查询到有效的 subsid"}`，不会发起能开请求。
 
-**预留但未接入的端点**：`InfoQueryService.sql_base_url_dict = {"product": PROD_USER_INFO_API_URL, "bill": BILL_USER_INFO_API_URL}`。当前代码没有任何调用，不计入现有 nk 业务。
-
 ### 新增一个 nk 业务的步骤
 
 1. 在 `nengkai/` 下新增业务文件，实现专属 token / 入参 / 返回判断 / 结果重整；

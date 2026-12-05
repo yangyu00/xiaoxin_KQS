@@ -165,24 +165,12 @@ class Settings:
         return self._str("ZC_USER_INFO_API_URL", "http://localhost:8002")
 
     @cached_property
-    def PROD_USER_INFO_API_URL(self) -> str:
-        return self._str("PROD_USER_INFO_API_URL", "http://localhost:8003")
-
-    @cached_property
-    def BILL_USER_INFO_API_URL(self) -> str:
-        return self._str("BILL_USER_INFO_API_URL", "http://localhost:8004")
-
-    @cached_property
     def INFO_QUERY_TIMEOUT(self) -> int:
         return self._int("INFO_QUERY_TIMEOUT", 300)
 
     @cached_property
     def TROUBLESHOOT_SERVICE_URL(self) -> str:
         return self._str("TROUBLESHOOT_SERVICE_URL", "http://localhost:8005")
-
-    @cached_property
-    def TROUBLESHOOT_DB_URL(self) -> str:
-        return self._str("TROUBLESHOOT_DB_URL", "http://localhost:8005")
 
     @cached_property
     def MULTIAPI_SERVICE_URL(self) -> str:
@@ -211,10 +199,6 @@ class Settings:
     @cached_property
     def FILE2MD_URL(self) -> str:
         return self._str("FILE2MD_URL", "http://localhost:23346/convert/upload")
-
-    @cached_property
-    def CONFIDENCE_THRESHOLD(self) -> float:
-        return self._float("CONFIDENCE_THRESHOLD", 0.8)
 
     def validate(self) -> list[str]:
         """返回启动前缺失的配置项，由 lifespan 决定是否阻断。"""
