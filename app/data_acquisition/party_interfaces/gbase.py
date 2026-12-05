@@ -1,7 +1,6 @@
 """GBase 异步连接池（甲方侧数据库）。
 
-连接参数由 ``settings.GBASE`` 从环境读取，源码中不含连接参数。
-原位于 ``app/infrastructure/gbase.py``，实现已迁至本模块；旧路径保留兼容转发。"""
+连接参数由 ``settings.GBASE`` 从环境读取，源码中不含连接参数。"""
 from __future__ import annotations
 
 from typing import Any

@@ -1,6 +1,4 @@
-"""向量检索中间件的数据契约（Pydantic v2）。
-
-原位于 ``app/domain/models.py``，实现已迁至本模块；旧路径保留兼容转发。"""
+"""向量检索中间件的数据契约（Pydantic v2）。"""
 from __future__ import annotations
 
 from typing import Any

@@ -2,8 +2,6 @@
 
 与 zc 不同：每个业务都有专门的访问入参和处理逻辑，因此按 ``api_name`` 逐业务分派，
 新增业务时在本文件加分支，并在 ``nengkai/`` 下新增对应实现文件。
-
-从原 ``app/services/info_query.py`` 的 ``nk_query`` 拆出，行为保持不变。
 """
 from typing import Any, Dict
 

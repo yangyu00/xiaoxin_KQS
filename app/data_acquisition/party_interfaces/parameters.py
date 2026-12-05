@@ -1,7 +1,5 @@
 """甲方查询接口的参数提取与组装（B 侧）。
 
-把原 ``InfoQueryService`` 中「号码口径统一、时间解析、账期计算、zc/nk 参数字典、
-特殊 api_code 时间重整、按 metadata 分组」的逻辑集中到本模块，便于单独维护与回归。
 
 要素来源（跨模块，见 README.md）：
 - ``app/services/preprocess_query.py`` + ``app/workflow/handlers.py`` 的 preprocess_query 节点：

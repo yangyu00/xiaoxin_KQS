@@ -104,7 +104,7 @@
 `GraphState.zc_query_parameter`（由 `build_zc_query_parameter` 构造，交给 `multi_api` 节点）共 **12 项**：
 `operid` / `servnumber` / `region` / `starttime` / `endtime` / **`time_tj`** / `time_jf` / `prodid` / `prodname` / `errinfo` / `inv_id` / `cycle`。
 
-`ZCClient.query` 实际下发的 `businessInfo` 共 **11 项**：与上面相同，但**不含 `time_tj`**（`time_tj` 目前只参与 `YYSY_QFBTJCX` 的时间重整与多接口参数传递）。按「zc 全量下发、接收方自动过滤」的策略，若确认甲方接口接受 `time_tj`，可把它补进 `zc.py` 的 `businessInfo`；当前拆分保持原有行为未改动。
+`ZCClient.query` 实际下发的 `businessInfo` 共 **11 项**：与上面相同，但**不含 `time_tj`**（`time_tj` 目前只参与 `YYSY_QFBTJCX` 的时间重整与多接口参数传递）。按「zc 全量下发、接收方自动过滤」的策略。
 
 ### 缓存与结果重整
 
@@ -136,7 +136,7 @@
 
 **subsid 缺失处理**：`baoyuefei` 先调 `get_subsid_by_tel(tel, gbase_pool)`；查不到时直接返回 `{"success": False, "data": None, "error": "未能根据手机号 ... 查询到有效的 subsid"}`，不会发起能开请求。
 
-**预留但未接入的端点**：`InfoQueryService.sql_base_url_dict = {"product": PROD_USER_INFO_API_URL, "bill": BILL_USER_INFO_API_URL}`（根 README 注明随包 `.env` 中这两项为空）。当前代码没有任何调用，属于预留，不计入现有 nk 业务。
+**预留但未接入的端点**：`InfoQueryService.sql_base_url_dict = {"product": PROD_USER_INFO_API_URL, "bill": BILL_USER_INFO_API_URL}`。当前代码没有任何调用，不计入现有 nk 业务。
 
 ### 新增一个 nk 业务的步骤
 
@@ -166,7 +166,7 @@ SELECT subsid FROM subscriber WHERE servnumber=%s AND active='1'
 
 `app/services/multi_api.py` 的 `MultiAPIService.generate_answer` 接收 B 侧产出的参数字典，payload 为：
 `access_key` / `session_id` / `region_num` / `user_query` / `additional_info` / `zc_query_parameter` / `nk_query_parameter`。
-它以 SSE 流式读取外部多接口服务，转发 `answer_chunk` / `tool_monitor` / `formTable`，并在 `redirection` 事件里把 `agent_name` 归一化到 `{"账单", "流量", "家庭宽带", "余额溯源"}` 之一后置 `needs_redirection`。该文件不属于两类取数实现，保留在 `app/services/`。
+它以 SSE 流式读取外部多接口服务，转发 `answer_chunk` / `formTable`，并把上游 `tool_monitor` / `redirection` 数据转成 `logs` 事件发射；上游 `redirection` 数据里的 `agent_name` 归一化到 `{"账单", "流量", "家庭宽带", "余额溯源"}` 之一后置 `needs_redirection`。该文件不属于两类取数实现，保留在 `app/services/`。
 
 ---
 
@@ -181,4 +181,4 @@ SELECT subsid FROM subscriber WHERE servnumber=%s AND active='1'
 
 - 改 zc 入参：只动 `parameters.py`（提取 / 组装）与 `zc.py`（`businessInfo` 全量下发），不在 `info_query.py` 里按 apiCode 写入参白名单。
 - 改 nk 业务：只动 `nengkai/` 对应文件与 `nk.py` 分派，并把入参 / 处理逻辑登记到本 README。
-- 两类取数模块共享 `app/core/settings.py` 中声明的端点配置与 `app/infrastructure/redis_client.py` 的缓存实例；能开各业务的 OpenAPI 地址与凭据目前内嵌在 `nengkai/` 实现中，属于历史实现，维护时按现状登记。不要在模块内新写 `os.getenv` 或自建 Redis 客户端。
+- 两类取数模块共享 `app/core/settings.py` 中声明的端点配置与 `app/infrastructure/redis_client.py` 的缓存实例；能开各业务的 OpenAPI 地址与凭据内嵌在 `nengkai/` 实现中，维护时按现状登记。不要在模块内新写 `os.getenv` 或自建 Redis 客户端。

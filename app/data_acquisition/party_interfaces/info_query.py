@@ -1,12 +1,10 @@
 """甲方接口查询编排：按 metadata 分派 zc / nk / 多接口，并发取数并回填 ref_info。
 
-原位于 ``app/services/info_query.py``。拆分后本文件只做编排：
 - 参数提取与组装 → ``parameters.py``
 - 智策中枢接口 → ``zc.py``
 - 能开接口 → ``nk.py``
 - GBase / 能开各业务 → ``gbase.py`` / ``nengkai/``
 
-对外接口 ``InfoQueryService.enrich_qa_with_info`` 的入参、返回值与状态字段保持不变。
 """
 from typing import Any, Dict, List, Optional, Tuple
 import asyncio

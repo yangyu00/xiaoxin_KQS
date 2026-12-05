@@ -1,6 +1,4 @@
-"""检索结果补充：命中关键词后按 ID 从 Milvus 中间件补回 QA 条目。
-
-原位于 ``app/services/retrieved_add.py``，实现已迁至本模块；旧路径保留兼容转发。"""
+"""检索结果补充：命中关键词后按 ID 从 Milvus 中间件补回 QA 条目。"""
 from typing import List, Dict, Any
 
 import httpx
@@ -19,18 +17,15 @@ class RetrievedAddService:
             user_query: str,
             retrieved_qa: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
-        # 1. 异步调用接口获取keywords
         all_keywords = await get_keywords()
         if not all_keywords:
             return retrieved_qa
 
-        # 2. 提取包含在问题中的keyword
         keywords_list = []
         for k in all_keywords:
             if k in user_query:
                 keywords_list.append(k)
 
-        # 3. 异步调用接口获取access_keys
         ids = []
         for k in keywords_list:
             ids.extend(await get_ids(k))
@@ -38,7 +33,6 @@ class RetrievedAddService:
         if not ids:
             return retrieved_qa
 
-        # 4. 将匹配的 access_keys 注入 retrieved_qa
         request_payload = QueryByIdsRequest(ids=ids)
         access_key_set = set()
         for item in retrieved_qa:
@@ -52,7 +46,6 @@ class RetrievedAddService:
                 response.raise_for_status()
                 raw_data = response.json()
 
-                # 4. 解析响应数据
                 results_data = raw_data.get("data", [])
 
                 for idx, item_data in enumerate(results_data):

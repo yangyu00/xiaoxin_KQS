@@ -1,6 +1,4 @@
-"""能开业务：包月费查询（BLARQryBillCallInfo）+ GBase subsid 查询 + 结果重整工具。
-
-原位于 ``app/infrastructure/nengkai/baoyuefei.py``，实现已迁至本模块；旧路径保留兼容转发。"""
+"""能开业务：包月费查询（BLARQryBillCallInfo）+ GBase subsid 查询 + 结果重整工具。"""
 from loguru import logger
 import aiohttp
 

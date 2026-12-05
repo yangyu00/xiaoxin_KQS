@@ -1,6 +1,4 @@
-"""按 optionKey 查询接口编码的扩展说明（用于日志与前端展示）。
-
-原位于 ``app/infrastructure/api_code_extend.py``，实现已迁至本模块；旧路径保留兼容转发。"""
+"""按 optionKey 查询接口编码的扩展说明（用于日志与前端展示）。"""
 import aiohttp
 from loguru import logger
 from typing import Optional
@@ -24,7 +22,6 @@ async def get_api_code_extend(
     """
     params = {"optionKey": option_key}
 
-    # 如果外部没有传入 session，则创建一个临时的
     should_close_session = False
     if session is None:
         session = aiohttp.ClientSession()
@@ -32,12 +29,9 @@ async def get_api_code_extend(
 
     try:
         async with session.get(settings.API_CODE_EXTEND_URL, params=params) as response:
-            # 检查 HTTP 状态码是否为 200
             if response.status == 200:
                 data = await response.json()
 
-                # 尝试从 JSON 中提取 'result' 字段
-                # 使用 .get() 防止 key 不存在时报错
                 result_value = data.get("result")
 
                 if result_value is not None:
@@ -54,6 +48,5 @@ async def get_api_code_extend(
         return ""
 
     finally:
-        # 如果是内部创建的 session，用完记得关闭
         if should_close_session:
             await session.close()

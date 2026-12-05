@@ -1,6 +1,5 @@
 """QA 条目 metadata 的统一解析（A 侧数据契约）。
 
-合并原 ``app/services/metadata_utils.py`` 与 ``InfoQueryService._extract_full_code``；
 甲方接口模块（B 侧）只依赖本模块解析出的接口编码，不直接读取 metadata 原文。
 """
 from typing import Dict, Optional, Tuple, Any

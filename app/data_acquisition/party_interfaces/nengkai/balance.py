@@ -1,6 +1,4 @@
-"""能开业务：余额查询（qryAccBalance）。
-
-原位于 ``app/infrastructure/nengkai/balance.py``，实现已迁至本模块；旧路径保留兼容转发。"""
+"""能开业务：余额查询（qryAccBalance）。"""
 import aiohttp
 
 
@@ -16,7 +14,7 @@ async def get_nengkai_token():
             return response_data.get("access_token")
 
 
-# --- 异步获取包月费数据 ---
+# --- 异步获取余额数据 ---
 async def get_nengkai_balance_data(tel, access_token):
     url = f"http://134.80.220.55:80/openapi/httpService/UserService?access_token={access_token}&method=qryAccBalance&format=json"
     payload = {

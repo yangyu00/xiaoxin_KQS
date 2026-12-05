@@ -2,9 +2,6 @@
 
 策略：本项目侧尽可能全量下发 businessInfo 参数，用不到的参数由接口接收方自行过滤；
 因此本模块不维护「每个 api_code 需要哪些入参」的白名单，只负责组装、缓存与结果重整。
-
-从原 ``app/services/info_query.py`` 的 ``zc_query`` / ``_get_cache_key`` /
-``_process_yesy_zjyebd`` 拆出，行为保持不变。
 """
 from typing import Any, Dict, Optional
 

@@ -12,6 +12,9 @@
 
 运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；环境变量只在 `app/core/settings.py` 读取，随包 `.env` 与 `.env.example` 共 45 个键；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
 
+时间口径依赖宿主机本地时区：`app/data_acquisition/party_interfaces/parameters.py` 的 `parse_time_range` / `compute_cycle` 与 `app/services/answer_generation.py` 使用无时区信息的 `datetime.now()`；仓库未提供 `TZ` 配置项，部署时需保证容器时区与业务口径一致。
+
+
 ## 目录结构
 
 ```
@@ -59,11 +62,10 @@ uvicorn app.main:app --host 0.0.0.0 --port 23333
 
 服务为单进程 FastAPI 应用，由 `uvicorn app.main:app` 启动。`lifespan` 内依次执行
 `Settings.validate()` 与 `AppContext.startup()`：前者校验必填配置，后者建立 GBase
-连接池并按 `WARMUP_ON_STARTUP` 调用两个 LLM 客户端各一次。启动前需保证以下上游可达：
-两个 LLM 端点（`INT_LLM_BASE_URL` / `ANS_LLM_BASE_URL`）、Redis（`REDIS_HOST` / `REDIS_PORT`）、
-GBase（`GBASE_HOST` / `GBASE_PORT`）以及 `RAG_SERVICE_URL` 等外部服务端点。配置缺项时
-`validate()` 以 `RuntimeError` 阻断启动；上游不可达时 `AppContext.startup()` 的 GBase
-建连或 LLM 预热抛出异常，同样使启动失败。启动成功的判定信号：`GET /health` 返回
+连接池并按 `WARMUP_ON_STARTUP` 调用两个 LLM 客户端各一次。启动期仅访问 GBase（`GBASE_HOST` / `GBASE_PORT`）与两个 LLM 端点（`INT_LLM_BASE_URL` / `ANS_LLM_BASE_URL`）；
+Redis（`REDIS_HOST` / `REDIS_PORT`）、MinIO、`RAG_SERVICE_URL` 等其余外部端点在请求期按需访问，
+`AppContext.startup()` 不探测其可达性。配置缺项时 `validate()` 以 `RuntimeError` 阻断启动；
+GBase 建连或 LLM 预热失败会抛出异常，同样使启动失败。启动成功的判定信号：`GET /health` 返回
 `{"status":"healthy","service":"knowledge-qa-system"}`。
 - 常驻方式：采用 Docker 容器常驻。仓库提供 `Dockerfile`（单阶段构建）与 `uvicorn app.main:app` 的前台单进程启动命令；不含 compose 编排文件，多容器编排由部署方自行补充，构建与运行命令见下节。
 - 启动期与请求期的上游边界：`AppContext.startup()` 内只建立 GBase 连接池，并按 `WARMUP_ON_STARTUP` 调用两个 LLM 客户端各一次；`redis_client` 为 `app/infrastructure/redis_client.py` 的模块级共享实例，`RAG_SERVICE_URL` 等其余外部端点不在 `startup()` 内访问。
@@ -103,8 +105,8 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
   `attachment`、`create_time`、`userId`（别名，对应内部 `user_id`）、`region_num`、
   `include_999`（默认 `True`）、`session_id`。响应为 `text/event-stream`，每条事件一行
   `data: {json}`；事件 `type` 包括 `messages`、`logs`、`answer_chunk`、`attachment_judge`、
-  `get_similar_qa`、`redirection`、`tool_monitor`、`formTable`，流以 `data: [DONE]` 结束。
-- `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` 及 `NodeSpec.emit` 声明的状态字段（均由 `app/workflow/tracking.py` 的 `make_node` 发射）；`answer_chunk` 含 `type` / `current_node` / `content`；`get_similar_qa` 含 `type` / `search_results`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
+  `get_similar_qa`、`redirection`、`formTable`，流以 `data: [DONE]` 结束。
+- `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` 及 `NodeSpec.emit` 声明的状态字段（由 `app/workflow/tracking.py` 的 `make_node` 发射）；`app/services/multi_api.py` 另把上游 `tool_monitor` / `redirection` 数据转成 `logs` 事件（含 `type` / `current_node` / `content`）发射；`answer_chunk` 含 `type` / `current_node` / `content`；`get_similar_qa` 含 `type` / `search_results`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
 - 事件发射口径：`app/workflow/nodes.py` 的 `build_nodes` 以 `settings.API_OP_MODE != "prod"` 计算 `debug` 并传给 `make_node(spec, ctx, debug=...)`；`debug=True` 时 `make_node` 将 `messages` / `logs` 事件交给 `logger.debug`，不再写入 SSE 流。
 - `POST /getSimilarQA` 请求体为 `SearchRequest`（`query` 必填、`region_num` 可选），
   响应模型 `SearchResponseData`：`query` / `results` / `total` / `search_time_ms`。
@@ -116,7 +118,7 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 ## 配置约定
 
 - 所有环境变量只在 `app/core/settings.py` 读取，业务代码不调用 `os.getenv`。
-- `.idea/` 当前仍随包存在（10 个文件）；`.env.example` 作为换环境时的字段模板保留。
+- `.idea/` 当前仍随包存在（9 个文件）；`.env.example` 作为换环境时的字段模板保留。
 
 
 必填配置与缺失行为（`Settings.validate()` 逐项检查，缺一即在启动阶段抛
@@ -132,14 +134,28 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 上述上游地址与凭据属外部依赖，由部署环境提供；本文档不列取值。
 全部配置项共 45 个键，键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 仅检查上表三组。
 
+**GraphState 键清单（33 个，`app/domain/state.py`）**：`initial_state()` 构造的初始状态为
+`history_id=None`、`file_id_list=None`、`user_id=None`、`create_time=None`、`session_id=None`、
+`cached_phone=""`、`region_num=None`、`include_999=True`、`just_get_similar_qa=False`、
+`access_key=""`、`current_node=""`、`original_question=<question>`、`additional_info=<attachment>`、
+`cleaned_question=""`、`minimal_question=""`、`extracted_info={}`、`retrieved_qa=[]`、
+`candidate_qa=[]`、`matched_qa=[]`、`last_matched_qa=[]`、`needs_redirection=False`、
+`redirection_uri=None`、`needs_info_query=False`、`zc_query_parameter={}`、
+`nk_query_parameter={}`、`after_info_query=False`、`is_multi_api=False`、`final_answer=None`、
+`attachment_exists=False`、`show_attachment=False`、`error=None`、`node_durations={}`、
+`total_duration=0.0`；键的类型声明见 `app/domain/state.py`，`TypedDict(total=False)`。
+
+
 外部依赖取值清单（属外部依赖；只列键名与缺失行为，不列取值）：
 
-| 外部依赖键组 | 缺失行为 |
-| --- | --- |
-| `INT_LLM_*` / `ANS_LLM_*` 的 `BASE_URL` / `API_KEY` / `MODEL_NAME` | `Settings.validate()` 报缺项，`lifespan` 抛 `RuntimeError` 阻断启动 |
-| `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`、`GBASE_USER` / `GBASE_PASSWORD` | 同上，阻断启动 |
-| `GBASE_HOST` / `GBASE_PORT`、`REDIS_HOST` / `REDIS_PORT`、`RAG_SERVICE_URL` 及 `settings.py` 中其余 `*_URL` 端点 | `Settings` 使用代码内默认值，不阻断启动 |
-| `PROD_USER_INFO_API_URL` / `BILL_USER_INFO_API_URL` | 随包 `.env` 中为空；`Settings` 返回空串，不阻断启动 |
+| 外部依赖键组 | 缺失行为 | 获取渠道 / 责任人（占位） |
+| --- | --- | --- |
+| `INT_LLM_*` / `ANS_LLM_*` 的 `BASE_URL` / `API_KEY` / `MODEL_NAME` | `Settings.validate()` 报缺项，`lifespan` 抛 `RuntimeError` 阻断启动 | （待部署方填写；仓库不提供取值） |
+| `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`、`GBASE_USER` / `GBASE_PASSWORD` | 同上，阻断启动 | （待部署方填写；仓库不提供取值） |
+| `GBASE_HOST` / `GBASE_PORT`、`REDIS_HOST` / `REDIS_PORT`、`RAG_SERVICE_URL` 及 `settings.py` 中其余 `*_URL` 端点 | `Settings` 使用代码内默认值，不阻断启动 | （待部署方填写；仓库不提供取值） |
+| `PROD_USER_INFO_API_URL` / `BILL_USER_INFO_API_URL` | 随包 `.env` 中为空；`Settings` 返回空串，不阻断启动 | （待部署方填写；仓库不提供取值） |
+
+上表取值与凭据属外部依赖，由部署环境提供；获取渠道与责任人由部署方填写，本仓库不列取值、不提供凭据。
 
 ## 架构与工作流
 

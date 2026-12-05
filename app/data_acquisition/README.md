@@ -17,7 +17,7 @@
 
 ```
 app/data_acquisition/
-├── README.md                       # 本文件：边界、数据流、迁移映射、维护约定
+├── README.md                       # 本文件：边界、数据流、维护约定
 ├── vector_retrieval/               # 第一部分：Milvus 中间件 / 向量检索
 │   ├── README.md                   # metadata 字段清单与作用
 │   ├── client.py                   # RAGService：query / spec_query
@@ -48,9 +48,9 @@ app/data_acquisition/
 
 关键点：**B 侧不直接读 metadata 原文**，只通过 `vector_retrieval.metadata.extract_full_code` 拿到 `接口-XXX` / `能开-XXX` 编码；A 侧不调用任何甲方业务接口。
 
-## 迁移映射（旧路径 → 新模块）
+## 兼容转发层文件清单
 
-| 旧路径 | 新位置 | 说明 |
+| 转发层文件 | 对应实现 | 说明 |
 | --- | --- | --- |
 | `app/services/rag.py` | `vector_retrieval/client.py` | `RAGService` |
 | `app/services/retrieved_add.py` | `vector_retrieval/retrieved_add.py` | `RetrievedAddService` |
@@ -62,7 +62,7 @@ app/data_acquisition/
 | `app/infrastructure/api_code_extend.py` | `party_interfaces/api_code_extend.py` | `get_api_code_extend` |
 | `app/infrastructure/nengkai/*.py` | `party_interfaces/nengkai/*.py` | 余额 / 包月费业务 |
 
-旧路径文件保留为**兼容转发层**（只做 re-export，不含实现），`app/core/context.py` 与主要业务服务已直接引用新模块。外部脚本、历史代码若仍用旧 import 路径可继续工作。
+下表文件为**兼容转发层**（只做 re-export，不含实现）；`app/core/context.py` 与主要业务服务直接引用新模块。
 
 ## 维护约定
 

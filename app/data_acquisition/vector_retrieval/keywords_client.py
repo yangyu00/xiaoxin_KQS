@@ -1,6 +1,4 @@
-"""关键词 / 知识 ID 查询：向量检索中间件的补充数据源。
-
-原位于 ``app/infrastructure/keywords.py``，实现已迁至本模块；旧路径保留兼容转发。"""
+"""关键词 / 知识 ID 查询：向量检索中间件的补充数据源。"""
 from typing import List, Optional
 
 import aiohttp
@@ -17,11 +15,9 @@ async def get_keywords(session: Optional[aiohttp.ClientSession] = None) -> List[
 
     try:
         async with session.get(settings.KEYWORDS_URL) as response:
-            # 检查 HTTP 状态码是否为 200
             if response.status == 200:
                 data = await response.json()
 
-                # 尝试从 JSON 中提取 'result' 字段
                 result_value = data.get("result", [])
 
                 if result_value is not None:
@@ -38,7 +34,6 @@ async def get_keywords(session: Optional[aiohttp.ClientSession] = None) -> List[
         return []
 
     finally:
-        # 如果是内部创建的 session，用完记得关闭
         if should_close_session:
             await session.close()
 
@@ -67,12 +62,9 @@ async def get_ids(
 
     try:
         async with session.get(settings.KNOWLEDGE_IDS_BY_KEYWORD_URL, params=params) as response:
-            # 检查 HTTP 状态码是否为 200
             if response.status == 200:
                 data = await response.json()
 
-                # 尝试从 JSON 中提取 'result' 字段
-                # 使用 .get() 防止 key 不存在时报错
                 result_value = data.get("result", {})
 
                 if result_value is not None:
@@ -89,6 +81,5 @@ async def get_ids(
         return []
 
     finally:
-        # 如果是内部创建的 session，用完记得关闭
         if should_close_session:
             await session.close()

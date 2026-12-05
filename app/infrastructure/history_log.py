@@ -21,7 +21,6 @@ async def get_history_log(
     """
     params = {"talkId": talkId}
 
-    # 如果外部没有传入 session，则创建一个临时的
     should_close_session = False
     if session is None:
         session = aiohttp.ClientSession()
@@ -29,12 +28,9 @@ async def get_history_log(
 
     try:
         async with session.get(settings.HISTORY_LOG_URL, params=params) as response:
-            # 检查 HTTP 状态码是否为 200
             if response.status == 200:
                 data = await response.json()
 
-                # 尝试从 JSON 中提取 'result' 字段
-                # 使用 .get() 防止 key 不存在时报错
                 result_value = data.get("result", {}).get("logs")
 
                 if result_value is not None:
@@ -51,7 +47,6 @@ async def get_history_log(
         return ""
 
     finally:
-        # 如果是内部创建的 session，用完记得关闭
         if should_close_session:
             await session.close()
 
