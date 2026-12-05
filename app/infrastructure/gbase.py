@@ -8,7 +8,7 @@ from typing import Any
 import aiomysql
 from loguru import logger
 
-from app.core.settings import GBaseSettings, settings
+from app.core.settings import GBaseSettings
 
 
 class GBasePool:
@@ -46,7 +46,3 @@ class GBasePool:
             self._pool = None
 
 
-async def get_asyncDB2(db_name: str = "opera"):
-    """返回 ``(pool, instance)`` 二元组，供调用方同时持有连接池与实例。"""
-    instance = GBasePool(settings.GBASE, db_name=db_name)
-    return await instance.connect(), instance

@@ -2,6 +2,16 @@
 
 基于 **FastAPI + LangGraph** 的智能客服问答服务，采用分层架构组织工作流编排与业务服务。
 
+## 项目概述
+
+本仓库是一个「检索 + 匹配 + 业务数据查询 + 流式生成」的客服问答后端：接收自然语言问题（可带附件、历史会话 ID、区域编号），经 LangGraph 状态机编排后，返回供前台客服人员直接使用的回复（`app/services/answer_generation.py` 的系统提示词明确要求「供前台客服人员直接使用」）。仓库不含前端页面、向量检索服务本体、LLM 服务与业务数据库，这些均为通过 `*_URL` 与凭据键指向的外部上游。
+
+一次请求的端到端链路：`app/api/routes.py` 把请求体转成 `initial_state()` 构造的 `GraphState`（33 个键，`total=False`，见 `app/domain/state.py`）；`app/workflow/graph.py` 在 `lifespan` 中把 15 个 `NodeSpec`、9 条条件边与 6 条静态边编译成 `CompiledStateGraph`，入口节点为 `skip_connection`；每个节点由 `app/workflow/handlers.py` 描述「算什么」，由 `make_node` 统一处理计时、`logs` / `messages` 事件与异常兜底；业务算法落在 `app/services/`，外部连接落在 `app/infrastructure/`。`/ask` 以 `text/event-stream` 逐节点推送事件并以 `data: [DONE]` 结束，`/getSimilarQA` 从 `get_similar_qa` 事件取回结果后返回 `SearchResponseData` JSON，`/health` 只返回健康状态。
+
+核心能力：历史会话状态恢复、附件内容抽取与报错附件改写、问题清洗与要素抽取（错误信息 / 资源序号 / 产品名称 / 产品 ID / 号码）、RAG 检索与规则过滤、LLM 候选筛选与 QA 匹配、按匹配条目 `metadata` 触发用户信息查询或多接口 / 排障、跳转、LLM 流式答案生成与附件展示判断。每个节点的耗时记入 `node_durations` / `total_duration`，同名节点重复执行以 `#2/#3…` 计数，无次数上限。
+
+运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；环境变量只在 `app/core/settings.py` 读取，随包 `.env` 与 `.env.example` 共 45 个键；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
+
 ## 目录结构
 
 ```
@@ -12,19 +22,18 @@ xiaoxin_kqs/
 │   ├── core/                    # settings / context / logging / messages
 │   ├── domain/                  # GraphState / 复用的 Pydantic 模型
 │   ├── workflow/                # graph / routing / nodes / handlers / tracking
-│   ├── services/                # 18 个业务服务（实现保留，命名去冗余）
+│   ├── services/                # 17 个业务服务（另含 metadata_utils 共享模块）
 │   ├── infrastructure/          # Redis / GBase / MinIO / HTTP / 解析工具
 │   └── resources/               # 通用知识等静态数据
 ├── tests/                       # 50 个纯逻辑单元测试（无需外部服务）
 │   └── manual/                  # 需外部服务的手动连通性 / 冒烟脚本
 ├── pyproject.toml
-├── .env                         # 随包交付，原仓库真实值 + 回填参数，可直接运行
+├── Dockerfile                   # 单阶段容器构建（不含 compose 编排）
+├── .env                         # 随包交付的配置，共 45 个键
 └── .env.example                 # 字段模板，用于换环境时对照
 ```
 
 `tests/manual/` 由 pytest 的 `norecursedirs` 排除，不会被误收集去连真实服务。
-原分散在 docs 目录中的架构说明、实现对照与迁移清单，其必要内容已全部并入本文件，
-仓库不再保留 docs 目录。
 
 ## 快速开始
 
@@ -36,8 +45,8 @@ pip install -e ".[dev]"
 uvicorn app.main:app --host 0.0.0.0 --port 23333
 ```
 
-`.env` 已随包提供并填好，直接起服务即可；换环境时对照 `.env.example` 改对应行。
-其中 `PROD_USER_INFO_API_URL` / `BILL_USER_INFO_API_URL` 在原 `.env` 里就是空的，
+`.env` 已随包提供；换环境时对照 `.env.example` 改对应行。
+其中 `PROD_USER_INFO_API_URL` / `BILL_USER_INFO_API_URL` 在随包 `.env` 中为空，
 文件内已加注释标出，按需补上端点。
 
 > 服务依赖外部 LLM、Redis、GBase、MinIO 与 RAG 服务。启动时会校验必填配置，
@@ -53,6 +62,29 @@ GBase（`GBASE_HOST` / `GBASE_PORT`）以及 `RAG_SERVICE_URL` 等外部服务�
 `validate()` 以 `RuntimeError` 阻断启动；上游不可达时 `AppContext.startup()` 的 GBase
 建连或 LLM 预热抛出异常，同样使启动失败。启动成功的判定信号：`GET /health` 返回
 `{"status":"healthy","service":"knowledge-qa-system"}`。
+- 常驻方式：采用 Docker 容器常驻。仓库提供 `Dockerfile`（单阶段构建）与 `uvicorn app.main:app` 的前台单进程启动命令；不含 compose 编排文件，多容器编排由部署方自行补充，构建与运行命令见下节。
+- 启动期与请求期的上游边界：`AppContext.startup()` 内只建立 GBase 连接池，并按 `WARMUP_ON_STARTUP` 调用两个 LLM 客户端各一次；`redis_client` 为 `app/infrastructure/redis_client.py` 的模块级共享实例，`RAG_SERVICE_URL` 等其余外部端点不在 `startup()` 内访问。
+
+### Docker 常驻
+
+随包 `Dockerfile` 为单阶段构建（基础镜像 `python:3.11-slim`，依据 `pyproject.toml` 的
+`requires-python >= 3.11`），仅把 `pyproject.toml`、`README.md` 与 `app/` 打进镜像，
+**不复制 `.env`**。
+
+```bash
+docker build -t xiaoxin-kqs:latest .
+docker run -d --name xiaoxin-kqs -p 23333:23333 \
+  -v "$(pwd)/.env:/app/.env:ro" xiaoxin-kqs:latest
+```
+
+配置注入口径：`app/core/settings.py` 以 `load_dotenv(BASE_DIR / ".env", override=False)`
+读取 `/app/.env`，已注入的环境变量优先，因此也可用 `docker run --env-file .env`；
+但随包 `.env` 有 1 个带引号的值，`--env-file` 会把引号按字面带入，故推荐挂载方式。
+容器暴露 `23333`（`API_PORT` 默认值），内置 `HEALTHCHECK` 轮询 `GET /health`；
+启动成功信号同为 `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`。
+
+仓库不含 `docker-compose.yml` 或任何编排文件；Redis、GBase、MinIO、RAG 与各 `*_URL`
+上游仍由部署方在容器外提供，多容器编排需自行补充。
 
 ## 接口
 
@@ -68,7 +100,9 @@ GBase（`GBASE_HOST` / `GBASE_PORT`）以及 `RAG_SERVICE_URL` 等外部服务�
   `attachment`、`create_time`、`userId`（别名，对应内部 `user_id`）、`region_num`、
   `include_999`（默认 `True`）、`session_id`。响应为 `text/event-stream`，每条事件一行
   `data: {json}`；事件 `type` 包括 `messages`、`logs`、`answer_chunk`、`attachment_judge`、
-  `get_similar_qa`、`redirection`、`tool_monitor`，流以 `data: [DONE]` 结束。
+  `get_similar_qa`、`redirection`、`tool_monitor`、`formTable`，流以 `data: [DONE]` 结束。
+- `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` 及 `NodeSpec.emit` 声明的状态字段（均由 `app/workflow/tracking.py` 的 `make_node` 发射）；`answer_chunk` 含 `type` / `current_node` / `content`；`get_similar_qa` 含 `type` / `search_results`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
+- 事件发射口径：`app/workflow/nodes.py` 的 `build_nodes` 以 `settings.API_OP_MODE != "prod"` 计算 `debug` 并传给 `make_node(spec, ctx, debug=...)`；`debug=True` 时 `make_node` 将 `messages` / `logs` 事件交给 `logger.debug`，不再写入 SSE 流。
 - `POST /getSimilarQA` 请求体为 `SearchRequest`（`query` 必填、`region_num` 可选），
   响应模型 `SearchResponseData`：`query` / `results` / `total` / `search_time_ms`。
 - `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`。
@@ -79,23 +113,8 @@ GBase（`GBASE_HOST` / `GBASE_PORT`）以及 `RAG_SERVICE_URL` 等外部服务�
 ## 配置约定
 
 - 所有环境变量只在 `app/core/settings.py` 读取，业务代码不调用 `os.getenv`。
-- `.env` 的 32 个键取自原仓库原值；另补齐 13 个键：原先写死在 `gbase.py` /
-  `config.py` 里的 GBase 连接参数、两个文档解析 URL，以及若干原本走代码默认值的
-  运行参数。当前代码不再内嵌这些值，因此这一步是**启动必需**，
-  `Settings.validate()` 实测 0 缺项。
-- `.idea/` 不再进入仓库；`.env.example` 作为换环境时的字段模板保留。
+- `.idea/` 当前仍随包存在（10 个文件）；`.env.example` 作为换环境时的字段模板保留。
 
-补齐的 13 个键按来源划分：
-
-| 来源 | 回填的键 | 说明 |
-| --- | --- | --- |
-| `gbase.py` 的 `AsyncGbaseDB2` | `GBASE_HOST/PORT/USER/PASSWORD/DB` | 原 main 通过 `get_asyncDB2("opera")` 使用；备用库参数以注释留在 `.env` 末尾 |
-| `config.py` 的默认值 | `VLM2MD_URL` / `FILE2MD_URL` | 两个文档解析服务地址 |
-| `config.py` 的默认值 | `API_HOST` / `API_PORT` / `CONFIDENCE_THRESHOLD` / `INT_LLM_TEMPERATURE` / `ANS_LLM_TEMPERATURE` | 原先靠代码兜底，现显式化 |
-| 新增开关 | `WARMUP_ON_STARTUP=true` | 等价于原 lifespan 固定执行的 LLM 预热 |
-
-原 `.env` 的 32 个键值一字未改；含 `#` 等特殊字符的值已正确加引号，`dotenv`
-实测可完整解析，共 45 个键。
 
 必填配置与缺失行为（`Settings.validate()` 逐项检查，缺一即在启动阶段抛
 `RuntimeError`）：
@@ -107,8 +126,17 @@ GBase（`GBASE_HOST` / `GBASE_PORT`）以及 `RAG_SERVICE_URL` 等外部服务�
 | `GBASE_USER` / `GBASE_PASSWORD` | 两者非空 | 阻断启动 |
 
 其余键在 `Settings` 中均带默认值，缺失不阻断启动（`validate()` 仅检查上表三组）。
-上述上游地址与凭据属外部依赖，由部署环境提供；本文档不列取值，获取渠道与责任人
-由部署方填写：`[待填写]`。
+上述上游地址与凭据属外部依赖，由部署环境提供；本文档不列取值。
+全部配置项共 45 个键，键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 仅检查上表三组。
+
+外部依赖取值清单（属外部依赖；只列键名与缺失行为，不列取值）：
+
+| 外部依赖键组 | 缺失行为 |
+| --- | --- |
+| `INT_LLM_*` / `ANS_LLM_*` 的 `BASE_URL` / `API_KEY` / `MODEL_NAME` | `Settings.validate()` 报缺项，`lifespan` 抛 `RuntimeError` 阻断启动 |
+| `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`、`GBASE_USER` / `GBASE_PASSWORD` | 同上，阻断启动 |
+| `GBASE_HOST` / `GBASE_PORT`、`REDIS_HOST` / `REDIS_PORT`、`RAG_SERVICE_URL` 及 `settings.py` 中其余 `*_URL` 端点 | `Settings` 使用代码内默认值，不阻断启动 |
+| `PROD_USER_INFO_API_URL` / `BILL_USER_INFO_API_URL` | 随包 `.env` 中为空；`Settings` 返回空串，不阻断启动 |
 
 ## 架构与工作流
 
@@ -124,9 +152,9 @@ GBase（`GBASE_HOST` / `GBASE_PORT`）以及 `RAG_SERVICE_URL` 等外部服务�
 | 核心层 | `app/core` | 配置、依赖容器、日志、统一话术 | 无 |
 
 分层依赖方向：`api → workflow → services → infrastructure / domain → core`，
-下层不反向依赖上层。`AppContext` 是唯一的装配点：18 个服务、两个 LLM 客户端、
-Redis/GBase/HTTP 连接在 `AppContext.__post_init__` 中集中构造，由 FastAPI `lifespan`
-创建并挂到 `app.state`，关闭时统一释放。节点依赖由 `make_node(spec, ctx, debug=...)`
+下层不反向依赖上层。`AppContext` 是唯一的装配点：17 个服务、两个 LLM 客户端、
+HTTP 客户端与 GBase 连接池在 `AppContext.__post_init__` 中集中构造，由 FastAPI `lifespan`
+创建并挂到 `app.state`，关闭时统一释放；Redis 使用 `app/infrastructure/redis_client.py` 的模块级共享实例，仅挂载到 `self.redis`。节点依赖由 `make_node(spec, ctx, debug=...)`
 闭包注入。
 
 ### 一次请求的链路
@@ -175,6 +203,28 @@ flowchart TD
 静态边：`preprocess_query → rag_query`、`answer_generation → attachment_judge`、
 `get_similar_qa → END`、`redirection → END`、`attachment_judge → END`、`troubleshoot → END`。
 
+### 各节点作用
+
+下表按 `app/workflow/nodes.py` 的 `NODE_SPECS` 顺序给出 15 个节点的职责、主要状态/事件产出与失败兜底（`on_error` / `error_prefix`）；分支走向见上文边表，横切逻辑见下节。
+
+| 节点 | 作用与主要产出 | 失败兜底 |
+| --- | --- | --- |
+| `skip_connection` | 有 `history_id` 时从 `HISTORY_LOG_URL` 取回历史日志，按白名单节点与保护字段恢复状态，并把 `matched_qa` 映射为 `last_matched_qa`；产出 `final_answer` / `last_matched_qa` / `error`。 | `final_answer=HISTORY_FAILED` |
+| `stuff_matched_qa` | 按 `history_id` 中的候选序号从 `candidate_qa` 取回上轮匹配项（先剔除与 `last_matched_qa` 相同的项），复用跳转 / 查询 / 多接口判断；产出 `matched_qa` / `needs_info_query` / `needs_redirection` / `redirection_uri` / `final_answer`。 | 复位 `needs_info_query` / `needs_redirection`，`final_answer=HISTORY_FAILED`；错误前缀「填充匹配qa」 |
+| `is_spec_answer` | 按指定知识 ID 取回规则文本并做规则匹配，判断是否属于特定答案场景；产出 `final_answer`（命中为 `OUT_OF_SCOPE`）/ `error`。 | `final_answer=OUT_OF_SCOPE` |
+| `attachment_data_extract` | 按 `file_id_list` 读取附件内容；产出 `additional_info` / `final_answer` / `error`，无附件时直接放行。 | `final_answer=ATTACHMENT_FAILED` |
+| `preprocess_query` | 并行做问题清洗与极简摘要，抽取 `errinfo` / `inv_id` / `prodname` / `prodid` 与号码（模型抽取优先、文本正则兜底、Redis 历史仅在本轮无号码时回退），报错附件时改用报错正文重写问题；产出 `original_question` / `cleaned_question` / `minimal_question` / `extracted_info` / `cached_phone`。 | 无状态回滚，仅写入 `error`；错误前缀「预处理失败」 |
+| `rag_query` | 用 `cleaned_question` 与 `minimal_question` 分别检索 RAG 服务，去重后按相似度降序返回；产出 `retrieved_qa` / `final_answer`（无结果时为 `NO_MATCH`）/ `error`。 | `retrieved_qa=[]`、`final_answer=OUT_OF_SCOPE`；错误前缀「RAG查询失败」 |
+| `candidate_select` | 依次做检索结果补充（关键词 / access_key）、规则过滤、过滤规则筛选、LLM 择优（最多 5 个；提示词要求索引大于 900 的候选至少保留 1 个）；产出 `candidate_qa` / `final_answer` / `error`。 | `candidate_qa=[]`、`final_answer=OUT_OF_SCOPE`；错误前缀「候选选择失败」 |
+| `get_similar_qa` | 把 `candidate_qa` 组装成 `SearchResultItem`，发 `get_similar_qa` 事件（`search_results`）；`/getSimilarQA` 从该事件取回 `results`。节点只回写 `error`。 | 无状态回滚；错误前缀「获取相似QA」 |
+| `qa_match` | 用 LLM 从候选中择优，命中唯一项或走兜底匹配，并据 `metadata` 判断跳转 / 多接口 / 用户信息查询需求；产出 `matched_qa` / `needs_info_query` / `needs_redirection` / `redirection_uri` / `final_answer`。 | 复位 `needs_info_query` / `needs_redirection`，`final_answer=NO_MATCH`；错误前缀「QA匹配失败」 |
+| `info_query` | 并发调用用户信息 / 能开接口，为 `matched_qa` 注入 `ref_info`，统一号码口径并写 Redis 历史映射；产出 `matched_qa` / `zc_query_parameter` / `nk_query_parameter` / `cached_phone` / `extracted_info` / `after_info_query`。 | `after_info_query=True`；错误前缀「UserInfo查询失败」 |
+| `redirection` | 按 `redirection_uri` 发 `redirection` 事件（含 `access_key` / `cached_phone` / `session_id` / `redirection_uri`），并回写 `access_key` / `cached_phone`。 | `final_answer=OUT_OF_SCOPE` |
+| `answer_generation` | 已有 `final_answer` 时直接推送；否则按匹配条目的 SOP 原文与 `ref_info` 调 LLM 流式生成，逐块发 `answer_chunk`，`api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时另发 `formTable`；产出 `final_answer` / `access_key` / `attachment_exists`。 | `final_answer=OUT_OF_SCOPE` |
+| `attachment_judge` | 据 `attachment_exists` 与最终回答判断是否展示附件，发 `attachment_judge` 事件（`access_key` / `show_attachment`）；产出 `show_attachment`。 | `show_attachment=False` |
+| `troubleshoot` | 把问题（含附件内容）交给外部排障服务流式生成兜底答案；产出 `final_answer`。 | `final_answer=OUT_OF_SCOPE` |
+| `multi_api` | 把 `zc_query_parameter` / `nk_query_parameter` 交给外部多接口服务流式生成，可置 `needs_redirection` / `redirection_uri`；产出 `final_answer` / `needs_redirection` / `redirection_uri`。 | `final_answer=OUT_OF_SCOPE` |
+
 ### 节点横切逻辑
 
 每个节点只声明一个 `NodeSpec`：
@@ -201,88 +251,8 @@ NodeSpec(
 
 ## 设计与实现说明
 
-### 动机与结构迁移
+服务层仍有部分自建 `httpx.AsyncClient`；已在 `infrastructure/http.py` 提供共享工厂并由 `RAGService` 先行接入。
 
-原实现的主要问题：18 个模块级全局单例被节点反向 import；15 个节点文件重复同样的
-import / 装饰器 / `try-except` / 兜底文案；`graph.py` 内嵌 9 个路由函数且两份判断逐字重复；
-两个接口各手写一份 30 字段初始状态并漏掉 `history_id` / `minimal_question` / `access_key`；
-兜底话术散落 13 处；`gbase.py` 内嵌数据库 IP / 账号 / 密码；`.idea/` 入库、无
-`pyproject.toml` 与根 `.gitignore`；`tracked_node` 用 A~Z 后缀把重复节点限制在 26 次。
-
-结构迁移对照（逐文件映射不再单独保留）：
-
-```
-app/core/config.py + dependencies.py + llm_clients.py
-        → core/settings.py + core/context.py + core/logging.py + core/messages.py
-app/models/schemas.py（死代码）+ rag_service.py 内的模型 → domain/models.py
-app/workflow/state.py → domain/state.py（新增 initial_state 工厂）
-app/workflow/nodes/*.py（15 个）→ workflow/handlers.py + workflow/nodes.py
-app/utils/tracked_node.py → workflow/tracking.py
-app/utils/** → app/infrastructure/**（含命名规整）
-app/core/general_knowledge.py → app/resources/general_knowledge.py
-my_test_unit/** → tests/**（纯单元测试）+ tests/manual/**（需外部服务的手动脚本）
-.idea/ → 删除；.env → 保留并补齐 13 个键；新增 .env.example / .gitignore / pyproject.toml / README.md
-```
-
-`*_service.py` 后缀与 `multiAPI_service.py` 等命名已去冗余；原随包提供的架构说明与
-实现对照文档已并入本 README。业务实现逐文件迁移，未丢弃任何算法，也未凭空补写业务逻辑。
-
-### 关键重写
-
-- **`settings.py`**：唯一环境变量读取点，按 `INT_LLM / ANS_LLM / REDIS / MINIO / GBASE`
-  分组返回不可变配置对象；`validate()` 在启动前集中报缺项。属性名与历史调用点一致，
-  业务代码只需把 `config` 改成 `settings`。
-- **`context.py`**：`AppContext` 一次性装配全部依赖，`startup()` 建连与预热，
-  `aclose()` 按序释放 HTTP / Redis / GBase；移除 import 即产生副作用的全局单例。
-- **`initial_state()`**：两个接口共用一份完整状态，补齐原先缺失的
-  `history_id`、`minimal_question`、`access_key` 等键，消除隐性 `KeyError`。
-- **`nodes.py` + `tracking.py`**：节点差异全部数据化（`emit` / `on_error` / `error_prefix`），
-  计时、事件、异常兜底只实现一次；重复节点改用 `#2/#3…` 无上限计数。
-- **`routing.py`**：9 段路由收敛成 8 个小函数 + 一张含 9 条记录的 `CONDITIONAL_ROUTES` 边表，
-  两份重复判断合并为 `after_matched`；`graph.py` 由 275 行改为声明式装配，
-  且不再有模块级 `compiled_workflow`。
-- **`messages.py`**：13 处兜底文案统一为 4 个常量；`answer_generation.py` 中 4 处
-  字面量也改为引用 `OUT_OF_SCOPE`。
-- **`api/schemas.py`**：内部字段统一 `snake_case`，用 `alias="userId"` 保持对外兼容。
-- **`gbase.py` / `redis_client.py` / `rag.py` / `base_llm.py`**：凭据改为注入、
-  单例魔法改为显式实例、数据模型移到领域层、客户端可注入以便测试。
-
-### 工程化补齐
-
-- 新增 `pyproject.toml`（依赖、pytest / ruff 配置）、`.gitignore`、`.env.example`。
-- 新增 5 个测试文件共 **50 个纯逻辑用例**：状态工厂、配置校验、话术与凭据回归、
-  分支决策、节点规格表与图编译，全部不依赖外部服务。
-- 原 `my_test_unit/` 中需要外部服务的脚本统一收进 `tests/manual/`，
-  由 `norecursedirs` 排除，避免 pytest 收集时误连服务。
-- 用 ruff 清理历史代码里 22 个 F 级问题（未使用导入、无效 f-string、未使用变量），
-  并修正新写核心层的 7 处超长行；语义不变。
-
-### 等价性与边界
-
-**保持等价**：18 个业务服务的算法实现逐文件迁移，仅做模块路径、配置对象、
-兜底常量与未使用导入的机械清理；工作流节点顺序、分支条件、SSE 事件字段、
-接口路径与响应结构不变。
-
-**刻意改进的行为**：
-
-- 初始状态补齐缺键（原 `skip_connection` 在无 `history_id` 的相似检索请求上会撞 `KeyError`）。
-- 兜底话术统一（原 1~3 个感叹号差异收敛为同一句）。
-- 节点异常由 `make_node` 统一捕获，不再各自吞掉堆栈。
-- `GraphState` 改为 `total=False`，与 LangGraph「节点只返回部分字段」语义一致。
-- `stream_options` 显式放入 `model_kwargs`，消除新版 `langchain-openai` 的启动告警。
-
-**未改动**：各服务内部的提示词、阈值、外部接口调用方式与重试逻辑。
-服务层仍有部分自建 `httpx.AsyncClient`；已在 `infrastructure/http.py` 提供共享工厂
-并由 `RAGService` 先行接入，其余服务可按同样方式逐步收编（不影响本次等价性）。
-
-### 后续建议（按收益排序）
-
-1. 为 18 个服务的纯函数（规则匹配、号码处理、参数拼装）补契约测试，
-   把长函数 `info_query.py`（655 行）、`skip_connection.py`（511 行）按
-   「编排 / 请求 / 解析」拆分。
-2. 收编剩余的自建 HTTP 客户端，统一超时与重试策略。
-3. 引入 CI：`ruff check` + `pytest` + `compileall`，避免 `.idea/` 与缓存文件再次入库。
-4. 补上两个原为空的用户信息端点，跑一次真实 HTTP 端到端冒烟。
 
 ## 验证
 
@@ -295,19 +265,5 @@ ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
 
 判定标准：`pytest -q` 以 `50 passed` 结束；`ruff check` 以 `All checks passed!` 结束；
 `compileall` 静默且退出码为 0 即通过。这三项不依赖外部服务；`tests/manual/` 下的脚本
-需在上游全部可达后手动执行。以上四项在交付前均已实际跑通。
+需在上游全部可达后手动执行。
 
-交付前的完整验证结果：
-
-| 检查 | 结果 |
-| --- | --- |
-| `python -m compileall -q app tests` | 通过 |
-| `pytest -q` | **50 passed**（8.43s） |
-| `ruff check . --select F` | All checks passed |
-| `ruff check 重写核心层 --select E,F` | All checks passed |
-| 全量模块导入（52 个 `app.*` 模块） | 0 失败、0 UserWarning |
-| `.env` 经 `dotenv` 解析 + `Settings.validate()` | 45 个键全部可读、0 缺项 |
-| LangGraph 真实编译 | 15 个节点全部注册 |
-| 内部 `app.*` import 存在性 / 旧路径残留 | 0 / 0 |
-| handlers 调用的 19 个服务方法与类定义比对 | 0 处不一致 |
-| 真实 HTTP 端到端请求 | **未执行**：依赖外部 LLM / Redis / GBase / MinIO / RAG 服务 |

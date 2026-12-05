@@ -1,10 +1,3 @@
-# -*-coding: utf-8 -*-
-"""
-@Author  : LiMingYang
-@Time    :2026/1/29 15:22
-@File    :file_tools.py
-@Description: 处理文件的工具类
-"""
 import base64
 import os
 import traceback
@@ -16,14 +9,6 @@ from app.infrastructure.minio_client import MinioTools
 
 class FileTools:
 
-    @staticmethod
-    def find(dir_path, file_id):
-        for root, dirs, files in os.walk(dir_path):
-            for f in files:
-                print(f, file_id)
-                if file_id in f:
-                    return f
-        return False
 
     @staticmethod
     def encode_image(image_path):
@@ -93,18 +78,7 @@ class FileTools:
             # 删除本地存储的附件
             for filename in file_id_list:
                 try:
-                    file_path = dir_path + filename
+                    file_path = dir_path / filename
                     os.remove(file_path)
                 except:
                     pass
-
-
-if __name__ == "__main__":
-    ...
-
-    # phone = "13963752315"
-    # asyncio.run(FileTools.load_img('../../tests/test.png'))
-    # asyncio.run(FileTools.load_file(['../../tests/test.pdf']))
-    # res = asyncio.run(FileTools.load_files(['d3156e70604246959baf29babf5bc95f']))
-
-    # print(res)

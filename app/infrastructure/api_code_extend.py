@@ -17,7 +17,7 @@ async def get_api_code_extend(
             若未提供，函数将自动创建临时会话。
 
     Returns:
-        Optional[str]: 成功返回 result 字段的字符串值；失败或无数据返回 None。
+        Optional[str]: 成功时返回 result 字段的字符串值；失败、无数据或非 200 返回空字符串（不返回 None）。
     """
     params = {"optionKey": option_key}
 
@@ -55,7 +55,3 @@ async def get_api_code_extend(
         if should_close_session:
             await session.close()
 
-# --- 使用示例 ---
-# async def main():
-#     val = await get_api_code_extend("接口-YESY_ZJYEBD")
-#     print(f"获取到的结果: {val}")

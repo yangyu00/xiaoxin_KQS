@@ -20,13 +20,6 @@ class RuleGroup(TypedDict):
 
 class RuleMatchService:
 
-    def _build_access_key_map(self, retrieved_qa: List[Dict]) -> Dict[int, str]:
-        access_key_map = {}
-        for item in retrieved_qa:
-            idx = item.get("index")
-            if isinstance(idx, int):
-                access_key_map[idx] = item.get("access_key", "")
-        return access_key_map
 
     def _parse_condition(self, condition_str):
         """
@@ -171,23 +164,6 @@ class RuleMatchService:
             return bool(re.search(item['value'], text))
         return False
 
-    @staticmethod
-    def _contains_chinese_or_english(text: str) -> bool:
-        """
-        判断字符串中是否包含中文或英文字符。
-        若包含中英文则为 True；若只有数字、标点符号等则为 False。
-        """
-        if not isinstance(text, str):
-            return False
-
-        # 匹配中文字符（Unicode 范围：\u4e00-\u9fff）
-        chinese_pattern = re.compile(r'[\u4e00-\u9fff]')
-        # 匹配英文字符（大小写）
-        english_pattern = re.compile(r'[a-zA-Z]')
-
-        if chinese_pattern.search(text) or english_pattern.search(text):
-            return True
-        return False
 
     async def rule_match(self, retrieved_qa: List[Dict], user_query: str) -> List[dict]:
         """
@@ -246,7 +222,6 @@ class RuleMatchService:
     async def is_spec_answer(self, user_query: str) -> bool:
         # 1. 定义要查询的特定知识ID
         spec_ids = ["202607071721250166"]
-        # 里面添加的一条匹配 (/*(?=.*(?<!\d)(543|541)\d{10}(?!\d))*/, /*^(?!.*(?<!\d)1[3-9]\d{9}(?!\d))*/)
 
         # 2. 实例化 RAG 服务客户端
         rag_service = RAGService()

@@ -11,8 +11,9 @@ from app.infrastructure.phone import extract_first_phone
 
 
 class InfoQueryService:
-    def __init__(self, llm_client):
+    def __init__(self, llm_client, gbase=None):
         super().__init__()
+        self.gbase = gbase
         self.zc_base_url = settings.ZC_USER_INFO_API_URL
         self.sql_base_url_dict = {
             "product": settings.PROD_USER_INFO_API_URL,
@@ -82,7 +83,7 @@ class InfoQueryService:
 
                 # 通过手机号查询 subsid
                 logger.info(f"正在通过手机号 {tel} 查询 subsid...")
-                subsid = await get_subsid_by_tel(tel)
+                subsid = await get_subsid_by_tel(tel, self.gbase)
 
                 if not subsid:
                     return {
@@ -227,7 +228,7 @@ class InfoQueryService:
         """从 metadata 中提取 '接口-XXXX' 或 '能开-XXXX' 格式的完整标识"""
         query_interface = metadata.get("查询sql/接口", "")
         if isinstance(query_interface, str):
-            # 检查是否以 接口- 或 sql- 开头
+            # 检查是否以 接口- 或 能开- 开头
             if query_interface.startswith("接口-") or query_interface.startswith("能开-"):
                 return query_interface  # 返回完整字符串，如 "接口-ABDDYC"
 

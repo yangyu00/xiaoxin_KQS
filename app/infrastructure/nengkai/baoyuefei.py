@@ -2,13 +2,16 @@ from loguru import logger
 import aiohttp
 
 
-async def get_subsid_by_tel(tel):
-    from app.main import gbase_db_pool
+async def get_subsid_by_tel(tel, gbase_pool):
+    """根据手机号查询 subsid。
+
+    gbase_pool：由 AppContext 注入的 GBasePool 实例，复用其已建立的 aiomysql 连接池。
     """
-    根据手机号查询 subsid。
-    """
+    if gbase_pool is None:
+        logger.error("未注入 GBase 连接池，无法查询 subsid")
+        return None
     try:
-        async with gbase_db_pool.acquire() as conn:
+        async with gbase_pool.pool.acquire() as conn:
             async with conn.cursor() as cursor:
                 # 执行SQL查询
                 sql = """SELECT subsid FROM subscriber WHERE servnumber=%s AND active='1'"""

@@ -17,7 +17,6 @@ from app.services.answer_generation import AnswerGenerationService
 from app.services.attachment_data_extraction import AttachmentDataExtractService
 from app.services.attachment_judge import AttachmentJudgeService
 from app.services.base_llm import BaseLLMService
-from app.services.candidate_add import CandidateAddService
 from app.services.candidate_selection import CandidateSelectionService
 from app.services.get_similar_qa import GetSimilarQAService
 from app.services.info_query import InfoQueryService
@@ -59,7 +58,6 @@ class AppContext:
     preprocess_query: PreprocessQueryService = field(init=False)
     rag: RAGService = field(init=False)
     retrieved_add: RetrievedAddService = field(init=False)
-    candidate_add: CandidateAddService = field(init=False)
     candidate_selection: CandidateSelectionService = field(init=False)
     get_similar_qa: GetSimilarQAService = field(init=False)
     qa_matching: QAMatchingService = field(init=False)
@@ -78,6 +76,7 @@ class AppContext:
         llm_int = _llm(self.settings.INT_LLM)
         llm_ans = _llm(self.settings.ANS_LLM)
         self.http = create_async_client()
+        self.gbase = GBasePool(self.settings.GBASE, db_name=self.settings.GBASE.db)
         self.intention_llm = llm_int
         self.answer_llm = llm_ans
 
@@ -89,11 +88,10 @@ class AppContext:
         self.preprocess_query = PreprocessQueryService(llm_int)
         self.rag = RAGService(client=self.http)
         self.retrieved_add = RetrievedAddService()
-        self.candidate_add = CandidateAddService()
         self.candidate_selection = CandidateSelectionService(llm_int)
         self.get_similar_qa = GetSimilarQAService()
         self.qa_matching = QAMatchingService(llm_int)
-        self.info_query = InfoQueryService(llm_int)
+        self.info_query = InfoQueryService(llm_int, gbase=self.gbase)
         self.redirection = RedirectionService()
         self.answer_generation = AnswerGenerationService(llm_ans)
         self.attachment_judge = AttachmentJudgeService(llm_int)
@@ -101,7 +99,6 @@ class AppContext:
         self.multi_api = MultiAPIService()
 
         self.redis = redis_client
-        self.gbase = GBasePool(self.settings.GBASE, db_name=self.settings.GBASE.db)
 
     async def startup(self) -> None:
         """建立连接并按配置做一次 LLM 预热。"""

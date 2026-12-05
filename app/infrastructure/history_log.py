@@ -9,15 +9,15 @@ async def get_history_log(
         session: Optional[aiohttp.ClientSession] = None
 ) -> Optional[str]:
     """
-    异步获取指定 optionKey 对应的 result 值。
+    按 talkId 从 HISTORY_LOG_URL 获取历史日志：取响应 result.logs。
 
     Args:
-        talkId (str): 查询键。
+        talkId (str): 会话 ID。
         session (Optional[aiohttp.ClientSession]): 可选的 aiohttp 会话对象。
             若未提供，函数将自动创建临时会话。
 
     Returns:
-        Optional[str]: 成功返回 result 字段的字符串值；失败或无数据返回 None。
+        Optional[str]: 成功时返回 result.logs；失败、无数据或非 200 返回空字符串（不返回 None）。
     """
     params = {"talkId": talkId}
 
@@ -55,7 +55,3 @@ async def get_history_log(
         if should_close_session:
             await session.close()
 
-# --- 使用示例 ---
-# async def main():
-#     val = await get_history_log("123456789")
-#     print(f"获取到的结果: {val}")

@@ -115,7 +115,6 @@ class MultiAPIService:
                                 self._emit_stream_event("logs", json_data, writer)
                                 break
 
-                # self._emit_stream_event("answer_chunk", f"\n多接口agent工具调用总时间：{tool_duration:.2f} 秒", writer)
                 if send_formTable:
                     writer(formTable_data)
 

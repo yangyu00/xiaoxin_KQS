@@ -1,6 +1,7 @@
 from typing import List, Dict, Any, Tuple, Optional
 from app.resources.general_knowledge import GK
 from string import Template
+from app.services.metadata_utils import extract_multi_api, extract_redirection
 
 
 class QAMatchingService:
@@ -47,29 +48,6 @@ class QAMatchingService:
             common_knowledge_block
         )
 
-    @staticmethod
-    def _extract_redirection(qa: Dict) -> Tuple[bool, Optional[str]]:
-        """从 QA 条目的 metadata 中提取跳转信息。
-
-        Returns:
-            (needs_redirection: bool, redirection_uri: Optional[str])
-        """
-        jump_target = qa.get("metadata", {}).get("跳转")
-        if jump_target:
-            return True, jump_target
-        return False, None
-
-    @staticmethod
-    def _extract_multi_api(qa: Dict) -> bool:
-        """从 QA 条目的 metadata 中提取跳转信息。
-
-        Returns:
-            (needs_redirection: bool, redirection_uri: Optional[str])
-        """
-        is_multi_api = qa.get("metadata", {}).get("多接口", None)
-        if is_multi_api is not None:
-            return True
-        return False
 
     async def _select_best_match_from_candidates(
             self,
@@ -204,9 +182,9 @@ $common_knowledge_block
                     "access_key": actual_qa.get("access_key", "")
                 }
                 # --- 检查是否需要跳转 ---
-                needs_redirection, redirection_uri = self._extract_redirection(actual_qa)
+                needs_redirection, redirection_uri = extract_redirection(actual_qa)
                 # --- 检查是否是多接口 ---
-                is_multi_api = self._extract_multi_api(actual_qa)
+                is_multi_api = extract_multi_api(actual_qa)
                 # 检查是否需要用户信息（看 metadata 是否有 '查询sql/接口'）
                 if actual_qa.get("metadata", {}).get("查询sql/接口"):
                     needs_info_query = True
@@ -260,9 +238,9 @@ $common_knowledge_block
                         "access_key": actual_qa.get("access_key", "")
                     }]
                     # --- 检查是否需要跳转 ---
-                    needs_redirection, redirection_uri = self._extract_redirection(actual_qa)
+                    needs_redirection, redirection_uri = extract_redirection(actual_qa)
                     # --- 检查是否是多接口 ---
-                    is_multi_api = self._extract_multi_api(actual_qa)
+                    is_multi_api = extract_multi_api(actual_qa)
                     # 检查是否需要用户信息（看 metadata 是否有 '查询sql/接口'）
                     if actual_qa.get("metadata", {}).get("查询sql/接口"):
                         needs_info_query = True

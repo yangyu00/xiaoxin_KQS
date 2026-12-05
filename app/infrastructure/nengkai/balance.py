@@ -1,4 +1,3 @@
-import asyncio
 import aiohttp
 
 
@@ -49,12 +48,3 @@ async def get_balance_data(tel):
         return {"error": "Failed to get data from balance 能开 API"}
 
     return nengkai_data
-
-
-async def main(tel):
-    data = await get_balance_data(tel)
-    print(data)
-
-
-if __name__ == '__main__':
-    asyncio.run(main("19819791207"))

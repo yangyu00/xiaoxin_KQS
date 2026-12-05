@@ -2,7 +2,7 @@ from typing import Optional
 
 
 class AttachmentJudgeService:
-    """专门处理最终答案生成的服务，支持流式输出。"""
+    """附件展示判断服务：依据 attachment_exists 与最终回答判断是否展示附件。"""
 
     def __init__(self, llm_client):
         self.llm_client = llm_client

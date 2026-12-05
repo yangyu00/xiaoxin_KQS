@@ -6,19 +6,17 @@ from dotenv import load_dotenv
 import httpx
 import asyncio
 
-# 获取当前 settings.py 所在目录的父目录（即项目根目录）
+# 定位项目根目录以加载 .env
 BASE_DIR = Path(__file__).resolve().parent.parent
 env_path = BASE_DIR / ".env"
 load_dotenv(dotenv_path=env_path)
-# 加载 .env 文件（假设在项目根目录）
-load_dotenv()
 
 
 async def api_test(api_code: str, phone: str, region_num: str = None):
     # 从 .env 获取 API 地址
-    base_url = os.getenv("USER_INFO_API_URL")
+    base_url = os.getenv("ZC_USER_INFO_API_URL")
     if not base_url:
-        print("❌ 错误：未在 .env 中找到 USER_INFO_API_URL")
+        print("❌ 错误：未在 .env 中找到 ZC_USER_INFO_API_URL")
         return
 
     staff_no = "00000000"

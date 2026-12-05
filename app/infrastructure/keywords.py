@@ -45,7 +45,7 @@ async def get_ids(
         session: Optional[aiohttp.ClientSession] = None
 ) -> List[str]:
     """
-    异步获取指定 optionKey 对应的 result 值。
+    按 keyword 从 KNOWLEDGE_IDS_BY_KEYWORD_URL 获取 result 字段。
 
     Args:
         keyword (str): 查询键。
@@ -90,7 +90,3 @@ async def get_ids(
         if should_close_session:
             await session.close()
 
-# --- 使用示例 ---
-# async def main():
-#     val = await get_keywords()
-#     print(f"获取到的结果: {val}")

@@ -1,7 +1,6 @@
-# my_test_unit/test_llm.py
-"""
-测试 LLM 是否可以通过 DashScope API 正常调用。
-使用 .env 中的 LLM_API_KEY、LLM_BASE_URL 和 LLM_MODEL_NAME。
+"""测试意图 LLM 端点是否可正常调用。
+
+从随包 .env 读取 INT_LLM_API_KEY / INT_LLM_BASE_URL / INT_LLM_MODEL_NAME。
 """
 
 import os
@@ -11,23 +10,21 @@ from dotenv import load_dotenv
 from openai import AsyncOpenAI
 import asyncio
 
-# 获取当前 settings.py 所在目录的父目录（即项目根目录）
+# 定位项目根目录以加载 .env
 BASE_DIR = Path(__file__).resolve().parent.parent
 env_path = BASE_DIR / ".env"
 load_dotenv(dotenv_path=env_path)
-# 加载 .env 文件（假设在项目根目录）
-load_dotenv()
 
 
 async def test_llm():
     client = AsyncOpenAI(
-        api_key=os.getenv("LLM_API_KEY"),
-        base_url=os.getenv("LLM_BASE_URL"),
+        api_key=os.getenv("INT_LLM_API_KEY"),
+        base_url=os.getenv("INT_LLM_BASE_URL"),
     )
 
     try:
         completion = await client.chat.completions.create(
-            model=os.getenv("LLM_MODEL_NAME"),
+            model=os.getenv("INT_LLM_MODEL_NAME"),
             messages=[
                 {"role": "user", "content": "你好，请介绍一下你自己。"}
             ],
