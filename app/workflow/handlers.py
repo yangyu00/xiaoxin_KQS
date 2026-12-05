@@ -246,20 +246,6 @@ async def attachment_judge(state: GraphState, ctx: AppContext) -> StatePatch:
     return {"show_attachment": show_attachment}
 
 
-async def troubleshoot(state: GraphState, ctx: AppContext) -> StatePatch:
-    question = state["original_question"]
-    additional_info = state.get("additional_info")
-    if additional_info:
-        question = f"{question}附件内容为：{additional_info}"
-    final_answer = await ctx.troubleshoot.generate_answer(
-        original_question=question,
-        matched_qa_list=state.get("matched_qa") or [],
-        region_num=state.get("region_num"),
-        cached_phone=state.get("cached_phone"),
-    )
-    return {"final_answer": final_answer}
-
-
 async def multi_api(state: GraphState, ctx: AppContext) -> StatePatch:
     final_answer, needs_redirection, redirection_uri = await ctx.multi_api.generate_answer(
         session_id=state.get("session_id"),

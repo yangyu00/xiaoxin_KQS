@@ -163,7 +163,6 @@ class RuleMatchService:
         """
         rule_filtered_qa_1 = []
         rule_filtered_qa_2 = []
-        rule_filtered_qa_3 = []
         ############### 第一步，排除无意义的qa，一般情况下，就是q为“。。。”的qa ###############
         for item in retrieved_qa:
             matched_question = item.get("question", "")
@@ -202,14 +201,7 @@ class RuleMatchService:
             if pass_condition_str and is_pass:
                 rule_filtered_qa_2.append(item)
 
-        ############### 第三步，为支持排障主流程, 增加的逻辑 ###############
-        for item in rule_filtered_qa_2:
-            if 900 < int(item['access_key']) < 1000:
-                continue
-
-            rule_filtered_qa_3.append(item)
-
-        return rule_filtered_qa_3
+        return rule_filtered_qa_2
 
     async def is_spec_answer(self, user_query: str) -> bool:
         # 1. 定义要查询的特定知识ID

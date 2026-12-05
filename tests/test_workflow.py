@@ -30,7 +30,7 @@ TEST_ENV = {
 
 
 def test_node_specs_are_unique_and_reference_valid_state_keys():
-    assert len(NODE_SPECS) == 15
+    assert len(NODE_SPECS) == 14
     assert len(NODE_NAMES) == len(NODE_SPECS)
     declared = set(GraphState.__annotations__)
     for spec in NODE_SPECS:
@@ -64,7 +64,6 @@ def test_after_matched_covers_all_branches():
 
     assert routing.after_matched(base) == "answer_generation"
     assert routing.after_matched({**base, "needs_redirection": True}) == "redirection"
-    assert routing.after_matched({**base, "matched_qa": [{"matched_index": 901}]}) == "troubleshoot"
     assert routing.after_matched({**matched, "needs_info_query": True}) == "info_query"
     assert routing.after_matched({**matched, "is_multi_api": True}) == "info_query"
     assert routing.after_matched({**matched, "is_multi_api": True, "after_info_query": True}) == "multi_api"
@@ -73,7 +72,7 @@ def test_after_matched_covers_all_branches():
 def test_after_candidate_select_shortcut():
     base = initial_state(question="q")
     assert routing.after_candidate_select({**base, "just_get_similar_qa": True}) == "get_similar_qa"
-    assert routing.after_candidate_select(base) == "troubleshoot"
+    assert routing.after_candidate_select(base) == "answer_generation"
     assert routing.after_candidate_select({**base, "candidate_qa": [{}]}) == "qa_match"
     assert routing.after_candidate_select({**base, "final_answer": "x"}) == "answer_generation"
 

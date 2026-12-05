@@ -29,7 +29,6 @@
 3. `candidate_select` 节点先调 `RetrievedAddService.add_retrieved`：取关键词表 → 保留出现在原始问题中的关键词 → 按关键词取知识 ID → `QueryByIdsRequest(ids=...)` 查回条目；新增条目 `index = len(retrieved_qa)+1`，同样把 `metadata["content"]` 作为 `answer` 后 pop。
 4. `spec_query` 用于 `is_spec_answer`（固定知识 ID `202607071721250166` 取回规则文本）与按 ID 补充场景，转换规则同上。
 5. 候选过滤 / 择优：`rule_match`（关键匹配、停止匹配）、`candidate_selection`（过滤规则、最多 5 个）、`qa_matching`（LLM 唯一匹配 / 择优）。
-6. 索引约定：`candidate_index >= 900` 的候选在 `get_similar_qa` 中直接用编号作 `id`；`rule_match.rule_match` 第三步排除 `900 < int(access_key) < 1000` 的条目（留给排障主流程）；`candidate_selection.select_candidates` 的提示词要求索引大于 900 的候选至少保留 1 个。这三处阈值彼此独立，维护时不要混为一谈。
 
 ## metadata 字段清单（按代码分析）
 
@@ -62,7 +61,7 @@
 
 `app/services/get_similar_qa.py` 组装 `SearchResultItem` 时把 `metadata` 固定置为 `{}`，`similarity_score` / `distance` / `source` 也置空值；即 `POST /getSimilarQA` 与 `/ask` 的 `get_similar_qa` 事件不向外暴露 metadata。
 
-`SearchResultItem`（`models.py`）字段与组装口径：`id`（`candidate_index < 900` 时取 `retrieved_qa` 中对应 `access_key`，否则取 `candidate_index` 字符串）、`file_id=""`、`file_path=""`、`text=<candidate_qa.question>`、`content=<candidate_qa.answer>`、`metadata={}`、`similarity_score=0.0`、`distance=0.0`、`source=""`；`SearchResponseData` 字段为 `query` / `results` / `total` / `search_time_ms`。
+`SearchResultItem`（`models.py`）字段与组装口径：`id`（取 `retrieved_qa` 中对应 `access_key`；无对应项时跳过该候选）、`file_id=""`、`file_path=""`、`text=<candidate_qa.question>`、`content=<candidate_qa.answer>`、`metadata={}`、`similarity_score=0.0`、`distance=0.0`、`source=""`；`SearchResponseData` 字段为 `query` / `results` / `total` / `search_time_ms`。
 
 
 ## 下游消费点一览
@@ -75,7 +74,7 @@
 | `app/services/stuff_matched_qa.py` | 同上（历史快捷询问路径） | 同上 |
 | `app/data_acquisition/party_interfaces/info_query.py` | `extract_full_code(metadata)` 的结果 | 分派 zc / nk / 多接口，回填 `ref_info` 与 `api_code` |
 | `app/services/answer_generation.py` | `attachment_exists`、派生 `api_code` | 附件话术、`api_code_extend` 日志、`formTable`（`YESY_ZJYEBD` → answerType 2，`baoyuefei` → answerType 3） |
-| `app/workflow/routing.py` | 上述布尔状态 | 决定 `info_query` / `multi_api` / `redirection` / `troubleshoot` 分支 |
+| `app/workflow/routing.py` | 上述布尔状态 | 决定 `info_query` / `multi_api` / `redirection` 分支 |
 
 ## 维护约定
 

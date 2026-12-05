@@ -6,11 +6,11 @@
 
 本仓库是一个「检索 + 匹配 + 业务数据查询 + 流式生成」的客服问答后端：接收自然语言问题（可带附件、历史会话 ID、区域编号），经 LangGraph 状态机编排后，返回供前台客服人员直接使用的回复（`app/services/answer_generation.py` 的系统提示词明确要求「供前台客服人员直接使用」）。仓库不含前端页面、向量检索服务本体、LLM 服务与业务数据库，这些均为通过 `*_URL` 与凭据键指向的外部上游。
 
-一次请求的端到端链路：`app/api/routes.py` 把请求体转成 `initial_state()` 构造的 `GraphState`（33 个键，`total=False`，见 `app/domain/state.py`）；`app/workflow/graph.py` 在 `lifespan` 中把 15 个 `NodeSpec`、9 条条件边与 6 条静态边编译成 `CompiledStateGraph`，入口节点为 `skip_connection`；每个节点由 `app/workflow/handlers.py` 描述「算什么」，由 `make_node` 统一处理计时、`logs` / `messages` 事件与异常兜底；业务算法落在 `app/services/`，两类取数实现按来源落在 `app/data_acquisition/`（向量检索 / 甲方接口），其余外部连接落在 `app/infrastructure/`。`/ask` 以 `text/event-stream` 逐节点推送事件并以 `data: [DONE]` 结束，`/getSimilarQA` 从 `get_similar_qa` 事件取回结果后返回 `SearchResponseData` JSON，`/health` 只返回健康状态。
+一次请求的端到端链路：`app/api/routes.py` 把请求体转成 `initial_state()` 构造的 `GraphState`（33 个键，`total=False`，见 `app/domain/state.py`）；`app/workflow/graph.py` 在 `lifespan` 中把 14 个 `NodeSpec`、9 条条件边与 5 条静态边编译成 `CompiledStateGraph`，入口节点为 `skip_connection`；每个节点由 `app/workflow/handlers.py` 描述「算什么」，由 `make_node` 统一处理计时、`logs` / `messages` 事件与异常兜底；业务算法落在 `app/services/`，两类取数实现按来源落在 `app/data_acquisition/`（向量检索 / 甲方接口），其余外部连接落在 `app/infrastructure/`。`/ask` 以 `text/event-stream` 逐节点推送事件并以 `data: [DONE]` 结束，`/getSimilarQA` 从 `get_similar_qa` 事件取回结果后返回 `SearchResponseData` JSON，`/health` 只返回健康状态。
 
-核心能力：历史会话状态恢复、附件内容抽取与报错附件改写、问题清洗与要素抽取（错误信息 / 资源序号 / 产品名称 / 产品 ID / 号码）、RAG 检索与规则过滤、LLM 候选筛选与 QA 匹配、按匹配条目 `metadata` 触发用户信息查询或多接口 / 排障、跳转、LLM 流式答案生成与附件展示判断。每个节点的耗时记入 `node_durations` / `total_duration`，同名节点重复执行以 `#2/#3…` 计数，无次数上限。
+核心能力：历史会话状态恢复、附件内容抽取与报错附件改写、问题清洗与要素抽取（错误信息 / 资源序号 / 产品名称 / 产品 ID / 号码）、RAG 检索与规则过滤、LLM 候选筛选与 QA 匹配、按匹配条目 `metadata` 触发用户信息查询或多接口、跳转、LLM 流式答案生成与附件展示判断。每个节点的耗时记入 `node_durations` / `total_duration`，同名节点重复执行以 `#2/#3…` 计数，无次数上限。
 
-运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；环境变量只在 `app/core/settings.py` 读取，随包 `.env` 与 `.env.example` 共 41 个键；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
+运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；环境变量只在 `app/core/settings.py` 读取，随包 `.env` 与 `.env.example` 共 40 个键；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
 
 时间口径依赖宿主机本地时区：`app/data_acquisition/party_interfaces/parameters.py` 的 `parse_time_range` / `compute_cycle` 与 `app/services/answer_generation.py` 使用无时区信息的 `datetime.now()`；仓库未提供 `TZ` 配置项，部署时需保证容器时区与业务口径一致。
 
@@ -35,7 +35,7 @@ xiaoxin_kqs/
 │   └── manual/                  # 需外部服务的手动连通性 / 冒烟脚本
 ├── pyproject.toml
 ├── Dockerfile                   # 单阶段容器构建（不含 compose 编排）
-├── .env                         # 随包交付的配置，共 41 个键
+├── .env                         # 随包交付的配置，共 40 个键
 └── .env.example                 # 字段模板，用于换环境时对照
 ```
 
@@ -140,9 +140,9 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 | Redis | `REDIS_HOST`(localhost)、`REDIS_PORT`(6379)、`REDIS_DB`(0)、`REDIS_PASSWORD`(空串转 `None`)、`REDIS_MAX_CONNECTIONS`(10)、`REDIS_DEFAULT_EXPIRE`(1800) | 使用代码内默认值，不阻断启动 |
 | MinIO | `MINIO_HOST`(localhost)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false)；`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` 默认空串 | 密钥两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera)；`GBASE_USER` / `GBASE_PASSWORD` 默认空串 | 用户 / 密码两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
-| 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`TROUBLESHOOT_SERVICE_URL`、`MULTIAPI_SERVICE_URL`、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`（默认 `http://localhost:8001` ~ `http://localhost:8005`，逐键见 `app/core/settings.py`）、`INFO_QUERY_TIMEOUT`(300)、`VLM2MD_URL`(http://localhost:23345/api/vLM/getContentMd)、`FILE2MD_URL`(http://localhost:23346/convert/upload) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供 |
+| 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`MULTIAPI_SERVICE_URL`、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`（默认 `http://localhost:8001` ~ `http://localhost:8005`，逐键见 `app/core/settings.py`）、`INFO_QUERY_TIMEOUT`(300)、`VLM2MD_URL`(http://localhost:23345/api/vLM/getContentMd)、`FILE2MD_URL`(http://localhost:23346/convert/upload) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供 |
 上述上游地址与凭据属外部依赖，由部署环境提供；本文档不列取值。
-全部配置项共 41 个键，键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 仅检查上表三组。
+全部配置项共 40 个键，键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 仅检查上表三组。
 
 **GraphState 键清单（33 个，`app/domain/state.py`）**：`initial_state()` 构造的初始状态为
 `history_id=None`、`file_id_list=None`、`user_id=None`、`create_time=None`、`session_id=None`、
@@ -228,26 +228,26 @@ flowchart TD
 ```
 
 完整分支以 `app/workflow/routing.py` 的边表为准；`stuff_matched_qa` 与 `qa_match`
-共用同一个 `after_matched` 决策函数。实际的分支口径（9 条条件边、6 条静态边）：
+共用同一个 `after_matched` 决策函数。实际的分支口径（9 条条件边、5 条静态边）：
 
 | 源节点 | 决策函数 | 目标节点 |
 | --- | --- | --- |
 | `skip_connection` | `after_skip_connection` | `is_spec_answer` / `stuff_matched_qa` / `answer_generation` |
-| `stuff_matched_qa` | `after_matched` | `redirection` / `info_query` / `troubleshoot` / `multi_api` / `answer_generation` |
+| `stuff_matched_qa` | `after_matched` | `redirection` / `info_query` / `multi_api` / `answer_generation` |
 | `is_spec_answer` | `after_is_spec_answer` | `attachment_data_extract` / `answer_generation` |
 | `attachment_data_extract` | `after_attachment_data_extract` | `preprocess_query` / `answer_generation` |
 | `rag_query` | `after_rag_query` | `candidate_select` / `answer_generation` |
-| `candidate_select` | `after_candidate_select` | `qa_match` / `answer_generation` / `get_similar_qa` / `troubleshoot` |
-| `qa_match` | `after_matched` | `redirection` / `info_query` / `troubleshoot` / `multi_api` / `answer_generation` |
+| `candidate_select` | `after_candidate_select` | `qa_match` / `answer_generation` / `get_similar_qa` |
+| `qa_match` | `after_matched` | `redirection` / `info_query` / `multi_api` / `answer_generation` |
 | `info_query` | `after_info_query` | `multi_api` / `answer_generation` |
 | `multi_api` | `after_multi_api` | `redirection` / `END` |
 
 静态边：`preprocess_query → rag_query`、`answer_generation → attachment_judge`、
-`get_similar_qa → END`、`redirection → END`、`attachment_judge → END`、`troubleshoot → END`。
+`get_similar_qa → END`、`redirection → END`、`attachment_judge → END`。
 
 ### 各节点作用
 
-下表按 `app/workflow/nodes.py` 的 `NODE_SPECS` 顺序给出 15 个节点的职责、主要状态/事件产出与失败兜底（`on_error` / `error_prefix`）；分支走向见上文边表，横切逻辑见下节。
+下表按 `app/workflow/nodes.py` 的 `NODE_SPECS` 顺序给出 14 个节点的职责、主要状态/事件产出与失败兜底（`on_error` / `error_prefix`）；分支走向见上文边表，横切逻辑见下节。
 
 | 节点 | 作用与主要产出 | 失败兜底 |
 | --- | --- | --- |
@@ -257,14 +257,13 @@ flowchart TD
 | `attachment_data_extract` | 按 `file_id_list` 读取附件内容；产出 `additional_info` / `final_answer` / `error`，无附件时直接放行。 | `final_answer=ATTACHMENT_FAILED` |
 | `preprocess_query` | 并行做问题清洗与极简摘要，抽取 `errinfo` / `inv_id` / `prodname` / `prodid` 与号码（模型抽取优先、文本正则兜底、Redis 历史仅在本轮无号码时回退），报错附件时改用报错正文重写问题；产出 `original_question` / `cleaned_question` / `minimal_question` / `extracted_info` / `cached_phone`。 | 无状态回滚，仅写入 `error`；错误前缀「预处理失败」 |
 | `rag_query` | 用 `cleaned_question` 与 `minimal_question` 分别检索 RAG 服务，去重后按相似度降序返回；产出 `retrieved_qa` / `final_answer`（无结果时为 `NO_MATCH`）/ `error`。 | `retrieved_qa=[]`、`final_answer=OUT_OF_SCOPE`；错误前缀「RAG查询失败」 |
-| `candidate_select` | 依次做检索结果补充（关键词 / access_key）、规则过滤、过滤规则筛选、LLM 择优（最多 5 个；提示词要求索引大于 900 的候选至少保留 1 个）；产出 `candidate_qa` / `final_answer` / `error`。 | `candidate_qa=[]`、`final_answer=OUT_OF_SCOPE`；错误前缀「候选选择失败」 |
+| `candidate_select` | 依次做检索结果补充（关键词 / access_key）、规则过滤、过滤规则筛选、LLM 择优（最多 5 个）；产出 `candidate_qa` / `final_answer` / `error`。 | `candidate_qa=[]`、`final_answer=OUT_OF_SCOPE`；错误前缀「候选选择失败」 |
 | `get_similar_qa` | 把 `candidate_qa` 组装成 `SearchResultItem`，发 `get_similar_qa` 事件（`search_results`）；`/getSimilarQA` 从该事件取回 `results`。节点只回写 `error`。 | 无状态回滚；错误前缀「获取相似QA」 |
 | `qa_match` | 用 LLM 从候选中择优，命中唯一项或走兜底匹配，并据 `metadata` 判断跳转 / 多接口 / 用户信息查询需求；产出 `matched_qa` / `needs_info_query` / `needs_redirection` / `redirection_uri` / `final_answer`。 | 复位 `needs_info_query` / `needs_redirection`，`final_answer=NO_MATCH`；错误前缀「QA匹配失败」 |
 | `info_query` | 并发调用用户信息 / 能开接口，为 `matched_qa` 注入 `ref_info`，统一号码口径并写 Redis 历史映射；产出 `matched_qa` / `zc_query_parameter` / `nk_query_parameter` / `cached_phone` / `extracted_info` / `after_info_query`。 | `after_info_query=True`；错误前缀「UserInfo查询失败」 |
 | `redirection` | 按 `redirection_uri` 发 `redirection` 事件（含 `access_key` / `cached_phone` / `session_id` / `redirection_uri`），并回写 `access_key` / `cached_phone`。 | `final_answer=OUT_OF_SCOPE` |
 | `answer_generation` | 已有 `final_answer` 时直接推送；否则按匹配条目的 SOP 原文与 `ref_info` 调 LLM 流式生成，逐块发 `answer_chunk`，`api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时另发 `formTable`；产出 `final_answer` / `access_key` / `attachment_exists`。 | `final_answer=OUT_OF_SCOPE` |
 | `attachment_judge` | 据 `attachment_exists` 与最终回答判断是否展示附件，发 `attachment_judge` 事件（`access_key` / `show_attachment`）；产出 `show_attachment`。 | `show_attachment=False` |
-| `troubleshoot` | 把问题（含附件内容）交给外部排障服务流式生成兜底答案；产出 `final_answer`。 | `final_answer=OUT_OF_SCOPE` |
 | `multi_api` | 把 `zc_query_parameter` / `nk_query_parameter` 交给外部多接口服务流式生成，可置 `needs_redirection` / `redirection_uri`；产出 `final_answer` / `needs_redirection` / `redirection_uri`。 | `final_answer=OUT_OF_SCOPE` |
 
 ### 节点横切逻辑

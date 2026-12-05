@@ -29,7 +29,6 @@ from app.services.redirection import RedirectionService
 from app.services.rule_match import RuleMatchService
 from app.services.skip_connection import SkipConnectionService
 from app.services.stuff_matched_qa import StuffMatchedQAService
-from app.services.troubleshoot import TroubleshootService
 
 
 def _llm(group) -> BaseLLMService:
@@ -65,7 +64,6 @@ class AppContext:
     redirection: RedirectionService = field(init=False)
     answer_generation: AnswerGenerationService = field(init=False)
     attachment_judge: AttachmentJudgeService = field(init=False)
-    troubleshoot: TroubleshootService = field(init=False)
     multi_api: MultiAPIService = field(init=False)
 
     redis: RedisClient = field(init=False)
@@ -95,7 +93,6 @@ class AppContext:
         self.redirection = RedirectionService()
         self.answer_generation = AnswerGenerationService(llm_ans)
         self.attachment_judge = AttachmentJudgeService(llm_int)
-        self.troubleshoot = TroubleshootService()
         self.multi_api = MultiAPIService()
 
         self.redis = redis_client

@@ -132,13 +132,6 @@ NODE_SPECS: tuple[NodeSpec, ...] = (
         on_error={"show_attachment": False},
     ),
     NodeSpec(
-        name="troubleshoot",
-        handler=handlers.troubleshoot,
-        description="正在运行<通用排障>节点",
-        emit=("final_answer", "error"),
-        on_error={"final_answer": OUT_OF_SCOPE},
-    ),
-    NodeSpec(
         name="multi_api",
         handler=handlers.multi_api,
         description="正在运行<多接口>节点",

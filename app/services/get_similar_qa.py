@@ -19,19 +19,14 @@ class GetSimilarQAService:
         for candidate in candidate_qa:
             candidate_index = candidate['candidate_index']
 
-            # 3. 根据 candidate_index 的值确定 id 和其他字段的来源
-            if candidate_index < 900:
-                # 如果小于 900，id 需要从 retrieved_qa 中查找 access_key
-                retrieved_item = retrieved_qa_map.get(candidate_index)
-                if retrieved_item:
-                    item_id = retrieved_item['access_key']
-                else:
-                    # 如果在 retrieved_qa 中未找到对应项，可以跳过或记录日志
-                    # 这里选择跳过，不添加到结果中
-                    continue
+            # 3. id 从 retrieved_qa 中按 candidate_index 查找对应的 access_key
+            retrieved_item = retrieved_qa_map.get(candidate_index)
+            if retrieved_item:
+                item_id = retrieved_item['access_key']
             else:
-                # 如果大于等于 900，id 就是 candidate_index 本身
-                item_id = str(candidate_index)
+                # 如果在 retrieved_qa 中未找到对应项，可以跳过或记录日志
+                # 这里选择跳过，不添加到结果中
+                continue
 
             # 4. 组装 SearchResultItem
             # text 和 content 始终来自 candidate_qa

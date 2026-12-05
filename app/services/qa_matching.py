@@ -195,11 +195,6 @@ $common_knowledge_block
 
                 matched_qa_list = [matched_entry]
 
-            elif matched_idx_1based > 900:
-                matched_qa_list = [{
-                    "matched_index": matched_idx_1based,
-                    "access_key": ""
-                }]
             else:
                 # 索引非法，视为 ambiguous
                 pass
@@ -212,21 +207,10 @@ $common_knowledge_block
             for item in candidate_qa:
                 idx_1based = item["candidate_index"]
 
-                if idx_1based > 900:
-                    # 直接构造 QA 对象，不依赖 retrieved_qa
-                    qa_obj = {
-                        "index": idx_1based,
-                        "question": item.get("question", ""),
-                        "answer": item.get("answer", ""),
-                        "metadata": {}  # metadata 为空对象
-                    }
-                    valid_candidates.append((idx_1based, qa_obj))
-
-                else:
-                    idx0 = idx_1based - 1
-                    if 0 <= idx0 < len(retrieved_qa):
-                        qa = retrieved_qa[idx0]
-                        valid_candidates.append((idx_1based, qa))
+                idx0 = idx_1based - 1
+                if 0 <= idx0 < len(retrieved_qa):
+                    qa = retrieved_qa[idx0]
+                    valid_candidates.append((idx_1based, qa))
 
             if valid_candidates:
                 selected_idx = await self._select_best_match_from_candidates(
@@ -248,12 +232,6 @@ $common_knowledge_block
                     # 检查是否需要用户信息（看 metadata 是否有 '查询sql/接口'）
                     if actual_qa.get("metadata", {}).get("查询sql/接口"):
                         needs_info_query = True
-
-                elif selected_idx > 900:
-                    matched_qa_list = [{
-                        "matched_index": selected_idx,
-                        "access_key": ""
-                    }]
 
         return {
             "matched_qa": matched_qa_list,

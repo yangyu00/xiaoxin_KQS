@@ -32,8 +32,6 @@ def after_matched(state: GraphState) -> str:
 
     matched = state.get("matched_qa") or []
     if matched:
-        if matched[0].get("matched_index", 0) > 900:
-            return "troubleshoot"
         if state.get("is_multi_api"):
             return "multi_api" if state.get("after_info_query") else "info_query"
         if state.get("needs_info_query") is True:
@@ -60,7 +58,7 @@ def after_candidate_select(state: GraphState) -> str:
         return "answer_generation"
     if state.get("candidate_qa"):
         return "qa_match"
-    return "troubleshoot"
+    return "answer_generation"
 
 
 def after_info_query(state: GraphState) -> str:
@@ -79,7 +77,7 @@ class ConditionalRoute:
 
 
 MATCH_BRANCHES = (
-    "redirection", "info_query", "troubleshoot", "multi_api", "answer_generation",
+    "redirection", "info_query", "multi_api", "answer_generation",
 )
 
 CONDITIONAL_ROUTES: tuple[ConditionalRoute, ...] = (
@@ -99,7 +97,7 @@ CONDITIONAL_ROUTES: tuple[ConditionalRoute, ...] = (
     ConditionalRoute("rag_query", after_rag_query, ("candidate_select", "answer_generation")),
     ConditionalRoute(
         "candidate_select", after_candidate_select,
-        ("qa_match", "answer_generation", "get_similar_qa", "troubleshoot"),
+        ("qa_match", "answer_generation", "get_similar_qa"),
     ),
     ConditionalRoute("qa_match", after_matched, MATCH_BRANCHES),
     ConditionalRoute("info_query", after_info_query, ("multi_api", "answer_generation")),
@@ -112,5 +110,4 @@ STATIC_EDGES: tuple[tuple[str, str], ...] = (
     ("get_similar_qa", END),
     ("redirection", END),
     ("attachment_judge", END),
-    ("troubleshoot", END),
 )

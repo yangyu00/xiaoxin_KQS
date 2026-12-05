@@ -169,10 +169,6 @@ class Settings:
         return self._int("INFO_QUERY_TIMEOUT", 300)
 
     @cached_property
-    def TROUBLESHOOT_SERVICE_URL(self) -> str:
-        return self._str("TROUBLESHOOT_SERVICE_URL", "http://localhost:8005")
-
-    @cached_property
     def MULTIAPI_SERVICE_URL(self) -> str:
         return self._str("MULTIAPI_SERVICE_URL", "http://localhost:8005")
 

@@ -70,11 +70,6 @@ class StuffMatchedQAService:
 
             matched_qa_list = [matched_entry]
 
-        elif matched_idx_1based > 900:
-            matched_qa_list = [{
-                "matched_index": matched_idx_1based,
-                "access_key": ""
-            }]
         else:
             return {
                 "error": "matched_idx_1based 超过界限",
