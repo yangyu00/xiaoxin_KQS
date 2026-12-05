@@ -1,16 +1,5 @@
-"""第二部分数据获取：甲方查询接口（智策中枢 zc / 能开 nk / GBase）。"""
-from .api_code_extend import get_api_code_extend
-from .gbase import GBasePool
-from .info_query import InfoQueryService
-from .nk import NKClient
-from .parameters import QueryParameterBuilder
-from .zc import ZCClient
+"""第二部分数据获取：甲方查询接口（智策中枢 zc / 能开 nk / GBase）。
 
-__all__ = [
-    "InfoQueryService",
-    "ZCClient",
-    "NKClient",
-    "QueryParameterBuilder",
-    "GBasePool",
-    "get_api_code_extend",
-]
+实现按职责拆分：info_query / parameters / zc / nk / gbase / nengkai。
+调用方按具体子模块路径引用；参数口径见本目录 README.md。
+"""

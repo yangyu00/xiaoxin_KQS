@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 from loguru import logger
 
 from app.api.schemas import QuestionRequest, SearchRequest
-from app.domain.models import SearchResponseData
+from app.data_acquisition.vector_retrieval.models import SearchResponseData
 from app.domain.state import GraphState, initial_state
 
 router = APIRouter()

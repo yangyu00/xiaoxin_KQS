@@ -1,7 +1,7 @@
 from typing import List, Dict
 from langgraph.config import get_stream_writer
 
-from app.domain.models import SearchResultItem
+from app.data_acquisition.vector_retrieval.models import SearchResultItem
 
 
 class GetSimilarQAService:

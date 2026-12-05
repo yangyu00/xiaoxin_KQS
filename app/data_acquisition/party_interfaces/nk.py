@@ -61,6 +61,3 @@ class NKClient:
                 "data": None,
                 "error": f"用户信息查询异常: {str(e)}"
             }
-
-    # 兼容旧调用名
-    nk_query = query

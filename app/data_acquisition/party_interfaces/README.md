@@ -170,9 +170,11 @@ SELECT subsid FROM subscriber WHERE servnumber=%s AND active='1'
 
 ---
 
-## 兼容层与维护约定
+## 维护约定
 
-| 旧路径（仅 re-export） | 新实现 |
+拆分时已删除下表原路径文件；所有引用直达本模块。`InfoQueryService` 只做编排，调用直接落到 `ZCClient.query` / `NKClient.query`。
+
+| 原路径（已从仓库删除） | 现实现 |
 | --- | --- |
 | `app/services/info_query.py` | `info_query.py` + `zc.py` + `nk.py` + `parameters.py` |
 | `app/infrastructure/gbase.py` | `gbase.py` |

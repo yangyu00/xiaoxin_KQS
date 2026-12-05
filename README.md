@@ -26,10 +26,10 @@ xiaoxin_kqs/
 │   ├── data_acquisition/        # 数据获取层：两类取数按来源分模块（见其 README）
 │   │   ├── vector_retrieval/    #   A：Milvus 中间件 / 向量检索，含 metadata 契约
 │   │   └── party_interfaces/    #   B：甲方接口 zc / nk / GBase，含参数提取
-│   ├── domain/                  # GraphState；models.py 为 A 侧契约的兼容转发
+│   ├── domain/                  # GraphState（状态定义）
 │   ├── workflow/                # graph / routing / nodes / handlers / tracking
-│   ├── services/                # 业务算法；rag / retrieved_add / metadata_utils / info_query 为兼容转发
-│   ├── infrastructure/          # Redis / MinIO / HTTP / 解析工具；GBase / nengkai 为兼容转发
+│   ├── services/                # 业务算法：匹配 / 候选 / 生成 / 流式输出
+│   ├── infrastructure/          # Redis / MinIO / HTTP / 文件与号码工具
 │   └── resources/               # 通用知识等静态数据
 ├── tests/                       # 50 个纯逻辑单元测试（无需外部服务）
 │   └── manual/                  # 需外部服务的手动连通性 / 冒烟脚本
@@ -167,13 +167,13 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 | 编排层 | `app/workflow` | 图装配、分支决策、节点横切逻辑 | services / core / domain |
 | 业务层 | `app/services` | 检索、匹配、查询、生成等具体算法 | infrastructure / core / domain |
 | 数据获取层 | `app/data_acquisition` | 两类取数实现：向量检索（metadata） / 甲方接口（zc / nk / GBase） | core / domain / infrastructure |
-| 基础设施层 | `app/infrastructure` | Redis、MinIO、HTTP、文件与号码工具；GBase / nengkai 旧路径仅转发 | core |
-| 领域层 | `app/domain` | `GraphState` 与跨层复用的数据模型 | 无 |
+| 基础设施层 | `app/infrastructure` | Redis、MinIO、HTTP、文件与号码工具 | core |
+| 领域层 | `app/domain` | `GraphState`（状态定义）；检索协议模型归 `vector_retrieval/models.py` | 无 |
 | 核心层 | `app/core` | 配置、依赖容器、日志、统一话术 | 无 |
 
-分层依赖方向：`api → workflow → services → infrastructure / domain → core`，
-下层不反向依赖上层。`AppContext` 是唯一的装配点：17 个服务、两个 LLM 客户端、
-HTTP 客户端与 GBase 连接池在 `AppContext.__post_init__` 中集中构造，由 FastAPI `lifespan`
+分层依赖方向：`api → workflow → services / data_acquisition → infrastructure / domain → core`，
+下层不反向依赖上层。`AppContext` 是唯一的装配点：14 个业务服务、两类取数客户端、
+两个 LLM 客户端、HTTP 客户端与 GBase 连接池在 `AppContext.__post_init__` 中集中构造，由 FastAPI `lifespan`
 创建并挂到 `app.state`，关闭时统一释放；Redis 使用 `app/infrastructure/redis_client.py` 的模块级共享实例，仅挂载到 `self.redis`。节点依赖由 `make_node(spec, ctx, debug=...)`
 闭包注入。
 
@@ -188,8 +188,8 @@ HTTP 客户端与 GBase 连接池在 `AppContext.__post_init__` 中集中构造�
 
 - zc 采用「全量提取参数、一次性下发、接收方自动过滤」；nk 每个业务维护专属入参和处理逻辑。
 - B 侧不直接读 metadata 原文，只通过 A 侧的 `metadata.extract_full_code` 拿接口编码。
-- 旧的 `app/services/rag.py` / `retrieved_add.py` / `metadata_utils.py` / `info_query.py`、`app/infrastructure/gbase.py` / `nengkai/*` / `keywords.py` / `api_code_extend.py` 与 `app/domain/models.py` 保留为兼容转发层（仅 re-export）；`AppContext` 与主要业务服务已直接引用新模块，后续维护只改 `app/data_acquisition/`。
-- 边界、迁移映射与新增接口 / 字段的约定见 [app/data_acquisition/README.md](app/data_acquisition/README.md)。
+- 旧的 `app/services/rag.py` / `retrieved_add.py` / `metadata_utils.py` / `info_query.py`、`app/infrastructure/gbase.py` / `nengkai/*` / `keywords.py` / `api_code_extend.py` 与 `app/domain/models.py` 已删除；所有引用直达 `app/data_acquisition/`，后续维护只改这里。
+- 边界、模块归属与新增接口 / 字段的约定见 [app/data_acquisition/README.md](app/data_acquisition/README.md)。
 
 ### 一次请求的链路
 
@@ -285,7 +285,7 @@ NodeSpec(
 
 ## 设计与实现说明
 
-服务层仍有部分自建 `httpx.AsyncClient`；已在 `infrastructure/http.py` 提供共享工厂，由 `app/data_acquisition/vector_retrieval/client.py` 的 `RAGService` 先行接入（经 `AppContext` 注入）。
+部分客户端仍自建 `httpx.AsyncClient`；已在 `infrastructure/http.py` 提供共享工厂，由 `vector_retrieval/client.py` 的 `RAGService` 先行接入（经 `AppContext` 注入），`party_interfaces/zc.py` 的客户端则由 `AppContext.aclose()` 统一释放。
 
 
 ## 验证

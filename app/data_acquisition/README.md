@@ -48,9 +48,11 @@ app/data_acquisition/
 
 关键点：**B 侧不直接读 metadata 原文**，只通过 `vector_retrieval.metadata.extract_full_code` 拿到 `接口-XXX` / `能开-XXX` 编码；A 侧不调用任何甲方业务接口。
 
-## 兼容转发层文件清单
+## 模块归属（原路径已删除）
 
-| 转发层文件 | 对应实现 | 说明 |
+拆分时同步删除了下表的原路径文件；所有引用直达本目录下对应模块。
+
+| 原路径（已从仓库删除） | 现模块 | 说明 |
 | --- | --- | --- |
 | `app/services/rag.py` | `vector_retrieval/client.py` | `RAGService` |
 | `app/services/retrieved_add.py` | `vector_retrieval/retrieved_add.py` | `RetrievedAddService` |
@@ -62,11 +64,9 @@ app/data_acquisition/
 | `app/infrastructure/api_code_extend.py` | `party_interfaces/api_code_extend.py` | `get_api_code_extend` |
 | `app/infrastructure/nengkai/*.py` | `party_interfaces/nengkai/*.py` | 余额 / 包月费业务 |
 
-下表文件为**兼容转发层**（只做 re-export，不含实现）；`app/core/context.py` 与主要业务服务直接引用新模块。
-
 ## 维护约定
 
-- 新增 / 修改取数实现，只改对应新模块；不要在兼容转发层里写业务逻辑。
+- 新增 / 修改取数实现，只改 `app/data_acquisition/` 下对应模块；不要在 `app/services/` / `app/infrastructure/` 补回转发文件或同名实现。
 - 新增 `metadata` 键：先在 `vector_retrieval/README.md` 登记，解析函数放 `vector_retrieval/metadata.py`。
 - 新增 zc 参数：同步 `party_interfaces/parameters.py` 的参数字典与 `party_interfaces/zc.py` 的 `businessInfo`（全量下发，不做按接口白名单裁剪）。
 - 新增 nk 业务：在 `party_interfaces/nengkai/` 加实现文件、`party_interfaces/nk.py` 加分派分支、`party_interfaces/README.md` 登记专属入参与处理逻辑。

@@ -11,6 +11,9 @@ from loguru import logger
 
 from app.core.settings import Settings, settings
 from app.data_acquisition.party_interfaces.gbase import GBasePool
+from app.data_acquisition.party_interfaces.info_query import InfoQueryService
+from app.data_acquisition.vector_retrieval.client import RAGService
+from app.data_acquisition.vector_retrieval.retrieved_add import RetrievedAddService
 from app.infrastructure.http import create_async_client
 from app.infrastructure.redis_client import RedisClient, redis_client
 from app.services.answer_generation import AnswerGenerationService
@@ -19,13 +22,10 @@ from app.services.attachment_judge import AttachmentJudgeService
 from app.services.base_llm import BaseLLMService
 from app.services.candidate_selection import CandidateSelectionService
 from app.services.get_similar_qa import GetSimilarQAService
-from app.data_acquisition.party_interfaces.info_query import InfoQueryService
 from app.services.multi_api import MultiAPIService
 from app.services.preprocess_query import PreprocessQueryService
 from app.services.qa_matching import QAMatchingService
-from app.data_acquisition.vector_retrieval.client import RAGService
 from app.services.redirection import RedirectionService
-from app.data_acquisition.vector_retrieval.retrieved_add import RetrievedAddService
 from app.services.rule_match import RuleMatchService
 from app.services.skip_connection import SkipConnectionService
 from app.services.stuff_matched_qa import StuffMatchedQAService
@@ -112,6 +112,7 @@ class AppContext:
     async def aclose(self) -> None:
         """按创建的逆序释放资源，任一失败不影响其余清理。"""
         for label, coro in (
+            ("智策中枢客户端", self.info_query.close()),
             ("HTTP / RAG 客户端", self.http.aclose()),
             ("Redis 连接池", self.redis.close()),
             ("GBase 连接池", self.gbase.close()),

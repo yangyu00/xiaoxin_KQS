@@ -173,8 +173,5 @@ class ZCClient:
                 "error": f"用户信息查询异常: {str(e)}"
             }
 
-    # 兼容旧调用名
-    zc_query = query
-
     async def close(self) -> None:
         await self.api_client.aclose()

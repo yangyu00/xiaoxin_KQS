@@ -4,14 +4,12 @@
 - 智策中枢接口 → ``zc.py``
 - 能开接口 → ``nk.py``
 - GBase / 能开各业务 → ``gbase.py`` / ``nengkai/``
-
 """
-from typing import Any, Dict, List, Optional, Tuple
 import asyncio
+from typing import Any, Dict, List, Optional, Tuple
 
 from loguru import logger
 
-from app.core.settings import settings
 from app.infrastructure.redis_client import redis_client
 
 from .nk import NKClient
@@ -27,22 +25,6 @@ class InfoQueryService:
         self.parameters = QueryParameterBuilder()
         self.zc_client = ZCClient()
         self.nk_client = NKClient(gbase=gbase)
-
-        # 兼容原有属性（当前代码未直接使用，保留供排障与后续扩展）
-        self.zc_base_url = settings.ZC_USER_INFO_API_URL
-        self.sql_base_url_dict = {
-            "product": settings.PROD_USER_INFO_API_URL,
-            "bill": settings.BILL_USER_INFO_API_URL
-        }
-        self.api_client = self.zc_client.api_client
-
-    async def zc_query(self, *args, **kwargs) -> Dict[str, Any]:
-        """兼容旧调用：转发到 ZCClient.query。"""
-        return await self.zc_client.query(*args, **kwargs)
-
-    async def nk_query(self, *args, **kwargs) -> Dict[str, Any]:
-        """兼容旧调用：转发到 NKClient.query。"""
-        return await self.nk_client.query(*args, **kwargs)
 
     async def _safe_query(self, query_func, **kwargs):
         """
@@ -126,7 +108,7 @@ class InfoQueryService:
 
                 task = asyncio.create_task(
                     self._safe_query(
-                        self.zc_query,
+                        self.zc_client.query,
                         api_code=pure_code,
                         user_id=user_id if user_id is not None else "",
                         phone=cached_phone if cached_phone is not None else "",
@@ -151,7 +133,7 @@ class InfoQueryService:
                 pure_code = api_full_code.replace("能开-", "", 1)
                 task = asyncio.create_task(
                     self._safe_query(
-                        self.nk_query,
+                        self.nk_client.query,
                         api_name=pure_code,
                         params=nk_query_parameter,
                     )
