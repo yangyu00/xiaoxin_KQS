@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping
 from langgraph.config import get_stream_writer
 from loguru import logger
 
+from app.core.tracing import request_id
 from app.domain.state import GraphState
 
 if TYPE_CHECKING:
@@ -54,6 +55,7 @@ def make_node(spec: NodeSpec, ctx: "AppContext") -> Callable:
                 "current_node": spec.name,
                 "node_state": "processing",
                 "output": spec.description,
+                "request_id": request_id(),
             })
 
         started = perf_counter()
@@ -83,6 +85,7 @@ def make_node(spec: NodeSpec, ctx: "AppContext") -> Callable:
             "current_node": spec.name,
             "node_duration": duration,
             "total_duration": total_duration,
+            "request_id": request_id(),
         }
         if spec.emit:
             event.update({k: v for k, v in full_result.items() if k in spec.emit})

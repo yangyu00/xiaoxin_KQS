@@ -91,3 +91,47 @@ def test_llm_call_config_defaults_and_overrides():
     assert custom.LLM_CALL.timeout == 12.5
     assert custom.LLM_CALL.max_retries == 4
     assert custom.LLM_CALL.max_tokens == 2048
+
+
+def test_llm_infrastructure_defaults():
+    cfg = Settings(FULL_ENV)
+    call = cfg.LLM_CALL
+    assert (call.rpm, call.tpm) == (0, 0)
+    assert call.cache_enabled is True and call.cache_ttl == 300.0
+    assert call.cache_max_entries == 512
+    assert call.content_retries == 1
+    assert call.cb_failure_threshold == 5
+    assert call.cb_recovery_timeout == 30.0
+    assert call.cb_half_open_max == 1
+    assert call.structured_prompt_hint is True
+    assert cfg.INT_LLM.has_fallback is False
+    assert cfg.ANS_LLM.has_fallback is False
+
+
+def test_llm_infrastructure_overrides_and_fallback_group():
+    cfg = Settings({
+        **FULL_ENV,
+        "LLM_RPM": "60",
+        "LLM_TPM": "10000",
+        "LLM_CACHE_ENABLED": "false",
+        "LLM_CONTENT_RETRIES": "3",
+        "LLM_CB_FAILURE_THRESHOLD": "7",
+        "LLM_STRUCTURED_PROMPT_HINT": "off",
+        "INT_LLM_FALLBACK_BASE_URL": "http://localhost:2/v1",
+        "INT_LLM_FALLBACK_API_KEY": "fb-key",
+        "INT_LLM_FALLBACK_MODEL_NAME": "fb-model",
+        "ANS_LLM_FALLBACK_BASE_URL": "http://localhost:3/v1",
+    })
+    call = cfg.LLM_CALL
+    assert (call.rpm, call.tpm) == (60, 10000)
+    assert call.cache_enabled is False
+    assert call.content_retries == 3
+    assert call.cb_failure_threshold == 7
+    assert call.structured_prompt_hint is False
+    assert cfg.INT_LLM.has_fallback is True
+    assert cfg.INT_LLM.fallback_group().model_name == "fb-model"
+    assert cfg.INT_LLM.fallback_group().api_key == "fb-key"
+    # 配置不全的备用端点不启用，也不阻断启动
+    assert cfg.ANS_LLM.fallback_partial is True
+    assert cfg.ANS_LLM.has_fallback is False
+    assert cfg.validate() == []

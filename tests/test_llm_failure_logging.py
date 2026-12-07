@@ -18,9 +18,9 @@ USER_INPUT = "用户输入-唯一标识-USR"
 API_KEY = "SECRET-KEY-不应写入日志"
 BASE_URL = "http://llm.example/v1"
 
-# 失败日志相关用例关掉重试，保持「一次调用失败即记录」的原有语义；
-# 重试行为由专门的用例覆盖。
-NO_RETRY = LLMCallConfig(max_retries=0)
+# 失败日志相关用例关掉两层重试，保持「一次调用失败即记录」的原有语义；
+# 传输层与内容层重试分别由专门用例覆盖。
+NO_RETRY = LLMCallConfig(max_retries=0, content_retries=0)
 
 
 class CapturingLogger:

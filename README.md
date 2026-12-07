@@ -10,7 +10,9 @@
 
 核心能力：历史会话状态恢复、附件内容抽取与报错附件改写、问题清洗与要素抽取（错误信息 / 资源序号 / 产品名称 / 产品 ID / 号码）、RAG 检索与规则过滤、LLM 候选筛选与 QA 匹配、按匹配条目 `metadata` 触发用户信息查询或多接口、跳转、LLM 流式答案生成与附件展示判断。每个节点的耗时记入 `node_durations` / `total_duration`，同名节点重复执行以 `#2/#3…` 计数，无次数上限。
 
-运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 45 个键；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
+大模型调用统一收敛在 `app/infrastructure/llm/`：传输层重试与超时、内容级重试、全局 RPM/TPM 配额、响应缓存与并发幂等、熔断与备用端点、结构化输出校验、token 计量；所有 loguru 日志与节点事件通过 `contextvars` 串联同一个 `request_id`，并由 `X-Request-ID` 响应头回写。
+
+运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 61 个键；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
 
 时间口径依赖宿主机本地时区：`app/data_acquisition/party_interfaces/parameters.py` 的 `parse_time_range` / `compute_cycle` 与 `app/services/answer_generation.py` 使用无时区信息的 `datetime.now()`；仓库未提供 `TZ` 配置项，部署时需保证容器时区与业务口径一致。
 
@@ -22,21 +24,21 @@ xiaoxin_kqs/
 ├── app/
 │   ├── main.py                  # create_app() 工厂：只组装
 │   ├── api/                     # HTTP 契约：schemas.py / routes.py
-│   ├── core/                    # settings / context / logging / messages
+│   ├── core/                    # settings / context / logging / tracing / messages
 │   ├── data_acquisition/        # 数据获取层：两类取数按来源分模块（见其 README）
 │   │   ├── vector_retrieval/    #   A：Milvus 中间件 / 向量检索，含 metadata 契约
 │   │   └── party_interfaces/    #   B：甲方接口 zc / nk / GBase，含参数提取
 │   ├── domain/                  # GraphState（状态定义）
 │   ├── workflow/                # graph / routing / nodes / handlers / tracking
 │   ├── services/                # 业务算法：匹配 / 候选 / 生成 / 流式输出
-│   ├── infrastructure/          # Redis / MinIO / HTTP / 文件与号码工具 / LLM 客户端
-│   │   └── llm/                 #   大模型调用能力域：客户端、重试、超时、异常分类
+│   ├── infrastructure/         # Redis / MinIO / HTTP / 文件与号码工具 / LLM 客户端
+│   │   └── llm/                #   调用能力域：配额 / 缓存 / 熔断 / 结构化校验 / 重试
 │   └── resources/               # 通用知识等静态数据
 ├── tests/                       # 纯逻辑单元测试（无需外部服务）
 │   └── manual/                  # 需外部服务的手动连通性 / 冒烟脚本
 ├── pyproject.toml
 ├── Dockerfile                   # 单阶段容器构建（不含 compose 编排）
-├── .env                         # 随包交付的配置，共 45 个键
+├── .env                         # 随包交付的配置，共 61 个键
 └── .env.example                 # 字段模板，用于换环境时对照
 ```
 
@@ -105,9 +107,15 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
   `include_999`（默认 `True`）、`session_id`。响应为 `text/event-stream`，每条事件一行
   `data: {json}`；事件 `type` 包括 `messages`、`logs`、`answer_chunk`、`attachment_judge`、
   `get_similar_qa`、`redirection`、`formTable`，流以 `data: [DONE]` 结束。
-- `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` 及 `NodeSpec.emit` 声明的状态字段（由 `app/workflow/tracking.py` 的 `make_node` 发射）；`app/services/multi_api.py` 另把上游 `tool_monitor` / `redirection` 数据转成 `logs` 事件（含 `type` / `current_node` / `content`）发射；`answer_chunk` 含 `type` / `current_node` / `content`；`get_similar_qa` 含 `type` / `search_results`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
-- 事件发射口径：`make_node` 恒定通过 `get_stream_writer()` 把 `messages` / `logs` 事件写入 LangGraph custom stream，不区分运行模式；`/ask` 与 `/getSimilarQA` 均固定以 `stream_mode="custom"` 消费。节点异常仍由 `logger` 记录业务日志。
-- LLM 调用口径：客户端独立在 `app/infrastructure/llm/`（`LLMService`），业务层只调 `invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法，不再持有 `ChatOpenAI` 实例或调用私有方法。正常返回不再向 custom stream 推送「大模型输入 / 输出」调试信息；成功调用记录一次「模型 / 端点 / 尝试次数 / 耗时 / token 用量」日志，调用异常、返回内容不是合法 JSON、文本响应为空或流式生成中断时，把 `system_prompt`、`user_input`、原始返回、已生成内容、模型与端点、异常堆栈写入错误日志（不记录 api_key）。调用异常按 `LLM_MAX_RETRIES` 做指数退避 + 抖动重试，仅对连接失败 / 超时 / 429 / 5xx 等临时故障生效，4xx 与未分类异常不重试；流式仅在首包前失败时重试，已推送内容后的断流直接抛错，避免前端收到重复答案。失败兜底不变：异常最终上抛由 `make_node` 统一兜底，JSON 解析失败返回 `fallback`，空文本返回空串。
+- `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output` / `request_id`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` / `request_id` 及 `NodeSpec.emit` 声明的状态字段（由 `app/workflow/tracking.py` 的 `make_node` 发射）；`app/services/multi_api.py` 另把上游 `tool_monitor` / `redirection` 数据转成 `logs` 事件（含 `type` / `current_node` / `content`）发射；`answer_chunk` 含 `type` / `current_node` / `content` / `request_id`；`get_similar_qa` 含 `type` / `search_results`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
+- 事件发射口径：`make_node` 恒定通过 `get_stream_writer()` 把 `messages` / `logs` 事件写入 LangGraph custom stream，不区分运行模式；`/ask` 与 `/getSimilarQA` 均固定以 `stream_mode="custom"` 消费。节点异常仍由 `logger` 记录业务日志。`messages` / `logs` / `answer_chunk` 事件均带 `request_id`，与响应头 `X-Request-ID`、所有 loguru 日志（patcher 自动注入）使用同一个值。
+- LLM 调用口径：客户端独立在 `app/infrastructure/llm/`（`LLMService`），业务层只调 `invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法，不再持有 `ChatOpenAI` 实例或调用私有方法。正常返回不再向 custom stream 推送「大模型输入 / 输出」调试信息；成功调用记录一次「模型 / 端点 / 请求ID / 尝试次数 / 耗时 / token 用量」日志，调用异常、JSON 不可解析、结构校验失败、文本响应为空或流式生成中断时，把 `system_prompt`、`user_input`、原始返回、已生成内容、模型与端点、异常堆栈写入错误日志（不记录 api_key）。
+  - **传输层**：按 `LLM_MAX_RETRIES` 指数退避 + 抖动重试，仅对连接失败 / 超时 / 429 / 5xx 生效，4xx 与未分类异常不重试；SDK 自带重试显式关闭，避免叠加放大。整体超时与流式单 chunk 读超时均可配置。
+  - **内容层**：`LLM_CONTENT_RETRIES` 控制 JSON 不可解析 / 空文本 / 结构校验失败后的二次调用，把失败原因回注到 user_input；耗尽后仍走原有兜底（`fallback` / 空串）。
+  - **配额与复用**：`LLM_RPM` / `LLM_TPM` 是进程级共享的双令牌桶，按真实 usage 结算；`LLM_CACHE_*` 控制响应缓存（LRU + TTL），并发的相同 prompt 由 singleflight 合并为一次上游请求；流式不缓存。
+  - **熔断与备用**：`LLM_CB_*` 控制连续失败阈值 / 恢复时间 / 半开试探数，熔断打开时切 `*_FALLBACK_*` 备用端点（三项齐全才启用），无备用则快速失败。
+  - **结构化输出**：`invoke_json` 可传 `response_model`（pydantic）或 `schema`（JSON Schema），本地严格校验并把 Schema 作为提示注入；已接入 `qa_matching._select_best_match_from_candidates` 与 `candidate_selection.select_candidates`，其余调用点可渐进接入。
+  - 流式仅在首包前失败时重试；已推送内容后的断流直接抛错，避免前端收到重复答案。失败兜底不变：异常最终上抛由 `make_node` 统一兜底。
 - `POST /getSimilarQA` 请求体为 `SearchRequest`（`query` 必填、`region_num` 可选），
   响应模型 `SearchResponseData`：`query` / `results` / `total` / `search_time_ms`。
 - `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`。
@@ -139,13 +147,19 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 | --- | --- | --- |
 | 服务运行 | `API_HOST`(0.0.0.0)、`API_PORT`(23333)、`WARMUP_ON_STARTUP`(true) | 使用代码内默认值，不阻断启动 |
 | 意图 / 答案 LLM | `INT_LLM_TEMPERATURE`(0.1)、`ANS_LLM_TEMPERATURE`(0.1)；两组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 默认空串 | 两组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 由 `validate()` 检查，缺一即阻断启动；温度项使用默认值 |
-| 大模型调用策略 | `LLM_TIMEOUT`(60)、`LLM_STREAM_READ_TIMEOUT`(60)、`LLM_MAX_RETRIES`(2)、`LLM_RETRY_BACKOFF_BASE`(0.5)、`LLM_RETRY_BACKOFF_MAX`(8)、`LLM_RETRY_JITTER`(0.25)、`LLM_MAX_TOKENS`(0 = 不下发) | 使用代码内默认值，不阻断启动；INT / ANS 两类模型共用一份 `LLM_CALL` 策略 |
+| 大模型调用策略（传输层） | `LLM_TIMEOUT`(60)、`LLM_STREAM_READ_TIMEOUT`(60)、`LLM_MAX_RETRIES`(2)、`LLM_RETRY_BACKOFF_BASE`(0.5)、`LLM_RETRY_BACKOFF_MAX`(8)、`LLM_RETRY_JITTER`(0.25)、`LLM_MAX_TOKENS`(0 = 不下发) | 使用代码内默认值，不阻断启动；INT / ANS 两类模型共用一份 `LLM_CALL` 策略 |
+| 全局配额 | `LLM_RPM`(0 = 不限)、`LLM_TPM`(0 = 不限) | 进程级共享令牌桶；主 / 备用端点共用，按真实 usage 结算 |
+| 响应缓存 | `LLM_CACHE_ENABLED`(true)、`LLM_CACHE_TTL`(300 秒)、`LLM_CACHE_MAX_ENTRIES`(512) | 非流式调用复用结果；并发相同 prompt 始终做 singleflight 去重；流式不缓存 |
+| 内容级重试 | `LLM_CONTENT_RETRIES`(1) | JSON 不可解析 / 空文本 / 结构校验失败后的二次调用次数，0 关闭 |
+| 熔断 | `LLM_CB_FAILURE_THRESHOLD`(5)、`LLM_CB_RECOVERY_TIMEOUT`(30 秒)、`LLM_CB_HALF_OPEN_MAX`(1) | 统计整次逻辑调用的成败；打开后切备用端点或快速失败 |
+| 备用端点（可选） | `INT_LLM_FALLBACK_BASE_URL` / `_API_KEY` / `_MODEL_NAME`、`ANS_LLM_FALLBACK_BASE_URL` / `_API_KEY` / `_MODEL_NAME`（默认空串） | 三项齐全才启用熔断切换；配置不全只打 warning，不阻断启动 |
+| 结构化输出 | `LLM_STRUCTURED_PROMPT_HINT`(true) | 是否把 JSON Schema 作为输出约束注入 system prompt；关闭后本地校验仍生效 |
 | Redis | `REDIS_HOST`(localhost)、`REDIS_PORT`(6379)、`REDIS_DB`(0)、`REDIS_PASSWORD`(空串转 `None`)、`REDIS_MAX_CONNECTIONS`(10)、`REDIS_DEFAULT_EXPIRE`(1800) | 使用代码内默认值，不阻断启动 |
 | MinIO | `MINIO_HOST`(localhost)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false)；`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` 默认空串 | 密钥两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera)；`GBASE_USER` / `GBASE_PASSWORD` 默认空串 | 用户 / 密码两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
 | 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`MULTIAPI_SERVICE_URL`、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`（默认 `http://localhost:8001` ~ `http://localhost:8005`，逐键见 `app/core/settings.py`）、`INFO_QUERY_TIMEOUT`(300)、`VLM2MD_URL`(http://localhost:23345/api/vLM/getContentMd)、`FILE2MD_URL`(http://localhost:23346/convert/upload) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供 |
 上述上游地址与凭据属外部依赖，由部署环境提供；本文档不列取值。
-全部配置项共 45 个键，键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 仅检查上表三组。
+全部配置项共 61 个键，键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 仅检查上表三组。
 
 **GraphState 键清单（34 个，`app/domain/state.py`）**：`initial_state()` 构造的初始状态为
 `history_id=None`、`file_id_list=None`、`user_id=None`、`create_time=None`、`session_id=None`、
@@ -167,7 +181,7 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 | `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`、`GBASE_USER` / `GBASE_PASSWORD` | 同上，阻断启动 | （待部署方填写；仓库不提供取值） |
 | `GBASE_HOST` / `GBASE_PORT`、`REDIS_HOST` / `REDIS_PORT`、`RAG_SERVICE_URL` 及 `settings.py` 中其余 `*_URL` 端点 | `Settings` 使用代码内默认值，不阻断启动 | （待部署方填写；仓库不提供取值） |
 
-上表取值与凭据属外部依赖，由部署环境提供；获取渠道与责任人由部署方填写，本仓库不列取值、不提供凭据。
+上表取值与凭据属外部依赖，由部署环境提供；获取渠道与责任人由部署方填写，本仓库不列取值、不提供凭据。`INT_LLM_FALLBACK_*` / `ANS_LLM_FALLBACK_*` 同属外部依赖但为可选项，留空即不启用熔断切换，不影响启动。
 
 补充：`tests/manual/llm_connectivity.py` 与 `sql_api_connectivity.py` 不读仓库根 `.env`，两脚本按 `Path(__file__).resolve().parent.parent / ".env"`（即 `tests/.env`）加载；所读 `INT_LLM_*` / `ZC_USER_INFO_API_URL` 的键名与缺失行为见上表，属外部依赖；本仓库不列取值、不提供凭据。
 
@@ -184,13 +198,13 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 | 数据获取层 | `app/data_acquisition` | 两类取数实现：向量检索（metadata） / 甲方接口（zc / nk / GBase） | core / domain / infrastructure |
 | 基础设施层 | `app/infrastructure` | Redis、MinIO、HTTP、文件与号码工具、`llm/` 大模型客户端 | core |
 | 领域层 | `app/domain` | `GraphState`（状态定义）；检索协议模型归 `vector_retrieval/models.py` | 无 |
-| 核心层 | `app/core` | 配置、依赖容器、日志、统一话术 | 无 |
+| 核心层 | `app/core` | 配置、依赖容器、日志、全链路 `request_id`、统一话术 | 无 |
 
 分层依赖方向：`api → workflow → services / data_acquisition → infrastructure / domain → core`，
 下层不反向依赖上层。`AppContext` 是唯一的装配点：14 个业务服务、两类取数客户端、
-两个 LLM 客户端、HTTP 客户端与 GBase 连接池在 `AppContext.__post_init__` 中集中构造，由 FastAPI `lifespan`
+两个 LLM 主客户端（各可带一个备用客户端）、共享的 `LLMRateLimiter` / `ResponseCache`、HTTP 客户端与 GBase 连接池在 `AppContext.__post_init__` 中集中构造，由 FastAPI `lifespan`
 创建并挂到 `app.state`，关闭时统一释放；Redis 使用 `app/infrastructure/redis_client.py` 的模块级共享实例，仅挂载到 `self.redis`。节点依赖由 `make_node(spec, ctx)`
-闭包注入，事件恒定写入 custom stream。`AppContext` 作为唯一装配根是例外：它从 `core` 反向引用各层实现（含 `infrastructure/llm`）来构造依赖，但自身不参与业务逻辑，运行时依赖方向仍是单向的。
+闭包注入，事件恒定写入 custom stream。`AppContext` 作为唯一装配根是例外：它从 `core` 反向引用各层实现（含 `infrastructure/llm`）来构造依赖，但自身不参与业务逻辑，运行时依赖方向仍是单向的。共享额度与缓存意味着切备用端点不会让配额翻倍，也不会重复缓存同一份结果。
 
 ### 大模型调用能力域
 
@@ -198,11 +212,19 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 
 | 文件 | 职责 |
 | --- | --- |
-| `client.py` | `LLMService`：`invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法、统一重试骨架、失败上下文日志、成功调用的耗时与 token 计量 |
-| `config.py` | `LLMCallConfig`：整体超时、流式读超时、重试次数、退避参数、生成约束 |
-| `errors.py` | 可重试异常分类（连接 / 超时 / 429 / 5xx 重试，4xx 与未分类异常不重试） |
+| `client.py` | `LLMService`：`invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法，串联限流、缓存、熔断、两层重试、失败上下文日志与 token 计量 |
+| `config.py` | `LLMCallConfig`：超时、两层重试、配额、缓存、熔断、生成约束与结构化开关 |
+| `errors.py` | 可重试异常分类（连接 / 超时 / 429 / 5xx 重试，4xx 与未分类异常不重试）与领域异常 |
+| `ratelimit.py` | `LLMRateLimiter`：RPM / TPM 双令牌桶，预扣 + 按真实 usage 结算 + 失败退还 |
+| `cache.py` | `ResponseCache`：LRU + TTL 缓存与 singleflight 并发幂等去重 |
+| `circuit_breaker.py` | `CircuitBreaker`：连续失败熔断、冷却后半开试探；由 `client.py` 决定是否切备用端点 |
+| `structured.py` | pydantic / JSON Schema 本地校验、Schema 提示注入、缓存签名 |
 
-SDK 自带重试由 `max_retries=0` 显式关闭，避免与本模块重试叠加上游压力；本模块的 `max_retries` 只计首次失败后的重试次数，退避为指数增长叠加随机抖动。`timeout` 作为整体请求超时下发给端点，`LLM_STREAM_READ_TIMEOUT` 约束流式单个 chunk 的等待上限。INT / ANS 两个模型各装配一个 `LLMService` 实例，共用一份 `Settings.LLM_CALL` 策略；启动预热也走 `invoke_text`，同样受策略与调用日志覆盖。流式失败日志中的「已生成内容」由客户端统一记录，`answer_generation` 不再自行拼 messages、不再重复写一份失败日志。
+SDK 自带重试由 `max_retries=0` 显式关闭，避免与本模块重试叠加上游压力；`max_retries` 只计首次失败后的传输层重试，`content_retries` 独立计内容级重试，退避为指数增长叠加随机抖动。`timeout` 作为整体请求超时下发给端点，`LLM_STREAM_READ_TIMEOUT` 约束流式单个 chunk 的等待上限。INT / ANS 两个模型各装配一个 `LLMService` 实例，共用一份 `Settings.LLM_CALL` 策略与同一份共享 limiter / cache；启动预热也走 `invoke_text`，同样受策略与调用日志覆盖。流式失败日志中的「已生成内容」由客户端统一记录，`answer_generation` 不再自行拼 messages、不再重复写一份失败日志。`candidate_selection` 原有的局部 `Semaphore(8)` 作为单请求并发上限保留，与全局 RPM / TPM 配额形成两层防护。
+
+### 全链路请求标识
+
+接入层中间件 `app/core/logging.py:log_requests` 为每个 HTTP 请求绑定 `request_id`（优先取上游 `X-Request-ID`，做白名单校验防日志注入），并回写同名响应头；`app/core/tracing.py` 用 `contextvars` 保证跨 async task / LangGraph 节点自动传递。`configure_logging()` 通过 loguru patcher 给每条日志注入 `{extra[request_id]}`；`make_node` 的 `messages` / `logs` 事件与 `answer_generation` 的 `answer_chunk` 事件也带同一 ID。业务函数无需显式传参，排查一次问答时可用响应头或任一条日志的 ID 串起全链路。
 
 ### 数据获取分层（两类取数模块）
 
@@ -305,7 +327,8 @@ NodeSpec(
 ### 扩展点
 
 - **加节点**：写 handler → 加一条 `NodeSpec` → 在 `routing.py` 补边；无需新建文件。
-- **换实现**：在 `AppContext.__post_init__` 替换服务构造，节点代码零改动；换 LLM 端点改 `INT_LLM_*` / `ANS_LLM_*`，调整重试 / 超时改 `Settings.LLM_CALL`，业务层不感知。
+- **换实现**：在 `AppContext.__post_init__` 替换服务构造，节点代码零改动；换 LLM 端点改 `INT_LLM_*` / `ANS_LLM_*`，配置备用端点改 `*_FALLBACK_*`，调整重试 / 超时 / 配额 / 缓存 / 熔断改 `Settings.LLM_CALL`，业务层不感知。
+- **加结构化约束**：在 `invoke_json` 调用点传 `response_model` 或 `schema` 即可启用本地校验与内容级重试，无需改客户端。
 - **换配置源**：修改 `Settings`（如接入配置中心），其余层不感知。
 - **加外部服务**：通用连接在 `app/infrastructure` 增加客户端并纳入 `AppContext.aclose()`；向量检索 / 甲方查询接口分别在 `app/data_acquisition/vector_retrieval/`、`app/data_acquisition/party_interfaces/` 维护（见两个模块 README）。
 
@@ -318,14 +341,13 @@ NodeSpec(
 
 ```bash
 python -m compileall -q app tests                 # 全量语法检查
-pytest -q                                        # 69 个纯逻辑单元测试
+pytest -q                                        # 96 个纯逻辑单元测试
 ruff check . --select F                          # 错误级静态检查
 ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
 ```
 
-判定标准：`pytest -q` 以 `69 passed` 结束；`ruff check` 以 `All checks passed!` 结束；
-`compileall` 静默且退出码为 0 即通过。这三项不依赖外部服务；`tests/manual/` 下的脚本
-需在上游全部可达后手动执行。
+判定标准：`pytest -q` 以 `96 passed` 结束；`ruff check` 以 `All checks passed!` 结束；
+`compileall` 静默且退出码为 0 即通过。这三项不依赖外部服务；`tests/test_llm_infrastructure.py` 用假 LLM 覆盖配额、缓存、熔断、备用端点、结构化校验与内容级重试，`tests/manual/` 下的脚本需在上游全部可达后手动执行。
 
 `tests/manual/` 脚本的执行命令与可判定成功信号（成功信号取自脚本 stdout 打印）：
 

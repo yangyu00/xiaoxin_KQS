@@ -10,13 +10,14 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class LLMCallConfig:
-    """一次调用的重试、超时与生成约束。
+    """一次调用的重试、超时、限流、缓存、熔断与结构化约束。
 
-    ``max_retries`` 指首次失败后的重试次数，不含首次调用；
-    ``timeout`` 交给 ChatOpenAI 作为整体请求超时，SDK 自带重试被显式关掉，
-    避免与本模块的重试叠加放大上游压力。
+    ``max_retries`` 指首次失败后的传输层重试次数；``content_retries`` 指
+    JSON 不可解析 / 空文本 / 结构校验失败后的内容级重试次数，两者独立计数。
+    SDK 自带重试被显式关掉，避免与本模块重试叠加上游压力。
     """
 
+    # 传输层
     timeout: float = 60.0
     stream_read_timeout: float = 60.0
     max_retries: int = 2
@@ -26,3 +27,23 @@ class LLMCallConfig:
     max_tokens: int | None = None
     top_p: float | None = None
     stop: tuple[str, ...] = ()
+
+    # 全局配额（0 = 不限）
+    rpm: int = 0
+    tpm: int = 0
+
+    # 响应缓存 / 并发幂等
+    cache_enabled: bool = True
+    cache_ttl: float = 300.0
+    cache_max_entries: int = 512
+
+    # 内容级重试
+    content_retries: int = 1
+
+    # 熔断与备用端点
+    cb_failure_threshold: int = 5
+    cb_recovery_timeout: float = 30.0
+    cb_half_open_max: int = 1
+
+    # 结构化输出
+    structured_prompt_hint: bool = True

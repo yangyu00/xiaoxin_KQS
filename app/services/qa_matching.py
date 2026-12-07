@@ -1,5 +1,6 @@
 import asyncio
 from typing import List, Dict, Any, Tuple, Optional
+from pydantic import BaseModel
 from app.resources.general_knowledge import GK
 from string import Template
 from app.data_acquisition.vector_retrieval.metadata import (
@@ -7,6 +8,12 @@ from app.data_acquisition.vector_retrieval.metadata import (
     extract_redirection,
     needs_info_query as metadata_needs_info_query,
 )
+
+
+class _SelectedIndexPayload(BaseModel):
+    """兜底择优的结构化输出契约：不合格时由客户端做内容级重试。"""
+
+    selected_index: Optional[int] = None
 
 
 class QAMatchingService:
@@ -113,7 +120,8 @@ class QAMatchingService:
         llm_selection = await self.llm_client.invoke_json(
             system_prompt=selection_prompt,
             user_input=selection_context,
-            fallback={"selected_index": None}
+            fallback={"selected_index": None},
+            response_model=_SelectedIndexPayload,
         )
         selected_idx = llm_selection.get("selected_index")
         if isinstance(selected_idx, int):

@@ -24,11 +24,32 @@ class LLMSettings:
     api_key: str
     base_url: str
     temperature: float = 0.1
+    # 备用端点可选：三项齐全才启用熔断切换，缺失不阻断启动
+    fallback_model_name: str = ""
+    fallback_api_key: str = ""
+    fallback_base_url: str = ""
+
+    @property
+    def has_fallback(self) -> bool:
+        return bool(self.fallback_base_url and self.fallback_api_key and self.fallback_model_name)
+
+    @property
+    def fallback_partial(self) -> bool:
+        values = (self.fallback_base_url, self.fallback_api_key, self.fallback_model_name)
+        return any(values) and not self.has_fallback
+
+    def fallback_group(self) -> LLMSettings:
+        return LLMSettings(
+            model_name=self.fallback_model_name,
+            api_key=self.fallback_api_key,
+            base_url=self.fallback_base_url,
+            temperature=self.temperature,
+        )
 
 
 @dataclass(frozen=True, slots=True)
 class LLMCallSettings:
-    """调用策略（非凭据）：超时、重试、退避与生成约束，两类模型共用。"""
+    """调用策略（非凭据）：超时、重试、配额、缓存、熔断，两类模型共用。"""
 
     timeout: float
     stream_read_timeout: float
@@ -37,6 +58,16 @@ class LLMCallSettings:
     retry_backoff_max: float
     retry_jitter: float
     max_tokens: int | None
+    rpm: int
+    tpm: int
+    cache_enabled: bool
+    cache_ttl: float
+    cache_max_entries: int
+    content_retries: int
+    cb_failure_threshold: int
+    cb_recovery_timeout: float
+    cb_half_open_max: int
+    structured_prompt_hint: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +131,9 @@ class Settings:
             api_key=self._str("INT_LLM_API_KEY", ""),
             base_url=self._str("INT_LLM_BASE_URL", ""),
             temperature=self._float("INT_LLM_TEMPERATURE", 0.1),
+            fallback_model_name=self._str("INT_LLM_FALLBACK_MODEL_NAME", ""),
+            fallback_api_key=self._str("INT_LLM_FALLBACK_API_KEY", ""),
+            fallback_base_url=self._str("INT_LLM_FALLBACK_BASE_URL", ""),
         )
 
     @cached_property
@@ -109,6 +143,9 @@ class Settings:
             api_key=self._str("ANS_LLM_API_KEY", ""),
             base_url=self._str("ANS_LLM_BASE_URL", ""),
             temperature=self._float("ANS_LLM_TEMPERATURE", 0.1),
+            fallback_model_name=self._str("ANS_LLM_FALLBACK_MODEL_NAME", ""),
+            fallback_api_key=self._str("ANS_LLM_FALLBACK_API_KEY", ""),
+            fallback_base_url=self._str("ANS_LLM_FALLBACK_BASE_URL", ""),
         )
 
     @cached_property
@@ -120,8 +157,18 @@ class Settings:
             retry_backoff_base=self._float("LLM_RETRY_BACKOFF_BASE", 0.5),
             retry_backoff_max=self._float("LLM_RETRY_BACKOFF_MAX", 8.0),
             retry_jitter=self._float("LLM_RETRY_JITTER", 0.25),
-            # 0 表示不向端点下发 max_tokens 限制
+            # 0 表示不向端点下发 max_tokens 限制 / 不限配额
             max_tokens=self._int("LLM_MAX_TOKENS", 0) or None,
+            rpm=max(0, self._int("LLM_RPM", 0)),
+            tpm=max(0, self._int("LLM_TPM", 0)),
+            cache_enabled=self._bool("LLM_CACHE_ENABLED", True),
+            cache_ttl=self._float("LLM_CACHE_TTL", 300.0),
+            cache_max_entries=max(1, self._int("LLM_CACHE_MAX_ENTRIES", 512)),
+            content_retries=max(0, self._int("LLM_CONTENT_RETRIES", 1)),
+            cb_failure_threshold=max(1, self._int("LLM_CB_FAILURE_THRESHOLD", 5)),
+            cb_recovery_timeout=self._float("LLM_CB_RECOVERY_TIMEOUT", 30.0),
+            cb_half_open_max=max(1, self._int("LLM_CB_HALF_OPEN_MAX", 1)),
+            structured_prompt_hint=self._bool("LLM_STRUCTURED_PROMPT_HINT", True),
         )
 
     @cached_property

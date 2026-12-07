@@ -1,15 +1,16 @@
 """外部大模型调用的唯一出口。
 
-从 ``app/services`` 独立出来，因为这里没有任何业务算法，只有客户端构造、
-JSON/文本/流式三类调用的公共样板、重试与超时策略、失败上下文日志和调用计量。
+从 ``app/services`` 独立出来，因为这里没有任何业务算法，只有客户端构造与
+调用基础设施：传输层重试 / 超时、内容级重试、全局配额、响应缓存与并发幂等、
+熔断与备用端点、结构化输出校验、调用计量与全链路日志。
 
-失败行为（与改造前保持一致，便于逐步替换）：
-- 调用异常：按策略重试，耗尽后写完整错误日志并向上抛出，由工作流节点兜底；
-- JSON 解析失败：写日志后返回 ``fallback``；
-- 文本响应为空：写日志后返回空串；
-- 流式中断：写日志后重抛。已向前端推送过内容时**不重试**，避免重复输出。
+失败行为（与原实现保持一致）：
+- 传输异常：按策略重试，耗尽后写完整错误日志并上抛，由工作流节点兜底；
+- JSON 不可解析 / 空文本 / 结构校验失败：内容级重试，耗尽后返回 fallback；
+- 流式中断：写日志后重抛；已向前端推送过内容时**不重试**，避免重复输出；
+- 熔断打开：有备用端点则切备用，否则快速失败。
 
-日志一律不含 api_key。
+日志一律不含 api_key；每条日志由 loguru patcher 自动附带 request_id。
 """
 from __future__ import annotations
 
@@ -23,9 +24,20 @@ from typing import Any, TypeVar
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from loguru import logger
+from pydantic import BaseModel
 
+from app.core.tracing import request_id
+from app.infrastructure.llm.cache import ResponseCache, make_cache_key
+from app.infrastructure.llm.circuit_breaker import CircuitBreaker
 from app.infrastructure.llm.config import LLMCallConfig
-from app.infrastructure.llm.errors import is_retryable
+from app.infrastructure.llm.errors import (
+    CircuitOpenError,
+    LLMContentError,
+    LLMValidationError,
+    is_retryable,
+)
+from app.infrastructure.llm.ratelimit import LLMRateLimiter
+from app.infrastructure.llm.structured import schema_hint, schema_signature, validate_parsed
 
 T = TypeVar("T")
 
@@ -59,7 +71,11 @@ def _content_of(response: Any) -> str:
 
 
 class LLMService:
-    """一个模型端点对应一个实例；全仓由 ``AppContext`` 集中装配两个实例。"""
+    """一个模型端点对应一个实例；全仓由 ``AppContext`` 集中装配。
+
+    ``limiter`` / ``cache`` 由 AppContext 注入同一个共享实例，使 RPM / TPM
+    额度与响应缓存在主端点和备用端点之间全局一致。
+    """
 
     def __init__(
         self,
@@ -69,10 +85,14 @@ class LLMService:
         api_key: str,
         temperature: float = 0.1,
         config: LLMCallConfig | None = None,
+        limiter: LLMRateLimiter | None = None,
+        cache: ResponseCache | None = None,
+        breaker: CircuitBreaker | None = None,
     ) -> None:
         # 仅保存排障所需的非敏感标识；api_key 不落盘、不写日志。
         self._model = model
         self._base_url = base_url
+        self._temperature = temperature
         self._cfg = config or LLMCallConfig()
 
         client_kwargs: dict[str, Any] = {
@@ -95,12 +115,48 @@ class LLMService:
             client_kwargs["stop"] = list(self._cfg.stop)
         self.llm = ChatOpenAI(**client_kwargs)
 
+        self._limiter = limiter if limiter is not None else LLMRateLimiter(
+            self._cfg.rpm, self._cfg.tpm
+        )
+        self._cache = cache if cache is not None else ResponseCache(
+            enabled=self._cfg.cache_enabled,
+            ttl=self._cfg.cache_ttl,
+            max_entries=self._cfg.cache_max_entries,
+        )
+        self._breaker = breaker if breaker is not None else CircuitBreaker(
+            failure_threshold=self._cfg.cb_failure_threshold,
+            recovery_timeout=self._cfg.cb_recovery_timeout,
+            half_open_max=self._cfg.cb_half_open_max,
+        )
+        self._fallback: LLMService | None = None
+
+    def set_fallback(self, service: LLMService | None) -> None:
+        """设置备用端点；备用端点自身不再设置 fallback，避免递归。"""
+        self._fallback = service
+
+    @property
+    def fallback(self) -> LLMService | None:
+        return self._fallback
+
+    @property
+    def breaker(self) -> CircuitBreaker:
+        return self._breaker
+
+    @property
+    def limiter(self) -> LLMRateLimiter:
+        return self._limiter
+
+    @property
+    def cache(self) -> ResponseCache:
+        return self._cache
+
     # ---- 日志 ----
 
     def _header(self, call_type: str, attempt: int, duration_ms: float) -> str:
         return (
             f"LLM 调用 | 类型={call_type} | 模型={self._model} | 端点={self._base_url} | "
-            f"尝试={attempt}/{self._cfg.max_retries + 1} | 耗时={duration_ms:.0f}ms"
+            f"请求ID={request_id()} | 尝试={attempt}/{self._cfg.max_retries + 1} | "
+            f"耗时={duration_ms:.0f}ms"
         )
 
     def _log_failure(
@@ -151,17 +207,19 @@ class LLMService:
             else "不可用（端点未返回 usage）"
         )
         logger.info(
-            "LLM 调用成功 | 类型={} | 模型={} | 端点={} | 尝试={}/{} | 耗时={:.0f}ms | tokens={}",
+            "LLM 调用成功 | 类型={} | 模型={} | 端点={} | 请求ID={} | 尝试={}/{} | "
+            "耗时={:.0f}ms | tokens={}",
             call_type,
             self._model,
             self._base_url,
+            request_id(),
             attempt,
             self._cfg.max_retries + 1,
             duration_ms,
             tokens,
         )
 
-    # ---- 重试骨架 ----
+    # ---- 传输层重试骨架 ----
 
     def _backoff(self, attempt: int) -> float:
         base = min(
@@ -177,7 +235,7 @@ class LLMService:
         call_type: str,
         system_prompt: str,
         user_input: str,
-    ) -> T:
+    ) -> tuple[T, int]:
         """每次重试都通过工厂重新创建协程；不可重试异常直接上抛。"""
         started = time.perf_counter()
         attempt = 0
@@ -187,7 +245,8 @@ class LLMService:
                 # 双保险：ChatOpenAI 的 timeout（request_timeout 别名）下发到 httpx，
                 # 这里再用 asyncio.timeout 兜住整体耗时，避免 SDK 版本差异导致超时失效。
                 async with asyncio.timeout(self._cfg.timeout):
-                    return await make_coro()
+                    result = await make_coro()
+                return result, attempt
             except Exception as exc:  # noqa: BLE001 - 统一做异常分类
                 duration_ms = (time.perf_counter() - started) * 1000
                 if attempt > self._cfg.max_retries or not is_retryable(exc):
@@ -203,11 +262,12 @@ class LLMService:
                     raise
                 delay = self._backoff(attempt)
                 logger.warning(
-                    "LLM 调用重试 | 类型={} | 模型={} | 端点={} | 第{}/{}次 | "
+                    "LLM 调用重试 | 类型={} | 模型={} | 端点={} | 请求ID={} | 第{}/{}次 | "
                     "异常={}: {} | 退避={:.2f}s",
                     call_type,
                     self._model,
                     self._base_url,
+                    request_id(),
                     attempt,
                     self._cfg.max_retries + 1,
                     type(exc).__name__,
@@ -220,88 +280,270 @@ class LLMService:
     def _messages(system_prompt: str, user_input: str) -> list[Any]:
         return [SystemMessage(content=system_prompt), HumanMessage(content=user_input)]
 
+    @staticmethod
+    def _estimate_tokens(system_prompt: str, user_input: str) -> int:
+        """按字符数粗估输入 token；响应后用真实 usage 校正。"""
+        return max(1, (len(system_prompt) + len(user_input)) // 4 + 8)
+
+    def _cache_key(
+        self, call_type: str, system_prompt: str, user_input: str, signature: str
+    ) -> str:
+        return make_cache_key({
+            "model": self._model,
+            "base_url": self._base_url,
+            "call_type": call_type,
+            "system_prompt": system_prompt,
+            "user_input": user_input,
+            "temperature": self._temperature,
+            "max_tokens": self._cfg.max_tokens,
+            "signature": signature,
+        })
+
+    # ---- 单次原始调用（限流 + 传输层重试 + token 结算）----
+
+    async def _invoke_raw(
+        self, system_prompt: str, user_input: str, call_type: str
+    ) -> tuple[str, dict[str, int] | None, float, int]:
+        messages = self._messages(system_prompt, user_input)
+        estimate = self._estimate_tokens(system_prompt, user_input)
+        precharged = await self._limiter.acquire(estimate)
+        started = time.perf_counter()
+        try:
+            response, attempts = await self._call_with_retry(
+                lambda: self.llm.ainvoke(messages),
+                call_type=call_type,
+                system_prompt=system_prompt,
+                user_input=user_input,
+            )
+        except BaseException:
+            # 调用失败全额退还预扣 token
+            await self._limiter.release(precharged, None)
+            raise
+        usage = _usage_of(response)
+        await self._limiter.release(
+            precharged, usage["total"] if usage else None
+        )
+        return (
+            _content_of(response),
+            usage,
+            (time.perf_counter() - started) * 1000,
+            attempts,
+        )
+
+    # ---- 内容解析与结构化校验 ----
+
+    @staticmethod
+    def _strip_code_fence(content: str) -> str:
+        if content.startswith("```"):
+            parts = content.split("```")
+            content = parts[1] if len(parts) > 1 else parts[0]
+            content = content.strip()
+            # 只剥离开头的语言标签，不用 lstrip("json")（会误删 JSON 首字母）
+            if content.lower().startswith("json"):
+                content = content[4:].lstrip()
+        return content
+
+    def _parse(
+        self,
+        call_type: str,
+        raw: str,
+        response_model: type[BaseModel] | None,
+        schema: dict[str, Any] | None,
+    ) -> Any:
+        if call_type == "invoke_text":
+            content = raw.strip()
+            if not content:
+                raise LLMContentError("返回内容为空")
+            return content
+        content = self._strip_code_fence(raw.strip())
+        try:
+            parsed = json.loads(content)
+        except (json.JSONDecodeError, IndexError) as exc:
+            raise LLMContentError(
+                f"返回内容不是合法 JSON（{type(exc).__name__}）: {exc}"
+            ) from exc
+        return validate_parsed(
+            parsed, response_model=response_model, schema=schema
+        )
+
+    # ---- 内容级重试 ----
+
+    async def _execute_uncached(
+        self,
+        *,
+        call_type: str,
+        system_prompt: str,
+        user_input: str,
+        exhausted: Any,
+        response_model: type[BaseModel] | None,
+        schema: dict[str, Any] | None,
+    ) -> Any:
+        last_reason = ""
+        for content_attempt in range(self._cfg.content_retries + 1):
+            effective_user = user_input
+            if content_attempt:
+                effective_user = (
+                    f"{user_input}\n\n[系统提示] 上一次返回不满足要求（{last_reason}）。"
+                    "请严格按输出要求重新输出，不要解释、不要 markdown 代码块。"
+                )
+            raw, usage, duration_ms, transport_attempts = await self._invoke_raw(
+                system_prompt, effective_user, call_type
+            )
+            try:
+                value = self._parse(call_type, raw, response_model, schema)
+            except (LLMContentError, LLMValidationError) as exc:
+                last_reason = str(exc)
+                self._log_failure(
+                    call_type=call_type,
+                    system_prompt=system_prompt,
+                    user_input=effective_user,
+                    reason=last_reason,
+                    raw_content=raw,
+                    exc=exc,
+                    attempt=transport_attempts,
+                    duration_ms=duration_ms,
+                )
+                if content_attempt < self._cfg.content_retries:
+                    logger.warning(
+                        "LLM 内容级重试 | 类型={} | 模型={} | 请求ID={} | 第{}/{}次 | 原因={}",
+                        call_type,
+                        self._model,
+                        request_id(),
+                        content_attempt + 1,
+                        self._cfg.content_retries + 1,
+                        last_reason,
+                    )
+                    continue
+                return exhausted
+            self._log_success(
+                call_type=call_type,
+                attempt=transport_attempts,
+                duration_ms=duration_ms,
+                usage=usage,
+            )
+            return value
+        return exhausted  # pragma: no cover - 循环必定 return
+
+    # ---- 熔断 / 缓存 / 幂等 编排 ----
+
+    async def _delegate_to_fallback(
+        self,
+        *,
+        call_type: str,
+        system_prompt: str,
+        user_input: str,
+        fallback: Any,
+        response_model: type[BaseModel] | None,
+        schema: dict[str, Any] | None,
+    ) -> Any:
+        assert self._fallback is not None
+        logger.warning(
+            "LLM 主端点熔断，切换备用端点 | 类型={} | 请求ID={} | 主模型={} | 备用模型={}",
+            call_type,
+            request_id(),
+            self._model,
+            self._fallback._model,
+        )
+        if call_type == "invoke_json":
+            return await self._fallback.invoke_json(
+                system_prompt, user_input,
+                fallback=fallback, response_model=response_model, schema=schema,
+            )
+        return await self._fallback.invoke_text(system_prompt, user_input)
+
+    async def _execute(
+        self,
+        *,
+        call_type: str,
+        system_prompt: str,
+        user_input: str,
+        exhausted: Any,
+        response_model: type[BaseModel] | None,
+        schema: dict[str, Any] | None,
+    ) -> Any:
+        hint = (
+            schema_hint(response_model=response_model, schema=schema)
+            if self._cfg.structured_prompt_hint
+            else ""
+        )
+        effective_system = system_prompt + hint
+        signature = schema_signature(response_model=response_model, schema=schema)
+        key = self._cache_key(call_type, effective_system, user_input, signature)
+
+        try:
+            self._breaker.check()
+        except CircuitOpenError:
+            if self._fallback is not None:
+                return await self._delegate_to_fallback(
+                    call_type=call_type,
+                    system_prompt=system_prompt,
+                    user_input=user_input,
+                    fallback=exhausted,
+                    response_model=response_model,
+                    schema=schema,
+                )
+            raise
+
+        async def produce() -> Any:
+            return await self._execute_uncached(
+                call_type=call_type,
+                system_prompt=effective_system,
+                user_input=user_input,
+                exhausted=exhausted,
+                response_model=response_model,
+                schema=schema,
+            )
+
+        try:
+            result = await self._cache.get_or_run(key, produce)
+        except BaseException:
+            self._breaker.record_failure()
+            raise
+        # 调用成功（含内容不合格但已兜底返回）视为端点可用，不计入熔断失败
+        self._breaker.record_success()
+        return result
+
     # ---- 公共 API ----
 
     async def invoke_json(
         self,
         system_prompt: str,
         user_input: str,
-        fallback: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """调用模型并解析 JSON，自动剥离 markdown 代码块；失败返回 fallback。"""
-        messages = self._messages(system_prompt, user_input)
-        started = time.perf_counter()
-        response = await self._call_with_retry(
-            lambda: self.llm.ainvoke(messages),
+        fallback: Any | None = None,
+        *,
+        response_model: type[BaseModel] | None = None,
+        schema: dict[str, Any] | None = None,
+    ) -> Any:
+        """调用模型并解析 JSON；可附加 pydantic / JSON Schema 校验。
+
+        未启用校验时返回任意 JSON 值（对象或数组），与原行为一致。
+        """
+        return await self._execute(
             call_type="invoke_json",
             system_prompt=system_prompt,
             user_input=user_input,
+            exhausted=fallback if fallback is not None else {},
+            response_model=response_model,
+            schema=schema,
         )
-        content = _content_of(response).strip()
-        usage = _usage_of(response)
-
-        if content.startswith("```"):
-            parts = content.split("```")
-            content = parts[1] if len(parts) > 1 else parts[0]
-            content = content.strip()
-            # 只剥离开头的语言标签，不用 lstrip("json")（会误删 JSON 首字母）。
-            if content.lower().startswith("json"):
-                content = content[4:].lstrip()
-
-        try:
-            result = json.loads(content)
-        except (json.JSONDecodeError, IndexError) as exc:
-            self._log_failure(
-                call_type="invoke_json",
-                system_prompt=system_prompt,
-                user_input=user_input,
-                reason="返回内容不是合法 JSON",
-                raw_content=content,
-                exc=exc,
-                duration_ms=(time.perf_counter() - started) * 1000,
-            )
-            return fallback or {}
-        self._log_success(
-            call_type="invoke_json",
-            attempt=1,
-            duration_ms=(time.perf_counter() - started) * 1000,
-            usage=usage,
-        )
-        return result
 
     async def invoke_text(self, system_prompt: str, user_input: str) -> str:
-        messages = self._messages(system_prompt, user_input)
-        started = time.perf_counter()
-        response = await self._call_with_retry(
-            lambda: self.llm.ainvoke(messages),
+        return await self._execute(
             call_type="invoke_text",
             system_prompt=system_prompt,
             user_input=user_input,
+            exhausted="",
+            response_model=None,
+            schema=None,
         )
-        content = _content_of(response).strip()
-        duration_ms = (time.perf_counter() - started) * 1000
-        if not content:
-            self._log_failure(
-                call_type="invoke_text",
-                system_prompt=system_prompt,
-                user_input=user_input,
-                reason="返回内容为空",
-                raw_content=content,
-                duration_ms=duration_ms,
-            )
-            return content
-        self._log_success(
-            call_type="invoke_text",
-            attempt=1,
-            duration_ms=duration_ms,
-            usage=_usage_of(response),
-        )
-        return content
 
-    async def invoke_stream(
-        self, system_prompt: str, user_input: str
+    async def _stream_chunks(
+        self,
+        system_prompt: str,
+        user_input: str,
+        stats: dict[str, Any],
     ) -> AsyncIterator[str]:
-        """流式调用；逐块产出文本。
+        """流式调用；逐块产出文本，并把最终 usage / 尝试次数写回 stats。
 
         - 首包前失败（连接/超时/5xx/429）：按策略重试，此时还没有内容推给前端；
         - 已产出内容后失败：只记录「已生成内容」并抛错，不重试，避免答案重复；
@@ -335,6 +577,8 @@ class LLMService:
                     partial += content
                     emitted = True
                     yield content
+                stats["usage"] = usage
+                stats["attempts"] = attempt
                 self._log_success(
                     call_type="astream",
                     attempt=attempt,
@@ -362,10 +606,11 @@ class LLMService:
                     raise
                 delay = self._backoff(attempt)
                 logger.warning(
-                    "LLM 流式调用重试 | 类型=astream | 模型={} | 端点={} | 第{}/{}次 | "
-                    "异常={}: {} | 退避={:.2f}s",
+                    "LLM 流式调用重试 | 类型=astream | 模型={} | 端点={} | 请求ID={} | "
+                    "第{}/{}次 | 异常={}: {} | 退避={:.2f}s",
                     self._model,
                     self._base_url,
+                    request_id(),
                     attempt,
                     self._cfg.max_retries + 1,
                     type(exc).__name__,
@@ -373,3 +618,39 @@ class LLMService:
                     delay,
                 )
                 await asyncio.sleep(delay)
+
+    async def invoke_stream(
+        self, system_prompt: str, user_input: str
+    ) -> AsyncIterator[str]:
+        """流式调用公共入口：熔断、限流、token 结算都在此完成，不缓存。"""
+        try:
+            self._breaker.check()
+        except CircuitOpenError:
+            if self._fallback is not None:
+                logger.warning(
+                    "LLM 主端点熔断，流式切换备用端点 | 请求ID={} | 主模型={} | 备用模型={}",
+                    request_id(),
+                    self._model,
+                    self._fallback._model,
+                )
+                async for chunk in self._fallback.invoke_stream(system_prompt, user_input):
+                    yield chunk
+                return
+            raise
+
+        estimate = self._estimate_tokens(system_prompt, user_input)
+        precharged = await self._limiter.acquire(estimate)
+        stats: dict[str, Any] = {"usage": None, "attempts": 0}
+        try:
+            async for chunk in self._stream_chunks(system_prompt, user_input, stats):
+                yield chunk
+        except BaseException:
+            await self._limiter.release(precharged, None)
+            self._breaker.record_failure()
+            raise
+        else:
+            usage = stats["usage"]
+            await self._limiter.release(
+                precharged, usage["total"] if usage else None
+            )
+            self._breaker.record_success()

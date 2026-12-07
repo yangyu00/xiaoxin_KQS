@@ -1,0 +1,67 @@
+"""端点级熔断器：连续失败达到阈值后快速失败 / 切备用模型。
+
+统计口径是「一次逻辑调用」的成败（含传输层重试耗尽），不是每次 HTTP 尝试，
+避免一次抖动被计成 N 次失败。恢复期后进入半开，只放少量试探请求。
+"""
+from __future__ import annotations
+
+import time
+from enum import Enum
+
+from app.infrastructure.llm.errors import CircuitOpenError
+
+
+class CircuitState(str, Enum):
+    CLOSED = "closed"
+    OPEN = "open"
+    HALF_OPEN = "half_open"
+
+
+class CircuitBreaker:
+    def __init__(
+        self,
+        *,
+        failure_threshold: int = 5,
+        recovery_timeout: float = 30.0,
+        half_open_max: int = 1,
+    ) -> None:
+        self.failure_threshold = max(1, int(failure_threshold))
+        self.recovery_timeout = max(0.0, float(recovery_timeout))
+        self.half_open_max = max(1, int(half_open_max))
+        self._state = CircuitState.CLOSED
+        self._failures = 0
+        self._opened_at = 0.0
+        self._half_open_inflight = 0
+
+    @property
+    def state(self) -> CircuitState:
+        return self._state
+
+    def check(self) -> None:
+        """调用前检查；OPEN 且未到恢复时间直接抛错，到时间则转半开放行试探。"""
+        if self._state == CircuitState.CLOSED:
+            return
+        if self._state == CircuitState.OPEN:
+            if time.monotonic() - self._opened_at < self.recovery_timeout:
+                raise CircuitOpenError("LLM 端点熔断中，请求被快速拒绝")
+            self._state = CircuitState.HALF_OPEN
+            self._half_open_inflight = 0
+        if self._half_open_inflight >= self.half_open_max:
+            raise CircuitOpenError("LLM 端点半开试探名额已用完")
+        self._half_open_inflight += 1
+
+    def record_success(self) -> None:
+        self._state = CircuitState.CLOSED
+        self._failures = 0
+        self._half_open_inflight = 0
+
+    def record_failure(self) -> None:
+        self._half_open_inflight = max(0, self._half_open_inflight - 1)
+        self._failures += 1
+        if self._state == CircuitState.HALF_OPEN or self._failures >= self.failure_threshold:
+            self._open()
+        # CLOSED 且未达阈值：保持闭合，仅累计失败数
+
+    def _open(self) -> None:
+        self._state = CircuitState.OPEN
+        self._opened_at = time.monotonic()

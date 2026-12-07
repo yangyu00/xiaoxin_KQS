@@ -22,6 +22,7 @@ dependencies = [
     "aiomysql>=0.2",
     "minio>=7.2",
     "anyio>=4.0",
+    "jsonschema>=4.20",
 ]
 
 [project.optional-dependencies]

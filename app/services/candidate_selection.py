@@ -2,6 +2,21 @@ import asyncio
 from typing import List, Dict, Any
 
 
+# 结构化输出契约：模型必须返回候选数组，元素含整数索引与理由。
+# 校验失败由 LLMService 做内容级重试，耗尽后走调用方既有的空结果兜底。
+_CANDIDATE_SELECTION_SCHEMA: Dict[str, Any] = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "required": ["candidate_index"],
+        "properties": {
+            "candidate_index": {"type": "integer"},
+            "reason": {"type": "string"},
+        },
+    },
+}
+
+
 _DEL_CANDIDATES_PROMPT = """
 你是一个规则判断助手。你的任务是根据给定的“过滤规则”，来判断是否应该保留“匹配到的问答对”。
 
@@ -117,7 +132,8 @@ class CandidateSelectionService:
 
         result = await self.llm_client.invoke_json(
             system_prompt=system_prompt,
-            user_input=context
+            user_input=context,
+            schema=_CANDIDATE_SELECTION_SCHEMA,
         )
 
         if not isinstance(result, list):

@@ -3,6 +3,7 @@ from typing import List, Dict, Any, Optional
 from datetime import datetime
 from langgraph.config import get_stream_writer
 
+from app.core.tracing import request_id
 from app.data_acquisition.party_interfaces.api_code_extend import get_api_code_extend
 from app.data_acquisition.party_interfaces.nengkai.baoyuefei import rename_keys, convert_units
 
@@ -208,6 +209,7 @@ class AnswerGenerationService:
         event = {
             "type": event_type,
             "current_node": "answer_generation",
-            "content": content
+            "content": content,
+            "request_id": request_id(),
         }
         writer(event)
