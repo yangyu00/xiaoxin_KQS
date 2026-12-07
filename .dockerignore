@@ -1,0 +1,40 @@
+# 凭据与本机覆盖文件：绝不进入构建上下文
+.env
+.env.*
+*.pem
+*.key
+
+# VCS / IDE
+.git
+.gitignore
+.idea
+.vscode
+
+# Python 缓存与构建产物
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv
+venv
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+dist/
+build/
+logs/
+*.log
+
+# 测试与根级说明文档：镜像不需要
+# （Dockerfile 只 COPY pyproject.toml / README.md / app/，app 内模块 README 保留）
+tests/
+DOCKER.md
+
+# 交付 / 构建脚本与镜像包
+build-image.sh
+load-and-run.sh
+*.tar
+*.tar.gz
+*.patch
+*.zip
