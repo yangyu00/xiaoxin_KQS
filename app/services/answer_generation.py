@@ -2,7 +2,6 @@ from app.core.messages import OUT_OF_SCOPE
 from typing import List, Dict, Any, Optional
 from datetime import datetime
 from langgraph.config import get_stream_writer
-from loguru import logger
 
 from app.data_acquisition.party_interfaces.api_code_extend import get_api_code_extend
 from app.data_acquisition.party_interfaces.nengkai.baoyuefei import rename_keys, convert_units
@@ -179,43 +178,17 @@ class AnswerGenerationService:
                 f"【当前日期】\n{current_date}"
             )
 
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_input}
-        ]
-
         full_response = ""
 
         # 获取流写入器
         writer = get_stream_writer()
 
-        # 使用底层 LLM 的流式接口；中途断流 / 首包失败时写详细错误日志后重抛，
-        # 由 make_node 统一兜底，不改变原有失败行为。
-        try:
-            async for chunk in self.llm_client.llm.astream(messages):
-                content = chunk.content or ""
-                full_response += content
-                # 推送事件：前端可监听 'answer_chunk' 类型
-                self._emit_stream_event("answer_chunk", content, writer=writer)
-        except Exception as exc:
-            client = self.llm_client
-            logger.opt(exception=exc).error(
-                "LLM 流式生成失败 | 类型=astream | 模型={} | 端点={} | 已生成长度={}\n"
-                "---- system_prompt ----\n{}\n"
-                "---- user_input ----\n{}\n"
-                "---- 已生成内容 ----\n{}\n"
-                "---- 异常 ----\n{}: {}".format(
-                    getattr(client, "_model", ""),
-                    getattr(client, "_base_url", ""),
-                    len(full_response),
-                    system_prompt,
-                    user_input,
-                    full_response,
-                    type(exc).__name__,
-                    exc,
-                )
-            )
-            raise
+        # 流式调用统一走 LLMService 公共 API：超时、首包前失败重试、失败上下文日志
+        # 与 token 计量都由客户端负责。已推送内容后的断流不重试，避免答案重复。
+        async for content in self.llm_client.invoke_stream(system_prompt, user_input):
+            full_response += content
+            # 推送事件：前端可监听 'answer_chunk' 类型
+            self._emit_stream_event("answer_chunk", content, writer=writer)
 
         return full_response
 

@@ -221,7 +221,7 @@ class QueryParameterBuilder:
     """
 
         # 6. 调用 LLM
-        result = await llm_client._invoke_json(
+        result = await llm_client.invoke_json(
             system_prompt=system_prompt,
             user_input=user_input,
             fallback=fallback

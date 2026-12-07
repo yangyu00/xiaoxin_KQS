@@ -110,7 +110,7 @@ class QAMatchingService:
 {"selected_index": N}，其中 N 是候选答案中的选项序号。
 **注意：你的输出必须是纯 JSON 字符串，不能有任何额外的文本、解释、换行、符号或注释。**
         """
-        llm_selection = await self.llm_client._invoke_json(
+        llm_selection = await self.llm_client.invoke_json(
             system_prompt=selection_prompt,
             user_input=selection_context,
             fallback={"selected_index": None}
@@ -178,7 +178,7 @@ $common_knowledge_block
                 valid_candidates.append((idx, retrieved_qa[idx0]))
 
         unique_task = asyncio.create_task(
-            self.llm_client._invoke_json(
+            self.llm_client.invoke_json(
                 system_prompt=system_prompt,
                 user_input=context,
                 fallback={"decision": "ambiguous"}

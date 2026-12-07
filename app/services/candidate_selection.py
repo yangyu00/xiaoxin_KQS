@@ -27,7 +27,7 @@ class CandidateSelectionService:
 
     async def _judge_retain(self, llm_input: str) -> Any:
         async with self._llm_semaphore:
-            return await self.llm_client._invoke_json(
+            return await self.llm_client.invoke_json(
                 system_prompt=_DEL_CANDIDATES_PROMPT,
                 user_input=llm_input,
             )
@@ -115,7 +115,7 @@ class CandidateSelectionService:
 不要包含任何额外文本、解释或 markdown。
 """
 
-        result = await self.llm_client._invoke_json(
+        result = await self.llm_client.invoke_json(
             system_prompt=system_prompt,
             user_input=context
         )

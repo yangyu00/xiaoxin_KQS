@@ -27,6 +27,19 @@ class LLMSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class LLMCallSettings:
+    """调用策略（非凭据）：超时、重试、退避与生成约束，两类模型共用。"""
+
+    timeout: float
+    stream_read_timeout: float
+    max_retries: int
+    retry_backoff_base: float
+    retry_backoff_max: float
+    retry_jitter: float
+    max_tokens: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class RedisSettings:
     host: str
     port: int
@@ -96,6 +109,19 @@ class Settings:
             api_key=self._str("ANS_LLM_API_KEY", ""),
             base_url=self._str("ANS_LLM_BASE_URL", ""),
             temperature=self._float("ANS_LLM_TEMPERATURE", 0.1),
+        )
+
+    @cached_property
+    def LLM_CALL(self) -> LLMCallSettings:
+        return LLMCallSettings(
+            timeout=self._float("LLM_TIMEOUT", 60.0),
+            stream_read_timeout=self._float("LLM_STREAM_READ_TIMEOUT", 60.0),
+            max_retries=max(0, self._int("LLM_MAX_RETRIES", 2)),
+            retry_backoff_base=self._float("LLM_RETRY_BACKOFF_BASE", 0.5),
+            retry_backoff_max=self._float("LLM_RETRY_BACKOFF_MAX", 8.0),
+            retry_jitter=self._float("LLM_RETRY_JITTER", 0.25),
+            # 0 表示不向端点下发 max_tokens 限制
+            max_tokens=self._int("LLM_MAX_TOKENS", 0) or None,
         )
 
     @cached_property

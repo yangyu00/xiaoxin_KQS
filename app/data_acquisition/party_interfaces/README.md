@@ -87,7 +87,7 @@
 3. 统一后回写 `extracted_info["phone"] = [号码]`，保证 zc / nk / `multi_api` 口径一致。
 
 **时间口径**：
-- `parse_time_range`：把 `extracted_info["time"]` 与原始问题、当前系统时间交给 LLM `_invoke_json`，输出 `starttime` / `endtime` / `time_jf` / `time_tj`；`starttime` 固定 `00:00:00`、`endtime` 固定 `23:59:59`，`time_jf` / `time_tj` 为 `YYYYMMDD`。
+- `parse_time_range`：把 `extracted_info["time"]` 与原始问题、当前系统时间交给 LLMService 的 `invoke_json`，输出 `starttime` / `endtime` / `time_jf` / `time_tj`；`starttime` 固定 `00:00:00`、`endtime` 固定 `23:59:59`，`time_jf` / `time_tj` 为 `YYYYMMDD`。
 - 工单时间 `create_time`（`YYYY-MM-DD HH:mm:ss`）兜底：`endtime = create_time`、`starttime = create_time - 7 天`；与 LLM 结果合并时取**最早开始 / 最晚结束**的最大范围。
 - 无 `extracted_info` 或 `time` 为空：直接返回兜底，不调用 LLM；未来时间由 `validate_and_correct_time` 修正（starttime 改为当日 00:00:00，endtime 改为当前时间）。
 

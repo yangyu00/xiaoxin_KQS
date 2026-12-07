@@ -71,3 +71,23 @@ def test_missing_required_key_raises_instead_of_silent_none():
     with pytest.raises(KeyError):
         StrictSettings({}).must_exist()
     assert plain.API_HOST == "0.0.0.0"
+
+
+def test_llm_call_config_defaults_and_overrides():
+    """调用策略非必填，缺失走代码默认值；显式配置时按类型解析。"""
+    cfg = Settings(FULL_ENV)
+    assert cfg.LLM_CALL.timeout == 60.0
+    assert cfg.LLM_CALL.stream_read_timeout == 60.0
+    assert cfg.LLM_CALL.max_retries == 2
+    assert cfg.LLM_CALL.max_tokens is None
+    assert cfg.validate() == []
+
+    custom = Settings({
+        **FULL_ENV,
+        "LLM_TIMEOUT": "12.5",
+        "LLM_MAX_RETRIES": "4",
+        "LLM_MAX_TOKENS": "2048",
+    })
+    assert custom.LLM_CALL.timeout == 12.5
+    assert custom.LLM_CALL.max_retries == 4
+    assert custom.LLM_CALL.max_tokens == 2048

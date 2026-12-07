@@ -129,7 +129,7 @@ JSON 必须且只能包含以下两个字段：
 
         # 2. 调用大模型进行判断和提取
         try:
-            result = await self.llm_client._invoke_json(
+            result = await self.llm_client.invoke_json(
                 system_prompt=sys_prompt,
                 user_input=all_text,
                 fallback={"privid": [], "prodid": ""}
@@ -216,7 +216,7 @@ JSON 必须且只能包含以下两个字段：
             return {"is_error": False, "error_message": ""}
 
         try:
-            judge_result = await self.llm_client._invoke_json(
+            judge_result = await self.llm_client.invoke_json(
                 system_prompt=judge_prompt,
                 user_input=additional_info,
                 fallback={"is_error": False, "error_message": ""}
@@ -246,7 +246,7 @@ JSON 必须且只能包含以下两个字段：
                 )
 
                 # 2. 调用大模型进行判断
-                judge_result = await self.llm_client._invoke_json(
+                judge_result = await self.llm_client.invoke_json(
                     system_prompt=judge_prompt,
                     user_input=original_question,
                     fallback={"is_meaningless": False}  # 默认认为有意义，防止误判
@@ -373,7 +373,7 @@ __PHONE_RULE__
 输出：{"cleaned_question": "客户咨询某业务", "extracted_info": {"product": [], "time": [], "phone": ["15020868271", "531000716709"], "location": []}}
         """.replace("__PHONE_RULE__", build_phone_extraction_rule())
 
-        return await self.llm_client._invoke_json(
+        return await self.llm_client.invoke_json(
             system_prompt=system_prompt,
             user_input=original_question,
             fallback={
@@ -427,7 +427,7 @@ __PHONE_RULE__
   输出：账户充值未到账
     """
         try:
-            raw_text = await self.llm_client._invoke_text(system_prompt, question)
+            raw_text = await self.llm_client.invoke_text(system_prompt, question)
             minimal_question = raw_text.strip().strip('"').strip("'").strip()
             return {"minimal_question": minimal_question}
         except Exception:

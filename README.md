@@ -10,7 +10,7 @@
 
 核心能力：历史会话状态恢复、附件内容抽取与报错附件改写、问题清洗与要素抽取（错误信息 / 资源序号 / 产品名称 / 产品 ID / 号码）、RAG 检索与规则过滤、LLM 候选筛选与 QA 匹配、按匹配条目 `metadata` 触发用户信息查询或多接口、跳转、LLM 流式答案生成与附件展示判断。每个节点的耗时记入 `node_durations` / `total_duration`，同名节点重复执行以 `#2/#3…` 计数，无次数上限。
 
-运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 38 个键；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
+运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 45 个键；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
 
 时间口径依赖宿主机本地时区：`app/data_acquisition/party_interfaces/parameters.py` 的 `parse_time_range` / `compute_cycle` 与 `app/services/answer_generation.py` 使用无时区信息的 `datetime.now()`；仓库未提供 `TZ` 配置项，部署时需保证容器时区与业务口径一致。
 
@@ -29,13 +29,14 @@ xiaoxin_kqs/
 │   ├── domain/                  # GraphState（状态定义）
 │   ├── workflow/                # graph / routing / nodes / handlers / tracking
 │   ├── services/                # 业务算法：匹配 / 候选 / 生成 / 流式输出
-│   ├── infrastructure/          # Redis / MinIO / HTTP / 文件与号码工具
+│   ├── infrastructure/          # Redis / MinIO / HTTP / 文件与号码工具 / LLM 客户端
+│   │   └── llm/                 #   大模型调用能力域：客户端、重试、超时、异常分类
 │   └── resources/               # 通用知识等静态数据
 ├── tests/                       # 纯逻辑单元测试（无需外部服务）
 │   └── manual/                  # 需外部服务的手动连通性 / 冒烟脚本
 ├── pyproject.toml
 ├── Dockerfile                   # 单阶段容器构建（不含 compose 编排）
-├── .env                         # 随包交付的配置，共 38 个键
+├── .env                         # 随包交付的配置，共 45 个键
 └── .env.example                 # 字段模板，用于换环境时对照
 ```
 
@@ -106,7 +107,7 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
   `get_similar_qa`、`redirection`、`formTable`，流以 `data: [DONE]` 结束。
 - `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` 及 `NodeSpec.emit` 声明的状态字段（由 `app/workflow/tracking.py` 的 `make_node` 发射）；`app/services/multi_api.py` 另把上游 `tool_monitor` / `redirection` 数据转成 `logs` 事件（含 `type` / `current_node` / `content`）发射；`answer_chunk` 含 `type` / `current_node` / `content`；`get_similar_qa` 含 `type` / `search_results`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
 - 事件发射口径：`make_node` 恒定通过 `get_stream_writer()` 把 `messages` / `logs` 事件写入 LangGraph custom stream，不区分运行模式；`/ask` 与 `/getSimilarQA` 均固定以 `stream_mode="custom"` 消费。节点异常仍由 `logger` 记录业务日志。
-- LLM 调用口径：正常返回不再向 custom stream 推送「大模型输入 / 输出」调试信息；调用异常、返回内容不是合法 JSON、文本响应为空或流式生成中断时，`app/services/base_llm.py` / `app/services/answer_generation.py` / `app/core/context.py`（启动预热）把 `system_prompt`、`user_input`、原始返回、模型与端点、异常堆栈写入错误日志（不记录 api_key）。失败行为不变：调用异常继续上抛由上层兜底，JSON 解析失败返回 `fallback`。
+- LLM 调用口径：客户端独立在 `app/infrastructure/llm/`（`LLMService`），业务层只调 `invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法，不再持有 `ChatOpenAI` 实例或调用私有方法。正常返回不再向 custom stream 推送「大模型输入 / 输出」调试信息；成功调用记录一次「模型 / 端点 / 尝试次数 / 耗时 / token 用量」日志，调用异常、返回内容不是合法 JSON、文本响应为空或流式生成中断时，把 `system_prompt`、`user_input`、原始返回、已生成内容、模型与端点、异常堆栈写入错误日志（不记录 api_key）。调用异常按 `LLM_MAX_RETRIES` 做指数退避 + 抖动重试，仅对连接失败 / 超时 / 429 / 5xx 等临时故障生效，4xx 与未分类异常不重试；流式仅在首包前失败时重试，已推送内容后的断流直接抛错，避免前端收到重复答案。失败兜底不变：异常最终上抛由 `make_node` 统一兜底，JSON 解析失败返回 `fallback`，空文本返回空串。
 - `POST /getSimilarQA` 请求体为 `SearchRequest`（`query` 必填、`region_num` 可选），
   响应模型 `SearchResponseData`：`query` / `results` / `total` / `search_time_ms`。
 - `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`。
@@ -138,12 +139,13 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 | --- | --- | --- |
 | 服务运行 | `API_HOST`(0.0.0.0)、`API_PORT`(23333)、`WARMUP_ON_STARTUP`(true) | 使用代码内默认值，不阻断启动 |
 | 意图 / 答案 LLM | `INT_LLM_TEMPERATURE`(0.1)、`ANS_LLM_TEMPERATURE`(0.1)；两组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 默认空串 | 两组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 由 `validate()` 检查，缺一即阻断启动；温度项使用默认值 |
+| 大模型调用策略 | `LLM_TIMEOUT`(60)、`LLM_STREAM_READ_TIMEOUT`(60)、`LLM_MAX_RETRIES`(2)、`LLM_RETRY_BACKOFF_BASE`(0.5)、`LLM_RETRY_BACKOFF_MAX`(8)、`LLM_RETRY_JITTER`(0.25)、`LLM_MAX_TOKENS`(0 = 不下发) | 使用代码内默认值，不阻断启动；INT / ANS 两类模型共用一份 `LLM_CALL` 策略 |
 | Redis | `REDIS_HOST`(localhost)、`REDIS_PORT`(6379)、`REDIS_DB`(0)、`REDIS_PASSWORD`(空串转 `None`)、`REDIS_MAX_CONNECTIONS`(10)、`REDIS_DEFAULT_EXPIRE`(1800) | 使用代码内默认值，不阻断启动 |
 | MinIO | `MINIO_HOST`(localhost)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false)；`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` 默认空串 | 密钥两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera)；`GBASE_USER` / `GBASE_PASSWORD` 默认空串 | 用户 / 密码两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
 | 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`MULTIAPI_SERVICE_URL`、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`（默认 `http://localhost:8001` ~ `http://localhost:8005`，逐键见 `app/core/settings.py`）、`INFO_QUERY_TIMEOUT`(300)、`VLM2MD_URL`(http://localhost:23345/api/vLM/getContentMd)、`FILE2MD_URL`(http://localhost:23346/convert/upload) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供 |
 上述上游地址与凭据属外部依赖，由部署环境提供；本文档不列取值。
-全部配置项共 38 个键，键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 仅检查上表三组。
+全部配置项共 45 个键，键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 仅检查上表三组。
 
 **GraphState 键清单（34 个，`app/domain/state.py`）**：`initial_state()` 构造的初始状态为
 `history_id=None`、`file_id_list=None`、`user_id=None`、`create_time=None`、`session_id=None`、
@@ -180,7 +182,7 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 | 编排层 | `app/workflow` | 图装配、分支决策、节点横切逻辑 | services / core / domain |
 | 业务层 | `app/services` | 检索、匹配、查询、生成等具体算法 | infrastructure / core / domain |
 | 数据获取层 | `app/data_acquisition` | 两类取数实现：向量检索（metadata） / 甲方接口（zc / nk / GBase） | core / domain / infrastructure |
-| 基础设施层 | `app/infrastructure` | Redis、MinIO、HTTP、文件与号码工具 | core |
+| 基础设施层 | `app/infrastructure` | Redis、MinIO、HTTP、文件与号码工具、`llm/` 大模型客户端 | core |
 | 领域层 | `app/domain` | `GraphState`（状态定义）；检索协议模型归 `vector_retrieval/models.py` | 无 |
 | 核心层 | `app/core` | 配置、依赖容器、日志、统一话术 | 无 |
 
@@ -188,7 +190,19 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 下层不反向依赖上层。`AppContext` 是唯一的装配点：14 个业务服务、两类取数客户端、
 两个 LLM 客户端、HTTP 客户端与 GBase 连接池在 `AppContext.__post_init__` 中集中构造，由 FastAPI `lifespan`
 创建并挂到 `app.state`，关闭时统一释放；Redis 使用 `app/infrastructure/redis_client.py` 的模块级共享实例，仅挂载到 `self.redis`。节点依赖由 `make_node(spec, ctx)`
-闭包注入，事件恒定写入 custom stream。
+闭包注入，事件恒定写入 custom stream。`AppContext` 作为唯一装配根是例外：它从 `core` 反向引用各层实现（含 `infrastructure/llm`）来构造依赖，但自身不参与业务逻辑，运行时依赖方向仍是单向的。
+
+### 大模型调用能力域
+
+`app/infrastructure/llm/` 是外部 LLM 的唯一出口，与 `redis_client.py` / `minio_client.py` 同级；它不含任何业务算法，因此不再放在业务算法目录 `app/services/`。
+
+| 文件 | 职责 |
+| --- | --- |
+| `client.py` | `LLMService`：`invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法、统一重试骨架、失败上下文日志、成功调用的耗时与 token 计量 |
+| `config.py` | `LLMCallConfig`：整体超时、流式读超时、重试次数、退避参数、生成约束 |
+| `errors.py` | 可重试异常分类（连接 / 超时 / 429 / 5xx 重试，4xx 与未分类异常不重试） |
+
+SDK 自带重试由 `max_retries=0` 显式关闭，避免与本模块重试叠加上游压力；本模块的 `max_retries` 只计首次失败后的重试次数，退避为指数增长叠加随机抖动。`timeout` 作为整体请求超时下发给端点，`LLM_STREAM_READ_TIMEOUT` 约束流式单个 chunk 的等待上限。INT / ANS 两个模型各装配一个 `LLMService` 实例，共用一份 `Settings.LLM_CALL` 策略；启动预热也走 `invoke_text`，同样受策略与调用日志覆盖。流式失败日志中的「已生成内容」由客户端统一记录，`answer_generation` 不再自行拼 messages、不再重复写一份失败日志。
 
 ### 数据获取分层（两类取数模块）
 
@@ -266,7 +280,7 @@ flowchart TD
 | `qa_match` | 用 LLM 从候选中择优，命中唯一项或走兜底匹配，并据 `metadata` 判断跳转 / 多接口 / 用户信息查询需求；产出 `matched_qa` / `needs_info_query` / `needs_redirection` / `redirection_uri` / `final_answer`。 | 复位 `needs_info_query` / `needs_redirection`，`final_answer=NO_MATCH`；错误前缀「QA匹配失败」 |
 | `info_query` | 并发调用用户信息 / 能开接口，为 `matched_qa` 注入 `ref_info`，统一号码口径并写 Redis 历史映射；产出 `matched_qa` / `zc_query_parameter` / `nk_query_parameter` / `cached_phone` / `extracted_info` / `after_info_query`。 | `after_info_query=True`；错误前缀「UserInfo查询失败」 |
 | `redirection` | 按 `redirection_uri` 发 `redirection` 事件（含 `access_key` / `cached_phone` / `session_id` / `redirection_uri`），并回写 `access_key` / `cached_phone`。 | `final_answer=OUT_OF_SCOPE` |
-| `answer_generation` | 已有 `final_answer` 时直接推送；否则按匹配条目的 SOP 原文与 `ref_info` 调 LLM 流式生成，逐块发 `answer_chunk`，`api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时另发 `formTable`；产出 `final_answer` / `access_key` / `attachment_exists`。 | `final_answer=OUT_OF_SCOPE` |
+| `answer_generation` | 已有 `final_answer` 时直接推送；否则按匹配条目的 SOP 原文与 `ref_info` 调 `LLMService.invoke_stream` 流式生成，逐块发 `answer_chunk`，`api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时另发 `formTable`；产出 `final_answer` / `access_key` / `attachment_exists`。 | `final_answer=OUT_OF_SCOPE` |
 | `attachment_judge` | 据 `attachment_exists` 与最终回答判断是否展示附件：确定性检测答案末尾窗口内的「见附件」族引用（含变体白名单、末尾约束、紧邻否定词排除），不调用 LLM；发 `attachment_judge` 事件（`access_key` / `show_attachment`）；产出 `show_attachment`。 | `show_attachment=False` |
 | `multi_api` | 把 `zc_query_parameter` / `nk_query_parameter` 交给外部多接口服务流式生成，可置 `needs_redirection` / `redirection_uri`；产出 `final_answer` / `needs_redirection` / `redirection_uri`。 | `final_answer=OUT_OF_SCOPE` |
 
@@ -291,7 +305,7 @@ NodeSpec(
 ### 扩展点
 
 - **加节点**：写 handler → 加一条 `NodeSpec` → 在 `routing.py` 补边；无需新建文件。
-- **换实现**：在 `AppContext.__post_init__` 替换服务构造，节点代码零改动。
+- **换实现**：在 `AppContext.__post_init__` 替换服务构造，节点代码零改动；换 LLM 端点改 `INT_LLM_*` / `ANS_LLM_*`，调整重试 / 超时改 `Settings.LLM_CALL`，业务层不感知。
 - **换配置源**：修改 `Settings`（如接入配置中心），其余层不感知。
 - **加外部服务**：通用连接在 `app/infrastructure` 增加客户端并纳入 `AppContext.aclose()`；向量检索 / 甲方查询接口分别在 `app/data_acquisition/vector_retrieval/`、`app/data_acquisition/party_interfaces/` 维护（见两个模块 README）。
 
@@ -304,12 +318,12 @@ NodeSpec(
 
 ```bash
 python -m compileall -q app tests                 # 全量语法检查
-pytest -q                                        # 50 个纯逻辑单元测试
+pytest -q                                        # 69 个纯逻辑单元测试
 ruff check . --select F                          # 错误级静态检查
 ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
 ```
 
-判定标准：`pytest -q` 以 `50 passed` 结束；`ruff check` 以 `All checks passed!` 结束；
+判定标准：`pytest -q` 以 `69 passed` 结束；`ruff check` 以 `All checks passed!` 结束；
 `compileall` 静默且退出码为 0 即通过。这三项不依赖外部服务；`tests/manual/` 下的脚本
 需在上游全部可达后手动执行。
 
