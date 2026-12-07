@@ -28,3 +28,5 @@ logs/
 .idea/
 .vscode/
 .DS_Store
+
+docker_image/
