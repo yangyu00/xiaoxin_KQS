@@ -140,10 +140,6 @@ class Settings:
         return self._int("API_PORT", 23333)
 
     @cached_property
-    def API_LLM_LOG(self) -> int:
-        return self._int("API_LLM_LOG", 0)
-
-    @cached_property
     def WARMUP_ON_STARTUP(self) -> bool:
         return self._bool("WARMUP_ON_STARTUP", True)
 

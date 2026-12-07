@@ -104,10 +104,22 @@ class AppContext:
         await self.gbase.connect()
         if self.settings.WARMUP_ON_STARTUP:
             # 两个客户端的预热互不依赖，并发执行以缩短启动耗时
-            await asyncio.gather(
-                self.intention_llm.llm.ainvoke([("human", "你好")]),
-                self.answer_llm.llm.ainvoke([("human", "你好")]),
-            )
+            int_cfg, ans_cfg = self.settings.INT_LLM, self.settings.ANS_LLM
+            try:
+                await asyncio.gather(
+                    self.intention_llm.llm.ainvoke([("human", "你好")]),
+                    self.answer_llm.llm.ainvoke([("human", "你好")]),
+                )
+            except Exception as exc:
+                logger.opt(exception=exc).error(
+                    "LLM 客户端预热失败 | 输入=你好 | "
+                    "INT_LLM 模型={} 端点={} | ANS_LLM 模型={} 端点={} | {}: {}".format(
+                        int_cfg.model_name, int_cfg.base_url,
+                        ans_cfg.model_name, ans_cfg.base_url,
+                        type(exc).__name__, exc,
+                    )
+                )
+                raise
             logger.info("LLM 客户端预热完成")
 
     async def aclose(self) -> None:
