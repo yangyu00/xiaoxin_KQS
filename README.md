@@ -78,14 +78,25 @@ GBase 建连或 LLM 预热失败会抛出异常，同样使启动失败。启动
 **不复制 `.env`**。
 
 ```bash
-docker build -t xiaoxin-kqs:latest .
-docker run -d --name xiaoxin-kqs -p 23333:23333 \
-  -v "$(pwd)/.env:/app/.env:ro" xiaoxin-kqs:latest
+docker build -t xiaoxin-kqs:v2 .
+docker run -dit --name xiaoxin_qa -p 23333:23333 \
+  --user "$(id -u):$(id -g)" \
+  --security-opt seccomp=unconfined \
+  -v "$(pwd):/app" \
+  --restart unless-stopped \
+  xiaoxin-kqs:v2
 ```
 
+一键运行用 `./run.sh`（导入随包 `xiaoxin-kqs-v2.tar` 并启动）或 `./run.sh build`
+（自行构建并启动），详见 `how_to_run` 与 `DOCKER.md`。三条固定约束：
+容器内进程 uid/gid 与执行脚本的用户一致、`--security-opt seccomp=unconfined`、
+整个项目目录直接挂载到 `/app`（可写，不再单独挂 `.env`）。
+
 配置注入口径：`app/core/settings.py` 以 `load_dotenv(BASE_DIR / ".env", override=False)`
-读取 `/app/.env`，已注入的环境变量优先，因此也可用 `docker run --env-file .env`；
-但随包 `.env` 有 1 个带引号的值，`--env-file` 会把引号按字面带入，故推荐挂载方式。
+读取 `/app/.env`（随整个项目挂载进入容器），已注入的环境变量优先，因此也可用
+`docker run --env-file .env`；但随包 `.env` 有 1 个带引号的值，`--env-file` 会把引号
+按字面带入，故推荐挂载方式。`run.sh` 启动前会以运行者身份 `mkdir -p logs`，
+供 loguru 写 `/app/logs/app.log`。
 容器暴露 `23333`（`API_PORT` 默认值），内置 `HEALTHCHECK` 轮询 `GET /health`；
 启动成功信号同为 `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`。
 

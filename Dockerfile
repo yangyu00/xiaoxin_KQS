@@ -58,7 +58,9 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # 用 python -m uvicorn 而非 console script，避免 PATH 差异；app/main.py 暴露模块级 app。
 CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "23333"]
 
-# 配置注入（不 COPY .env）：
-#   docker run -d --name xiaoxin-kqs -p 23333:23333 \
-#     -v "$(pwd)/.env:/app/.env:ro" xiaoxin-kqs:v2
-# .env 已注入的环境变量优先（load_dotenv override=False），也可用 --env-file。
+# 配置注入（不 COPY .env；由 run.sh 把整个项目挂到 /app）：
+#   docker run -dit --name xiaoxin_qa -p 23333:23333 \
+#     --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined \
+#     -v "$(pwd):/app" --restart unless-stopped xiaoxin-kqs:v2
+# .env 随项目挂载进入容器；已注入的环境变量优先（load_dotenv override=False），也可用 --env-file。
+# 注：镜像内 USER app 会被 --user 覆盖为运行者 uid/gid，挂载后 /app 属主即运行者。

@@ -11,7 +11,9 @@
 部署方式：docker（容器常驻）；也可本地 uvicorn app.main:app --host 0.0.0.0 --port 23333。
 docker镜像打包命令：docker build -t xiaoxin-kqs:v2 .
 离线导入命令（推荐，随包已提供 tar）：docker load -i xiaoxin-kqs-v2.tar
-docker容器启动命令：docker run -dit --name xiaoxin_qa -p 23333:23333 -v "$(pwd)/.env:/app/.env:ro" --restart unless-stopped xiaoxin-kqs:v2
+docker容器启动命令：docker run -dit --name xiaoxin_qa -p 23333:23333 --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined -v "$(pwd):/app" --restart unless-stopped xiaoxin-kqs:v2
+三条约束：--user 取运行者 uid/gid，容器内进程与宿主机项目文件属主一致；
+          --security-opt seccomp=unconfined；整个项目目录直接挂到 /app（不再单独挂 .env）。
 一键脚本：./run.sh（导入 tar 并启动）｜./run.sh build（源码构建并启动）
           ./run.sh health｜./run.sh logs｜./run.sh stop｜./run.sh help
 
@@ -38,10 +40,11 @@ app/core/settings.py：唯一配置读取点，读 /app/.env（load_dotenv overr
 app/infrastructure/llm/：独立的大模型调用模块（client / config / errors / ratelimit /
              cache / circuit_breaker / structured）。
 Dockerfile：python:3.11-slim 单阶段构建，非 root 用户 app，固定 Asia/Shanghai 时区。
-run.sh：本文配套的一键脚本，封装 docker load / build / run / health / logs / stop。
+run.sh：本文配套的一键脚本，封装 docker load / build / run / health / logs / stop；
+        固定加 --user、--security-opt seccomp=unconfined，并挂载整个项目到 /app。
 how_to_run：本文件。
 DOCKER.md：镜像归档格式、离线 tar 与 Dockerfile 产物差异、自行构建命令、运行期约定。
-.env / .env.example：运行时配置（61 个键）与字段模板；.env 不进镜像，靠 -v 挂载。
+.env / .env.example：运行时配置（61 个键）与字段模板；.env 不进镜像，随整个项目挂载。
 tests/：96 项单元测试（pytest -q）；tests/manual/ 下另有连通性 smoke 脚本。
 说明：范本项目里的 app.py（每天定时）、app_batch.py（指定时间段批量）、
       generate_qa.py（生成 QA 知识）在本项目没有对应物；本项目是在线问答常驻服务，
@@ -56,9 +59,11 @@ LLM 调用日志：模型、端点、尝试次数、耗时、token 用量、重�
            失败日志含 system_prompt、user_input、原始返回与异常堆栈，不记录 api_key。
 
 启动前置与排障：
-1. .env 必须挂载到 /app/.env:ro；BASE_DIR 由 settings.py 的 parents[2] 定位，
-   工作目录必须是 /app。已注入的环境变量优先，故也可用 --env-file，
-   但随包 .env 有带引号的值，--env-file 会按字面带入引号，推荐挂载方式。
+1. 整个项目目录挂载到 /app（可写），.env 随项目进入容器为 /app/.env；
+   BASE_DIR 由 settings.py 的 parents[2] 定位，工作目录必须是 /app。
+   已注入的环境变量优先，故也可用 --env-file，但随包 .env 有带引号的值，
+   --env-file 会按字面带入引号，推荐挂载方式。run.sh 会以运行者身份 mkdir -p logs，
+   供 loguru 写 /app/logs/app.log。
 2. 启动成功信号：GET /health 返回 200；容器内置 HEALTHCHECK 轮询同一端点。
 3. 上游不可达导致启动失败时，把 WARMUP_ON_STARTUP 设为 false 可跳过 LLM 预热；
    GBase 建连失败仍会阻断启动。
