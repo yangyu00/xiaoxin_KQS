@@ -146,7 +146,7 @@ async def preprocess_query(state: GraphState, ctx: AppContext) -> StatePatch:
     # 时间解析 LLM 只依赖本节点产出的 original_question / extracted_info.time /
     # create_time，不依赖检索、候选筛选与 QA 匹配结果。这里启动后台任务，使其与
     # rag_query / candidate_select / qa_match 重叠执行，由 info_query 节点收割。
-    # 门控与原 parse_time_range 保持一致：无 time 描述时不发起 LLM 调用；
+    # 门控：无 time 描述时不发起 LLM 调用；
     # /getSimilarQA 只到 get_similar_qa 节点就结束，不会进入 info_query，也不预取。
     time_info_handle = None
     if extracted_info.get("time") and not state.get("just_get_similar_qa"):
@@ -235,7 +235,7 @@ async def info_query(state: GraphState, ctx: AppContext) -> StatePatch:
 
     # 收割 preprocess_query 启动的时间解析预取任务。
     # 历史快捷路径（skip_connection → stuff_matched_qa）不经过 preprocess_query，
-    # 没有句柄时 time_info=None，enrich_qa_with_info 会按原逻辑本地解析。
+    # 没有句柄时 time_info=None，enrich_qa_with_info 会在本地解析。
     prefetched_time_info = None
     handle = state.get("time_info_handle")
     task = getattr(handle, "task", None)

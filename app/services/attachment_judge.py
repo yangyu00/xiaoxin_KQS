@@ -1,13 +1,12 @@
 """附件展示判断：依据 attachment_exists 与最终回答判断是否展示附件。
 
-不再调用 LLM：判断本质等价于「答案末尾是否显式引用了附件」，
-改为确定性检测（变体白名单 + 末尾约束 + 否定排除），零延迟、零模型不确定性。
+依据「答案末尾是否显式引用了附件」做确定性检测（变体白名单 + 末尾约束 + 否定排除），零延迟、零模型不确定性。
 
 规则口径（与 answer_generation 的 SOP 第 4 条「回答末尾附加『见附件』」对齐）：
 1. 知识条目未标记附件资源时直接不展示；
 2. 只在答案末尾窗口内出现的引用短语才算命中；
 3. 「见附件」族为肯定信号，前面紧邻否定词的命中不算；
-4. 不再把「展示附件」当作肯定信号（原 prompt 第 2 条措辞与第 1 条不一致）。
+4. 「展示附件」不作为肯定信号。
 """
 from __future__ import annotations
 
@@ -37,7 +36,7 @@ class AttachmentJudgeService:
     """附件展示判断服务：依据 attachment_exists 与最终回答判断是否展示附件。"""
 
     def __init__(self, llm_client=None):
-        # 仅为兼容既有依赖注入保留，服务不再发起任何 LLM 调用。
+        # 服务不发起任何 LLM 调用。
         self.llm_client = llm_client
 
     async def attachment_judge(self, attachment_exists: bool,
