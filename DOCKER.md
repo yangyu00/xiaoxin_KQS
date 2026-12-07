@@ -7,8 +7,8 @@
 | `../xiaoxin-kqs-v2.tar` | **随交付提供**的可直接 `docker load -i` 的镜像归档（148 MiB，标准 `docker save` 格式） |
 | `Dockerfile` | 生产镜像定义：`python:3.11-slim` + 依赖层缓存 + 非 root + 时区 + 健康检查 |
 | `.dockerignore` | 把 `.env`、密钥、测试、缓存、镜像包排除在构建上下文之外 |
-| `build-image.sh` | 在装有 Docker 的机器上一键 `docker build` + `docker save`，产出新的 tar 包 |
-| `load-and-run.sh` | 从 tar 包导入镜像并挂载 `.env` 启动容器 |
+| `run.sh` | 唯一的一键脚本：`load`（导入 tar 并启动）/ `build`（源码构建并启动）/ `health` / `logs` / `stop` |
+| `how_to_run` | 极简中文运行说明：工作流、镜像与启动命令、接口、文件职责、字段、排障 |
 
 ## 直接使用预置 tar 包
 
@@ -27,8 +27,9 @@ curl -s http://127.0.0.1:23333/health
 # {"status":"healthy","service":"knowledge-qa-system"}
 ```
 
-或在本目录直接执行 `./load-and-run.sh`（默认读取同目录的 `xiaoxin-kqs-v2.tar`，
-可用 `IMAGE_TAR` / `PORT` / `ENV_FILE` 覆盖）。
+更省事的做法是在本目录执行 `./run.sh`：它会自动在本级 / 上级 / 上两级目录找
+`xiaoxin-kqs-v2.tar`，`docker load` 后以 `-dit` 启动容器并轮询 `/health`。
+可用 `IMAGE_TAG` / `CONTAINER` / `PORT` / `ENV_FILE` / `IMAGE_TAR` / `NO_HEALTH` 覆盖。
 
 归档结构（Docker v1.10+ `docker save` 兼容格式）：
 
@@ -60,7 +61,7 @@ sha256 一致、镜像 `User=app` / `WorkingDir=/app` / `Cmd` 为 uvicorn、
 >
 > 两者都满足 `requires-python >= 3.11`，运行行为（FastAPI + LangGraph + v2 LLM
 > 能力域）一致。若需要严格按 `Dockerfile` 从官方基础镜像重建，在任意有 Docker
-> 的机器上执行 `./build-image.sh` 即可。
+> 的机器上执行 `./run.sh build` 即可（等价于下面的 `docker build`）。
 
 ## 镜像设计要点（相对仓库原 Dockerfile 的变化）
 
@@ -73,25 +74,27 @@ sha256 一致、镜像 `User=app` / `WorkingDir=/app` / `Cmd` 为 uvicorn、
 
 ## 自行构建（有 Docker 的机器）
 
-```bash
-chmod +x build-image.sh load-and-run.sh
-./build-image.sh
-```
-
-产物：`xiaoxin-kqs-v2.tar`（标准 `docker save` 归档，脚本会校验 `manifest.json` 与 `RepoTags`）。
-
-可覆盖变量：
+不依赖额外脚本，三条标准命令即可：
 
 ```bash
-IMAGE_TAG=registry.example.com/xiaoxin-kqs:v2 \
-OUT_TAR=/tmp/xiaoxin-kqs-v2.tar \
-PLATFORM=linux/amd64 \
-./build-image.sh
+# 1. 构建
+docker build -t xiaoxin-kqs:v2 .
+
+# 2. 启动（也可直接 ./run.sh build 一步完成上面两步）
+docker run -dit --name xiaoxin_qa -p 23333:23333 \
+  -v "$(pwd)/.env:/app/.env:ro" --restart unless-stopped xiaoxin-kqs:v2
+
+# 3. 需要离线分发时再导出
+docker save -o xiaoxin-kqs-v2.tar xiaoxin-kqs:v2
 ```
 
-分发到目标机器后 `docker load -i` 即可，也可用 `docker save | gzip` 再压缩外层
+目标机器 `docker load -i xiaoxin-kqs-v2.tar` 即可；也可用
+`docker save xiaoxin-kqs:v2 | gzip > xiaoxin-kqs-v2.tar.gz` 压缩外层
 （`docker load` 会自动识别 gzip 流）。**注意**：内部 `<layer>/layer.tar` 必须是
 未压缩 tar，不能单独 gzip 它，否则 `diffID` 校验会失败。
+
+需要交叉构建时给 `docker build` 加 `--platform linux/amd64`；想换标签就改
+`IMAGE_TAG` 环境变量（`./run.sh build` 支持）或直接改 `-t` 参数。
 
 ## 运行期约定
 

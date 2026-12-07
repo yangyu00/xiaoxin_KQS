@@ -31,9 +31,9 @@ logs/
 tests/
 DOCKER.md
 
-# 交付 / 构建脚本与镜像包
-build-image.sh
-load-and-run.sh
+# 交付 / 运行脚本与镜像包
+run.sh
+how_to_run
 *.tar
 *.tar.gz
 *.patch

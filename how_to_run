@@ -1,0 +1,69 @@
+小信知识问答系统（xiaoxin_KQS v2）· 运行说明
+
+本文格式模仿 yangyu00/issue_focus_extraction 的 ReadMe.md：工作流 / 部署方式 /
+镜像打包命令 / 容器启动命令 / 调用接口 / 文件职责 / 字段说明。
+内容取自已校验的 xiaoxin_KQS 包体源码（app/、Dockerfile、README.md），
+未使用网页快照或推测补全仓库内容。
+
+工作流：FastAPI + LangGraph，单进程常驻。/ask 把请求体转成 GraphState，
+        逐节点以 SSE 推送 logs / 结果事件；大模型调用统一走 app/infrastructure/llm，
+        含超时、重试、全局配额、响应缓存、熔断切换、结构化校验与全链路 request_id。
+部署方式：docker（容器常驻）；也可本地 uvicorn app.main:app --host 0.0.0.0 --port 23333。
+docker镜像打包命令：docker build -t xiaoxin-kqs:v2 .
+离线导入命令（推荐，随包已提供 tar）：docker load -i xiaoxin-kqs-v2.tar
+docker容器启动命令：docker run -dit --name xiaoxin_qa -p 23333:23333 -v "$(pwd)/.env:/app/.env:ro" --restart unless-stopped xiaoxin-kqs:v2
+一键脚本：./run.sh（导入 tar 并启动）｜./run.sh build（源码构建并启动）
+          ./run.sh health｜./run.sh logs｜./run.sh stop｜./run.sh help
+
+调用后端接口（本项目依赖的上游）：INT_LLM_* / ANS_LLM_* 两个大模型端点；
+        GBase（启动期建连接池）、Redis、MinIO、RAG_SERVICE_URL 与各 *_URL
+        （请求期按需访问）。启动期 Settings.validate() 校验两组 LLM 三项、
+        MINIO_ACCESS_KEY / MINIO_SECRET_KEY、GBASE_USER / GBASE_PASSWORD，
+        缺一即阻断启动；WARMUP_ON_STARTUP=true 时预热两个 LLM 端点各一次。
+对外接口：
+POST /ask          流式问答（SSE，逐节点推送），请求体 QuestionRequest
+POST /getSimilarQA 相似问题检索，请求体 SearchRequest，返回 SearchResponseData
+GET  /health       返回 {"status":"healthy","service":"knowledge-qa-system"}
+调用示例：curl -N -X POST http://127.0.0.1:23333/ask -H 'Content-Type: application/json' -d '{"question":"怎么重置密码"}'
+          curl -s -X POST http://127.0.0.1:23333/getSimilarQA -H 'Content-Type: application/json' -d '{"query":"密码重置"}'
+请求字段：question（必填）、userId（别名，内部 user_id）、history_id、file_id_list、
+          attachment、create_time、region_num、session_id、include_999；
+          /getSimilarQA 用 query（必填）与 region_num。
+
+入口文件职责：
+app/main.py：FastAPI 应用入口，lifespan 内校验配置、建连接池、装配 workflow；
+             uvicorn app.main:app --host 0.0.0.0 --port 23333 启动。
+app/api/routes.py：/ask、/getSimilarQA、/health 三个端点。
+app/core/settings.py：唯一配置读取点，读 /app/.env（load_dotenv override=False）。
+app/infrastructure/llm/：独立的大模型调用模块（client / config / errors / ratelimit /
+             cache / circuit_breaker / structured）。
+Dockerfile：python:3.11-slim 单阶段构建，非 root 用户 app，固定 Asia/Shanghai 时区。
+run.sh：本文配套的一键脚本，封装 docker load / build / run / health / logs / stop。
+how_to_run：本文件。
+DOCKER.md：镜像归档格式、离线 tar 与 Dockerfile 产物差异、自行构建命令、运行期约定。
+.env / .env.example：运行时配置（61 个键）与字段模板；.env 不进镜像，靠 -v 挂载。
+tests/：96 项单元测试（pytest -q）；tests/manual/ 下另有连通性 smoke 脚本。
+说明：范本项目里的 app.py（每天定时）、app_batch.py（指定时间段批量）、
+      generate_qa.py（生成 QA 知识）在本项目没有对应物；本项目是在线问答常驻服务，
+      只有 uvicorn 一个入口，不含定时任务、批量入库与 QA 生成脚本。
+
+输出字段（对应范本文档的「入库」小节；本项目不做知识入库，以下为对外事件 / 响应 / 日志字段）：
+/ask 事件：messages 含 type、current_node、node_state、output、request_id；
+           logs 含 type、current_node、node_duration、total_duration；流以 data: [DONE] 结束。
+/getSimilarQA：query、results、total、search_time_ms。
+响应头：X-Request-ID，与所有 loguru 日志、SSE 事件里的 request_id 一致，用于排障。
+LLM 调用日志：模型、端点、尝试次数、耗时、token 用量、重试 / 限流 / 熔断命中；
+           失败日志含 system_prompt、user_input、原始返回与异常堆栈，不记录 api_key。
+
+启动前置与排障：
+1. .env 必须挂载到 /app/.env:ro；BASE_DIR 由 settings.py 的 parents[2] 定位，
+   工作目录必须是 /app。已注入的环境变量优先，故也可用 --env-file，
+   但随包 .env 有带引号的值，--env-file 会按字面带入引号，推荐挂载方式。
+2. 启动成功信号：GET /health 返回 200；容器内置 HEALTHCHECK 轮询同一端点。
+3. 上游不可达导致启动失败时，把 WARMUP_ON_STARTUP 设为 false 可跳过 LLM 预热；
+   GBase 建连失败仍会阻断启动。
+4. 默认不启用的两项：LLM_RPM=0 / LLM_TPM=0 表示不限流；
+   *_FALLBACK_* 三项留空表示不启用备用模型熔断切换。
+5. 时间口径依赖宿主机本地时区，镜像内已固定 TZ=Asia/Shanghai。
+6. 排障：./run.sh health、./run.sh logs、docker inspect <容器>；
+   一次问答从头到尾用同一个 request_id 串联。
