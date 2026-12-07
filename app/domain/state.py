@@ -43,6 +43,9 @@ class GraphState(TypedDict, total=False):
     after_info_query: bool
     is_multi_api: bool
 
+    # 内部预取句柄（仅进程内传递，不进入 emit 白名单、不写 SSE 日志）
+    time_info_handle: Any | None
+
     # 输出与观测
     final_answer: str | None
     attachment_exists: bool
@@ -94,6 +97,7 @@ def initial_state(
         nk_query_parameter={},
         after_info_query=False,
         is_multi_api=False,
+        time_info_handle=None,
         final_answer=None,
         attachment_exists=False,
         show_attachment=False,

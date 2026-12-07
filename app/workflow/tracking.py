@@ -37,12 +37,16 @@ def _next_duration_key(name: str, durations: Mapping[str, float]) -> str:
     return name if used == 0 else f"{name}#{used + 1}"
 
 
-def make_node(spec: NodeSpec, ctx: "AppContext", *, debug: bool) -> Callable:
-    """把 ``(state, ctx) -> patch`` 适配成 LangGraph 所需的 ``state -> patch``。"""
+def make_node(spec: NodeSpec, ctx: "AppContext") -> Callable:
+    """把 ``(state, ctx) -> patch`` 适配成 LangGraph 所需的 ``state -> patch``。
+
+    节点事件恒定写入 LangGraph custom stream（`get_stream_writer()`），
+    不再区分运行模式；`routes.py` 已固定以 ``stream_mode="custom"`` 消费。
+    """
 
     @wraps(spec.handler)
     async def node(state: GraphState) -> dict[str, Any]:
-        emit = logger.debug if debug else get_stream_writer()
+        emit = get_stream_writer()
 
         if spec.description:
             emit({

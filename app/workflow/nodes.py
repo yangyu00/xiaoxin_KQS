@@ -10,7 +10,6 @@ from app.core.messages import (
     NO_MATCH,
     OUT_OF_SCOPE,
 )
-from app.core.settings import Settings
 from app.workflow import handlers
 from app.workflow.tracking import NodeSpec, make_node
 
@@ -141,6 +140,5 @@ NODE_SPECS: tuple[NodeSpec, ...] = (
 )
 
 
-def build_nodes(ctx: AppContext, settings: Settings) -> dict[str, Callable]:
-    debug = settings.API_OP_MODE != "prod"
-    return {spec.name: make_node(spec, ctx, debug=debug) for spec in NODE_SPECS}
+def build_nodes(ctx: AppContext) -> dict[str, Callable]:
+    return {spec.name: make_node(spec, ctx) for spec in NODE_SPECS}

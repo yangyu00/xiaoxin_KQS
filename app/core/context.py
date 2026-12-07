@@ -4,6 +4,7 @@
 工作节点通过参数注入依赖。"""
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 
 import httpx
@@ -92,7 +93,7 @@ class AppContext:
         self.info_query = InfoQueryService(llm_int, gbase=self.gbase)
         self.redirection = RedirectionService()
         self.answer_generation = AnswerGenerationService(llm_ans)
-        self.attachment_judge = AttachmentJudgeService(llm_int)
+        self.attachment_judge = AttachmentJudgeService()
         self.multi_api = MultiAPIService()
 
         self.redis = redis_client
@@ -102,8 +103,11 @@ class AppContext:
         logger.info("正在初始化 GBase 连接池…")
         await self.gbase.connect()
         if self.settings.WARMUP_ON_STARTUP:
-            await self.intention_llm.llm.ainvoke([("human", "你好")])
-            await self.answer_llm.llm.ainvoke([("human", "你好")])
+            # 两个客户端的预热互不依赖，并发执行以缩短启动耗时
+            await asyncio.gather(
+                self.intention_llm.llm.ainvoke([("human", "你好")]),
+                self.answer_llm.llm.ainvoke([("human", "你好")]),
+            )
             logger.info("LLM 客户端预热完成")
 
     async def aclose(self) -> None:

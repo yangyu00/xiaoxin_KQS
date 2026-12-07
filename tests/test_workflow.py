@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 
 from langgraph.graph import END
 
@@ -11,7 +12,7 @@ from app.domain.state import GraphState, initial_state
 from app.workflow import routing
 from app.workflow.graph import create_workflow
 from app.workflow.nodes import NODE_SPECS, build_nodes
-from app.workflow.tracking import _next_duration_key
+from app.workflow.tracking import _next_duration_key, make_node
 
 NODE_NAMES = {spec.name for spec in NODE_SPECS}
 
@@ -84,12 +85,19 @@ def test_duplicate_node_duration_keys_have_no_hard_limit():
     assert _next_duration_key("y", durations) == "y"
 
 
+def test_events_always_go_to_custom_stream():
+    """节点事件恒定走 custom stream：不存在 debug / 运行模式开关。"""
+    assert "debug" not in inspect.signature(make_node).parameters
+    assert list(inspect.signature(build_nodes).parameters) == ["ctx"]
+    assert list(inspect.signature(create_workflow).parameters) == ["ctx"]
+
+
 def test_workflow_compiles_with_injected_dependencies():
     cfg = Settings(TEST_ENV)
     ctx = AppContext(cfg)
     try:
-        assert set(build_nodes(ctx, cfg)) == NODE_NAMES
-        graph = create_workflow(ctx, cfg)
+        assert set(build_nodes(ctx)) == NODE_NAMES
+        graph = create_workflow(ctx)
         assert NODE_NAMES <= set(graph.get_graph().nodes.keys())
     finally:
         asyncio.run(ctx.http.aclose())

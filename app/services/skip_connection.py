@@ -16,6 +16,7 @@ class SkipConnectionService:
         "error",
         "node_durations",
         "total_duration",
+        "time_info_handle",
         "history_id"
     }
 

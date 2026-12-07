@@ -1,38 +1,8 @@
+import asyncio
 from typing import List, Dict, Any
 
 
-class CandidateSelectionService:
-    """从检索结果中选择最多5个候选QA，并给出理由。"""
-
-    def __init__(self, llm_client):
-        self.llm_client = llm_client
-
-    async def del_candidates(
-            self, original_question: str, qa_list: List[Dict[str, Any]]
-    ) -> List[Dict[str, Any]]:
-        """
-        根据 metadata 中的“过滤规则”筛选 qa_list。
-        返回没有“过滤规则”或“过滤规则”判断为保留的条目。
-        """
-        filtered_qa_list = []
-
-        for item in qa_list:
-            metadata = item.get("metadata", {})
-            filter_rule = metadata.get("过滤规则")
-
-            # 如果没有“过滤规则”，直接保留
-            if not filter_rule:
-                filtered_qa_list.append(item)
-                continue
-
-            q = item.get('question', '')
-            a = item.get('answer', '')
-            a = a[:10] + "..." if len(a) > 10 else a
-
-            qa_text = f"问题: {q}\n答案: {a}"
-            # 如果存在“过滤规则”，调用 LLM 进行判断
-            llm_input = f"实际用户问题：{original_question}\n\n过滤规则：{filter_rule}\n\n匹配到的问答对：\n{qa_text}"
-            system_prompt = """
+_DEL_CANDIDATES_PROMPT = """
 你是一个规则判断助手。你的任务是根据给定的“过滤规则”，来判断是否应该保留“匹配到的问答对”。
 
 请综合考虑“用户问题”和“匹配到的问答对”的内容，依据“过滤规则”的描述做出决策。
@@ -43,22 +13,69 @@ class CandidateSelectionService:
 其中 retain 为 1 表示保留，0 表示排除。不要包含任何额外文本或 markdown。
 
 注意：过滤规则一般只针对"实际用户问题", 与"匹配到的问答对"中的"问题"无关
-            """
-            try:
-                result = await self.llm_client._invoke_json(
-                    system_prompt=system_prompt,
-                    user_input=llm_input
-                )
+"""
 
-                # 检查 LLM 返回结果是否包含 retain 字段且值为 1
+
+class CandidateSelectionService:
+    """从检索结果中选择最多5个候选QA，并给出理由。"""
+
+    def __init__(self, llm_client, max_concurrency: int = 8):
+        self.llm_client = llm_client
+        # 并发上限：候选较多时避免一次性打满上游 LLM 的并发/RPM 额度。
+        # 可按部署方额度调整构造参数，默认 8。
+        self._llm_semaphore = asyncio.Semaphore(max_concurrency)
+
+    async def _judge_retain(self, llm_input: str) -> Any:
+        async with self._llm_semaphore:
+            return await self.llm_client._invoke_json(
+                system_prompt=_DEL_CANDIDATES_PROMPT,
+                user_input=llm_input,
+            )
+
+    async def del_candidates(
+            self, original_question: str, qa_list: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """
+        根据 metadata 中的“过滤规则”筛选 qa_list。
+        返回没有“过滤规则”或“过滤规则”判断为保留的条目。
+
+        各条目的判断互不依赖，统一 gather 并发执行；LLM 出错时按原语义保留条目。
+        """
+        # 默认全部保留，只有“有过滤规则且 LLM 判定排除”的条目才会被置为 False
+        keep = [True] * len(qa_list)
+        pending: list[tuple[int, Any]] = []
+
+        for position, item in enumerate(qa_list):
+            filter_rule = item.get("metadata", {}).get("过滤规则")
+
+            # 如果没有“过滤规则”，直接保留
+            if not filter_rule:
+                continue
+
+            q = item.get('question', '')
+            a = item.get('answer', '')
+            a = a[:10] + "..." if len(a) > 10 else a
+
+            qa_text = f"问题: {q}\n答案: {a}"
+            llm_input = (
+                f"实际用户问题：{original_question}\n\n"
+                f"过滤规则：{filter_rule}\n\n匹配到的问答对：\n{qa_text}"
+            )
+            pending.append((position, self._judge_retain(llm_input)))
+
+        if pending:
+            results = await asyncio.gather(
+                *(task for _, task in pending), return_exceptions=True
+            )
+            for (position, _), result in zip(pending, results):
+                if isinstance(result, BaseException):
+                    # 调用 LLM 出错，为了安全起见，选择保留
+                    continue
                 if isinstance(result, dict) and str(result.get("retain")) == "1":
-                    filtered_qa_list.append(item)
+                    continue
+                keep[position] = False
 
-            except Exception:
-                # 如果调用 LLM 出错，为了安全起见，选择保留
-                filtered_qa_list.append(item)
-
-        return filtered_qa_list
+        return [item for item, ok in zip(qa_list, keep) if ok]
 
     async def select_candidates(
             self,

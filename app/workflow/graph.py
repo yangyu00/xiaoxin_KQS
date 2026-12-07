@@ -7,16 +7,15 @@ from langgraph.graph import StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from app.core.context import AppContext
-from app.core.settings import Settings
 from app.domain.state import GraphState
 from app.workflow.nodes import build_nodes
 from app.workflow.routing import CONDITIONAL_ROUTES, ENTRY_NODE, STATIC_EDGES
 
 
-def create_workflow(ctx: AppContext, settings: Settings) -> CompiledStateGraph:
+def create_workflow(ctx: AppContext) -> CompiledStateGraph:
     graph = StateGraph(GraphState)
 
-    for name, node in build_nodes(ctx, settings).items():
+    for name, node in build_nodes(ctx).items():
         graph.add_node(name, node)
 
     graph.set_entry_point(ENTRY_NODE)

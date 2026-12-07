@@ -6,11 +6,11 @@
 
 本仓库是一个「检索 + 匹配 + 业务数据查询 + 流式生成」的客服问答后端：接收自然语言问题（可带附件、历史会话 ID、区域编号），经 LangGraph 状态机编排后，返回供前台客服人员直接使用的回复（`app/services/answer_generation.py` 的系统提示词明确要求「供前台客服人员直接使用」）。仓库不含前端页面、向量检索服务本体、LLM 服务与业务数据库，这些均为通过 `*_URL` 与凭据键指向的外部上游。
 
-一次请求的端到端链路：`app/api/routes.py` 把请求体转成 `initial_state()` 构造的 `GraphState`（33 个键，`total=False`，见 `app/domain/state.py`）；`app/workflow/graph.py` 在 `lifespan` 中把 14 个 `NodeSpec`、9 条条件边与 5 条静态边编译成 `CompiledStateGraph`，入口节点为 `skip_connection`；每个节点由 `app/workflow/handlers.py` 描述「算什么」，由 `make_node` 统一处理计时、`logs` / `messages` 事件与异常兜底；业务算法落在 `app/services/`，两类取数实现按来源落在 `app/data_acquisition/`（向量检索 / 甲方接口），其余外部连接落在 `app/infrastructure/`。`/ask` 以 `text/event-stream` 逐节点推送事件并以 `data: [DONE]` 结束，`/getSimilarQA` 从 `get_similar_qa` 事件取回结果后返回 `SearchResponseData` JSON，`/health` 只返回健康状态。
+一次请求的端到端链路：`app/api/routes.py` 把请求体转成 `initial_state()` 构造的 `GraphState`（34 个键，`total=False`，见 `app/domain/state.py`）；`app/workflow/graph.py` 在 `lifespan` 中把 14 个 `NodeSpec`、9 条条件边与 5 条静态边编译成 `CompiledStateGraph`，入口节点为 `skip_connection`；每个节点由 `app/workflow/handlers.py` 描述「算什么」，由 `make_node` 统一处理计时、`logs` / `messages` 事件与异常兜底；业务算法落在 `app/services/`，两类取数实现按来源落在 `app/data_acquisition/`（向量检索 / 甲方接口），其余外部连接落在 `app/infrastructure/`。`/ask` 以 `text/event-stream` 逐节点推送事件并以 `data: [DONE]` 结束，`/getSimilarQA` 从 `get_similar_qa` 事件取回结果后返回 `SearchResponseData` JSON，`/health` 只返回健康状态。
 
 核心能力：历史会话状态恢复、附件内容抽取与报错附件改写、问题清洗与要素抽取（错误信息 / 资源序号 / 产品名称 / 产品 ID / 号码）、RAG 检索与规则过滤、LLM 候选筛选与 QA 匹配、按匹配条目 `metadata` 触发用户信息查询或多接口、跳转、LLM 流式答案生成与附件展示判断。每个节点的耗时记入 `node_durations` / `total_duration`，同名节点重复执行以 `#2/#3…` 计数，无次数上限。
 
-运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 40 个键；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
+运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 39 个键；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
 
 时间口径依赖宿主机本地时区：`app/data_acquisition/party_interfaces/parameters.py` 的 `parse_time_range` / `compute_cycle` 与 `app/services/answer_generation.py` 使用无时区信息的 `datetime.now()`；仓库未提供 `TZ` 配置项，部署时需保证容器时区与业务口径一致。
 
@@ -105,7 +105,7 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
   `data: {json}`；事件 `type` 包括 `messages`、`logs`、`answer_chunk`、`attachment_judge`、
   `get_similar_qa`、`redirection`、`formTable`，流以 `data: [DONE]` 结束。
 - `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` 及 `NodeSpec.emit` 声明的状态字段（由 `app/workflow/tracking.py` 的 `make_node` 发射）；`app/services/multi_api.py` 另把上游 `tool_monitor` / `redirection` 数据转成 `logs` 事件（含 `type` / `current_node` / `content`）发射；`answer_chunk` 含 `type` / `current_node` / `content`；`get_similar_qa` 含 `type` / `search_results`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
-- 事件发射口径：`app/workflow/nodes.py` 的 `build_nodes` 以 `settings.API_OP_MODE != "prod"` 计算 `debug` 并传给 `make_node(spec, ctx, debug=...)`；`debug=True` 时 `make_node` 将 `messages` / `logs` 事件交给 `logger.debug`，不再写入 SSE 流。
+- 事件发射口径：`make_node` 恒定通过 `get_stream_writer()` 把 `messages` / `logs` 事件写入 LangGraph custom stream，不区分运行模式；`/ask` 与 `/getSimilarQA` 均固定以 `stream_mode="custom"` 消费。节点异常仍由 `logger` 记录业务日志。
 - `POST /getSimilarQA` 请求体为 `SearchRequest`（`query` 必填、`region_num` 可选），
   响应模型 `SearchResponseData`：`query` / `results` / `total` / `search_time_ms`。
 - `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`。
@@ -135,7 +135,7 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 
 | 键组 | 键名（默认值） | 缺失行为 |
 | --- | --- | --- |
-| 服务运行 | `API_HOST`(0.0.0.0)、`API_PORT`(23333)、`API_OP_MODE`(prod)、`API_LLM_LOG`(0)、`WARMUP_ON_STARTUP`(true) | 使用代码内默认值，不阻断启动 |
+| 服务运行 | `API_HOST`(0.0.0.0)、`API_PORT`(23333)、`API_LLM_LOG`(0)、`WARMUP_ON_STARTUP`(true) | 使用代码内默认值，不阻断启动 |
 | 意图 / 答案 LLM | `INT_LLM_TEMPERATURE`(0.1)、`ANS_LLM_TEMPERATURE`(0.1)；两组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 默认空串 | 两组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 由 `validate()` 检查，缺一即阻断启动；温度项使用默认值 |
 | Redis | `REDIS_HOST`(localhost)、`REDIS_PORT`(6379)、`REDIS_DB`(0)、`REDIS_PASSWORD`(空串转 `None`)、`REDIS_MAX_CONNECTIONS`(10)、`REDIS_DEFAULT_EXPIRE`(1800) | 使用代码内默认值，不阻断启动 |
 | MinIO | `MINIO_HOST`(localhost)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false)；`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` 默认空串 | 密钥两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
@@ -186,8 +186,8 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 分层依赖方向：`api → workflow → services / data_acquisition → infrastructure / domain → core`，
 下层不反向依赖上层。`AppContext` 是唯一的装配点：14 个业务服务、两类取数客户端、
 两个 LLM 客户端、HTTP 客户端与 GBase 连接池在 `AppContext.__post_init__` 中集中构造，由 FastAPI `lifespan`
-创建并挂到 `app.state`，关闭时统一释放；Redis 使用 `app/infrastructure/redis_client.py` 的模块级共享实例，仅挂载到 `self.redis`。节点依赖由 `make_node(spec, ctx, debug=...)`
-闭包注入。
+创建并挂到 `app.state`，关闭时统一释放；Redis 使用 `app/infrastructure/redis_client.py` 的模块级共享实例，仅挂载到 `self.redis`。节点依赖由 `make_node(spec, ctx)`
+闭包注入，事件恒定写入 custom stream。
 
 ### 数据获取分层（两类取数模块）
 
@@ -266,7 +266,7 @@ flowchart TD
 | `info_query` | 并发调用用户信息 / 能开接口，为 `matched_qa` 注入 `ref_info`，统一号码口径并写 Redis 历史映射；产出 `matched_qa` / `zc_query_parameter` / `nk_query_parameter` / `cached_phone` / `extracted_info` / `after_info_query`。 | `after_info_query=True`；错误前缀「UserInfo查询失败」 |
 | `redirection` | 按 `redirection_uri` 发 `redirection` 事件（含 `access_key` / `cached_phone` / `session_id` / `redirection_uri`），并回写 `access_key` / `cached_phone`。 | `final_answer=OUT_OF_SCOPE` |
 | `answer_generation` | 已有 `final_answer` 时直接推送；否则按匹配条目的 SOP 原文与 `ref_info` 调 LLM 流式生成，逐块发 `answer_chunk`，`api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时另发 `formTable`；产出 `final_answer` / `access_key` / `attachment_exists`。 | `final_answer=OUT_OF_SCOPE` |
-| `attachment_judge` | 据 `attachment_exists` 与最终回答判断是否展示附件，发 `attachment_judge` 事件（`access_key` / `show_attachment`）；产出 `show_attachment`。 | `show_attachment=False` |
+| `attachment_judge` | 据 `attachment_exists` 与最终回答判断是否展示附件：确定性检测答案末尾窗口内的「见附件」族引用（含变体白名单、末尾约束、紧邻否定词排除），不调用 LLM；发 `attachment_judge` 事件（`access_key` / `show_attachment`）；产出 `show_attachment`。 | `show_attachment=False` |
 | `multi_api` | 把 `zc_query_parameter` / `nk_query_parameter` 交给外部多接口服务流式生成，可置 `needs_redirection` / `redirection_uri`；产出 `final_answer` / `needs_redirection` / `redirection_uri`。 | `final_answer=OUT_OF_SCOPE` |
 
 ### 节点横切逻辑
@@ -284,7 +284,8 @@ NodeSpec(
 ```
 
 `make_node` 统一负责：`messages` 事件（`node_state="processing"`）、计时、`node_durations`/`total_duration` 累计、
-`logs` 事件、异常兜底与错误日志。同名节点重复执行以 `#2/#3…` 记录，无次数上限。
+`logs` 事件、异常兜底与错误日志；上述两类事件恒定写入 `get_stream_writer()`（custom stream），无运行模式分支。
+同名节点重复执行以 `#2/#3…` 记录，无次数上限。
 
 ### 扩展点
 

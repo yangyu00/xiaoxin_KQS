@@ -140,10 +140,6 @@ class Settings:
         return self._int("API_PORT", 23333)
 
     @cached_property
-    def API_OP_MODE(self) -> str:
-        return self._str("API_OP_MODE", "prod")
-
-    @cached_property
     def API_LLM_LOG(self) -> int:
         return self._int("API_LLM_LOG", 0)
 

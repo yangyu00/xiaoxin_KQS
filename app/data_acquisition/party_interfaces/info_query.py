@@ -53,6 +53,7 @@ class InfoQueryService:
             user_id: Optional[str],
             session_id: Optional[str],
             cached_phone: Optional[str] = None,
+            time_info: Optional[Dict[str, str]] = None,
     ) -> Tuple[List[Dict], Dict, Dict, Optional[str]]:
         """
         批量为 QA 条目注入 ref_info 字段。
@@ -66,9 +67,15 @@ class InfoQueryService:
             cached_phone, extracted_info, original_question
         )
 
-        time_info = await self.parameters.parse_time_range(
-            self.llm_client, original_question, extracted_info, create_time
-        )
+        if time_info is None:
+            # 未预取（如历史快捷路径）或预取失败：沿用原有的本地解析
+            time_info = await self.parameters.parse_time_range(
+                self.llm_client, original_question, extracted_info, create_time
+            )
+        else:
+            # adjust_time_for_api_code 会原地改写 time_info，这里做一层拷贝，
+            # 避免预取结果对象在并发/复用场景被污染。
+            time_info = dict(time_info)
         retrieved_map = self.parameters.build_retrieved_map(retrieved_qa)
 
         # --- 第一阶段：数据准备与分组 ---

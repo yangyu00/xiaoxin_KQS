@@ -1,3 +1,4 @@
+import asyncio
 from typing import List, Dict, Any, Tuple, Optional
 from app.resources.general_knowledge import GK
 from string import Template
@@ -164,11 +165,50 @@ $common_knowledge_block
         system_prompt = system_prompt_template.substitute(
             common_knowledge_block=common_knowledge_block
         )
-        llm_result = await self.llm_client._invoke_json(
-            system_prompt=system_prompt,
-            user_input=context,
-            fallback={"decision": "ambiguous"}
+        # 兜底择优只依赖 candidate_qa / retrieved_qa，与「唯一匹配」判断无数据依赖，
+        # 两者投机并行：判为 unique 时取消并丢弃兜底结果，ambiguous 时直接复用。
+        # 代价：unique 路径会多发一次 LLM 请求（cancel 不保证服务端未收到）。
+        valid_candidates = []
+        for item in candidate_qa:
+            idx = item.get("candidate_index")
+            if not isinstance(idx, int):
+                continue
+            idx0 = idx - 1
+            if 0 <= idx0 < len(retrieved_qa):
+                valid_candidates.append((idx, retrieved_qa[idx0]))
+
+        unique_task = asyncio.create_task(
+            self.llm_client._invoke_json(
+                system_prompt=system_prompt,
+                user_input=context,
+                fallback={"decision": "ambiguous"}
+            )
         )
+        best_task = (
+            asyncio.create_task(
+                self._select_best_match_from_candidates(
+                    original_question=original_question,
+                    cleaned_question=cleaned_question,
+                    minimal_question=minimal_question,
+                    valid_candidates=valid_candidates
+                )
+            )
+            if valid_candidates else None
+        )
+
+        async def _discard_best() -> None:
+            """取消/回收投机任务，避免悬挂协程与未检索异常。"""
+            if best_task is None:
+                return
+            if not best_task.done():
+                best_task.cancel()
+            await asyncio.gather(best_task, return_exceptions=True)
+
+        try:
+            llm_result = await unique_task
+        except BaseException:
+            await _discard_best()
+            raise
 
         matched_qa_list = []
         needs_info_query = False
@@ -176,62 +216,36 @@ $common_knowledge_block
         redirection_uri = None
         is_multi_api = False
 
-        # 匹配到唯一一个
+        def commit(selected: int) -> None:
+            """按选中的 1-based 索引落 matched_qa 与分支标志（索引非法则忽略）。"""
+            nonlocal matched_qa_list, needs_info_query, needs_redirection
+            nonlocal redirection_uri, is_multi_api
+            if not isinstance(selected, int) or not (1 <= selected <= len(retrieved_qa)):
+                return
+            actual_qa = retrieved_qa[selected - 1]
+            matched_qa_list = [{
+                "matched_index": selected,
+                "access_key": actual_qa.get("access_key", "")
+            }]
+            # --- 检查是否需要跳转 ---
+            needs_redirection, redirection_uri = extract_redirection(actual_qa)
+            # --- 检查是否是多接口 ---
+            is_multi_api = extract_multi_api(actual_qa)
+            # 检查是否需要用户信息（看 metadata 是否有 '查询sql/接口'）
+            if metadata_needs_info_query(actual_qa):
+                needs_info_query = True
+
+        # 匹配到唯一一个（索引非法时视为 ambiguous，继续走兜底）
         if llm_result.get("decision") == "unique":
-            matched_idx_1based = llm_result.get("matched_index")
-            if isinstance(matched_idx_1based, int) and 1 <= matched_idx_1based <= len(retrieved_qa):
-                actual_qa = retrieved_qa[matched_idx_1based - 1]
-                matched_entry = {
-                    "matched_index": matched_idx_1based,
-                    "access_key": actual_qa.get("access_key", "")
-                }
-                # --- 检查是否需要跳转 ---
-                needs_redirection, redirection_uri = extract_redirection(actual_qa)
-                # --- 检查是否是多接口 ---
-                is_multi_api = extract_multi_api(actual_qa)
-                # 检查是否需要用户信息（看 metadata 是否有 '查询sql/接口'）
-                if metadata_needs_info_query(actual_qa):
-                    needs_info_query = True
-
-                matched_qa_list = [matched_entry]
-
-            else:
-                # 索引非法，视为 ambiguous
-                pass
+            commit(llm_result.get("matched_index"))
 
         # === 处理 ambiguous 或 unique 失败的情况 ===
-        # 使用 _select_best_match_from_candidates 选出一个最匹配的
-        if not matched_qa_list:
-            # 构建 valid_candidates 形式的数据：[(idx_1based, qa), ...]
-            valid_candidates = []
-            for item in candidate_qa:
-                idx_1based = item["candidate_index"]
-
-                idx0 = idx_1based - 1
-                if 0 <= idx0 < len(retrieved_qa):
-                    qa = retrieved_qa[idx0]
-                    valid_candidates.append((idx_1based, qa))
-
-            if valid_candidates:
-                selected_idx = await self._select_best_match_from_candidates(
-                    original_question=original_question,
-                    cleaned_question=cleaned_question,
-                    minimal_question=minimal_question,
-                    valid_candidates=valid_candidates
-                )
-                if isinstance(selected_idx, int) and 1 <= selected_idx <= len(retrieved_qa):
-                    actual_qa = retrieved_qa[selected_idx - 1]
-                    matched_qa_list = [{
-                        "matched_index": selected_idx,
-                        "access_key": actual_qa.get("access_key", "")
-                    }]
-                    # --- 检查是否需要跳转 ---
-                    needs_redirection, redirection_uri = extract_redirection(actual_qa)
-                    # --- 检查是否是多接口 ---
-                    is_multi_api = extract_multi_api(actual_qa)
-                    # 检查是否需要用户信息（看 metadata 是否有 '查询sql/接口'）
-                    if actual_qa.get("metadata", {}).get("查询sql/接口"):
-                        needs_info_query = True
+        if not matched_qa_list and best_task is not None:
+            # 两个 LLM 已并行执行完毕，这里直接取结果，不再额外等待
+            selected_idx = await best_task
+            commit(selected_idx)
+        elif best_task is not None:
+            await _discard_best()
 
         return {
             "matched_qa": matched_qa_list,

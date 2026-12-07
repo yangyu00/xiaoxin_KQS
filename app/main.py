@@ -27,7 +27,7 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         ctx = AppContext(cfg)
         await ctx.startup()
         app.state.context = ctx
-        app.state.workflow = create_workflow(ctx, cfg)
+        app.state.workflow = create_workflow(ctx)
         logger.info("应用启动完成")
         try:
             yield
