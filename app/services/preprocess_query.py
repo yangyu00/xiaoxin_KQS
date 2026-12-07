@@ -262,7 +262,7 @@ JSON 必须且只能包含以下两个字段：
             # 并行执行两个独立的任务
             # 注意：asyncio.gather 返回一个元组，顺序与传入的协程顺序一致
             clean_result, minimal_result = await asyncio.gather(
-                self._clean_task(original_question),  # 任务1：清洗逻辑
+                self._clean_task(original_question),  # 任务1：原有的清洗逻辑
                 self._minimal_task(original_question)  # 任务2：生成极简问题
             )
 

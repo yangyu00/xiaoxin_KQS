@@ -18,7 +18,7 @@ USER_INPUT = "用户输入-唯一标识-USR"
 API_KEY = "SECRET-KEY-不应写入日志"
 BASE_URL = "http://llm.example/v1"
 
-# 失败日志相关用例关掉两层重试，保持「一次调用失败即记录」的语义；
+# 失败日志相关用例关掉两层重试，保持「一次调用失败即记录」的原有语义；
 # 传输层与内容层重试分别由专门用例覆盖。
 NO_RETRY = LLMCallConfig(max_retries=0, content_retries=0)
 
@@ -120,7 +120,7 @@ def _run(coro):
     return asyncio.run(coro)
 
 
-# ---- 失败日志 ----
+# ---- 失败日志（行为与改造前一致）----
 
 
 def test_normal_json_has_no_error_log():
@@ -259,7 +259,7 @@ def test_exception_classification():
     assert is_retryable(RuntimeError("x")) is False
 
 
-# ---- 流式 ----
+# ---- 流式（收敛到统一客户端）----
 
 
 def test_stream_failure_after_partial_content_is_not_retried():

@@ -69,6 +69,7 @@ Redis（`REDIS_HOST` / `REDIS_PORT`）、MinIO、`RAG_SERVICE_URL` 等其余外�
 GBase 建连或 LLM 预热失败会抛出异常，同样使启动失败。启动成功的判定信号：`GET /health` 返回
 `{"status":"healthy","service":"knowledge-qa-system"}`。
 - 常驻方式：采用 Docker 容器常驻。仓库提供 `Dockerfile`（单阶段构建）与 `uvicorn app.main:app` 的前台单进程启动命令；不含 compose 编排文件，多容器编排由部署方自行补充，构建与运行命令见下节。
+- 启动期与请求期的上游边界：`AppContext.startup()` 内只建立 GBase 连接池，并按 `WARMUP_ON_STARTUP` 调用两个 LLM 客户端各一次；`redis_client` 为 `app/infrastructure/redis_client.py` 的模块级共享实例，`RAG_SERVICE_URL` 等其余外部端点不在 `startup()` 内访问。
 
 ### Docker 常驻
 
@@ -108,8 +109,8 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
   `get_similar_qa`、`redirection`、`formTable`，流以 `data: [DONE]` 结束。
 - `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output` / `request_id`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` / `request_id` 及 `NodeSpec.emit` 声明的状态字段（由 `app/workflow/tracking.py` 的 `make_node` 发射）；`app/services/multi_api.py` 另把上游 `tool_monitor` / `redirection` 数据转成 `logs` 事件（含 `type` / `current_node` / `content`）发射；`answer_chunk` 含 `type` / `current_node` / `content` / `request_id`；`get_similar_qa` 含 `type` / `search_results`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
 - 事件发射口径：`make_node` 恒定通过 `get_stream_writer()` 把 `messages` / `logs` 事件写入 LangGraph custom stream，不区分运行模式；`/ask` 与 `/getSimilarQA` 均固定以 `stream_mode="custom"` 消费。节点异常仍由 `logger` 记录业务日志。`messages` / `logs` / `answer_chunk` 事件均带 `request_id`，与响应头 `X-Request-ID`、所有 loguru 日志（patcher 自动注入）使用同一个值。
-- LLM 调用口径：客户端独立在 `app/infrastructure/llm/`（`LLMService`），业务层只调 `invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法。成功调用记录一次「模型 / 端点 / 请求ID / 尝试次数 / 耗时 / token 用量」日志，调用异常、JSON 不可解析、结构校验失败、文本响应为空或流式生成中断时，把 `system_prompt`、`user_input`、原始返回、已生成内容、模型与端点、异常堆栈写入错误日志（不记录 api_key）。
-  - **传输层**：按 `LLM_MAX_RETRIES` 指数退避 + 抖动重试，对连接失败 / 超时 / 429 / 5xx 以及 408 / 409 / 425 生效，其余 4xx 与未分类异常不重试；SDK 自带重试显式关闭，避免叠加放大。整体超时与流式单 chunk 读超时均可配置。
+- LLM 调用口径：客户端独立在 `app/infrastructure/llm/`（`LLMService`），业务层只调 `invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法，不再持有 `ChatOpenAI` 实例或调用私有方法。正常返回不再向 custom stream 推送「大模型输入 / 输出」调试信息；成功调用记录一次「模型 / 端点 / 请求ID / 尝试次数 / 耗时 / token 用量」日志，调用异常、JSON 不可解析、结构校验失败、文本响应为空或流式生成中断时，把 `system_prompt`、`user_input`、原始返回、已生成内容、模型与端点、异常堆栈写入错误日志（不记录 api_key）。
+  - **传输层**：按 `LLM_MAX_RETRIES` 指数退避 + 抖动重试，仅对连接失败 / 超时 / 429 / 5xx 生效，4xx 与未分类异常不重试；SDK 自带重试显式关闭，避免叠加放大。整体超时与流式单 chunk 读超时均可配置。
   - **内容层**：`LLM_CONTENT_RETRIES` 控制 JSON 不可解析 / 空文本 / 结构校验失败后的二次调用，把失败原因回注到 user_input；耗尽后仍走原有兜底（`fallback` / 空串）。
   - **配额与复用**：`LLM_RPM` / `LLM_TPM` 是进程级共享的双令牌桶，按真实 usage 结算；`LLM_CACHE_*` 控制响应缓存（LRU + TTL），并发的相同 prompt 由 singleflight 合并为一次上游请求；流式不缓存。
   - **熔断与备用**：`LLM_CB_*` 控制连续失败阈值 / 恢复时间 / 半开试探数，熔断打开时切 `*_FALLBACK_*` 备用端点（三项齐全才启用），无备用则快速失败。
@@ -157,6 +158,7 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 | MinIO | `MINIO_HOST`(localhost)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false)；`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` 默认空串 | 密钥两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera)；`GBASE_USER` / `GBASE_PASSWORD` 默认空串 | 用户 / 密码两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
 | 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`MULTIAPI_SERVICE_URL`、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`（默认 `http://localhost:8001` ~ `http://localhost:8005`，逐键见 `app/core/settings.py`）、`INFO_QUERY_TIMEOUT`(300)、`VLM2MD_URL`(http://localhost:23345/api/vLM/getContentMd)、`FILE2MD_URL`(http://localhost:23346/convert/upload) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供 |
+上述上游地址与凭据属外部依赖，由部署环境提供；本文档不列取值。
 全部配置项共 61 个键，键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 仅检查上表三组。
 
 **GraphState 键清单（34 个，`app/domain/state.py`）**：`initial_state()` 构造的初始状态为
@@ -166,7 +168,7 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 `cleaned_question=""`、`minimal_question=""`、`extracted_info={}`、`retrieved_qa=[]`、
 `candidate_qa=[]`、`matched_qa=[]`、`last_matched_qa=[]`、`needs_redirection=False`、
 `redirection_uri=None`、`needs_info_query=False`、`zc_query_parameter={}`、
-`nk_query_parameter={}`、`after_info_query=False`、`is_multi_api=False`、`time_info_handle=None`、`final_answer=None`、
+`nk_query_parameter={}`、`after_info_query=False`、`is_multi_api=False`、`final_answer=None`、
 `attachment_exists=False`、`show_attachment=False`、`error=None`、`node_durations={}`、
 `total_duration=0.0`；键的类型声明见 `app/domain/state.py`，`TypedDict(total=False)`。
 
@@ -206,19 +208,19 @@ docker run -d --name xiaoxin-kqs -p 23333:23333 \
 
 ### 大模型调用能力域
 
-`app/infrastructure/llm/` 是外部 LLM 的唯一出口，与 `redis_client.py` / `minio_client.py` 同级；它不含任何业务算法。
+`app/infrastructure/llm/` 是外部 LLM 的唯一出口，与 `redis_client.py` / `minio_client.py` 同级；它不含任何业务算法，因此不再放在业务算法目录 `app/services/`。
 
 | 文件 | 职责 |
 | --- | --- |
 | `client.py` | `LLMService`：`invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法，串联限流、缓存、熔断、两层重试、失败上下文日志与 token 计量 |
 | `config.py` | `LLMCallConfig`：超时、两层重试、配额、缓存、熔断、生成约束与结构化开关 |
-| `errors.py` | 可重试异常分类（连接 / 超时 / 429 / 5xx 及 408 / 409 / 425 重试，其余 4xx 与未分类异常不重试）与领域异常 |
+| `errors.py` | 可重试异常分类（连接 / 超时 / 429 / 5xx 重试，4xx 与未分类异常不重试）与领域异常 |
 | `ratelimit.py` | `LLMRateLimiter`：RPM / TPM 双令牌桶，预扣 + 按真实 usage 结算 + 失败退还 |
 | `cache.py` | `ResponseCache`：LRU + TTL 缓存与 singleflight 并发幂等去重 |
 | `circuit_breaker.py` | `CircuitBreaker`：连续失败熔断、冷却后半开试探；由 `client.py` 决定是否切备用端点 |
 | `structured.py` | pydantic / JSON Schema 本地校验、Schema 提示注入、缓存签名 |
 
-SDK 自带重试由 `max_retries=0` 显式关闭，避免与本模块重试叠加上游压力；`max_retries` 只计首次失败后的传输层重试，`content_retries` 独立计内容级重试，退避为指数增长叠加随机抖动。`timeout` 作为整体请求超时下发给端点，`LLM_STREAM_READ_TIMEOUT` 约束流式单个 chunk 的等待上限。INT / ANS 两个模型各装配一个 `LLMService` 实例，共用一份 `Settings.LLM_CALL` 策略与同一份共享 limiter / cache；启动预热也走 `invoke_text`，同样受策略与调用日志覆盖。流式失败日志中的「已生成内容」由客户端统一记录。`candidate_selection` 使用局部 `Semaphore(8)` 作为单请求并发上限，与全局 RPM / TPM 配额形成两层防护。
+SDK 自带重试由 `max_retries=0` 显式关闭，避免与本模块重试叠加上游压力；`max_retries` 只计首次失败后的传输层重试，`content_retries` 独立计内容级重试，退避为指数增长叠加随机抖动。`timeout` 作为整体请求超时下发给端点，`LLM_STREAM_READ_TIMEOUT` 约束流式单个 chunk 的等待上限。INT / ANS 两个模型各装配一个 `LLMService` 实例，共用一份 `Settings.LLM_CALL` 策略与同一份共享 limiter / cache；启动预热也走 `invoke_text`，同样受策略与调用日志覆盖。流式失败日志中的「已生成内容」由客户端统一记录，`answer_generation` 不再自行拼 messages、不再重复写一份失败日志。`candidate_selection` 原有的局部 `Semaphore(8)` 作为单请求并发上限保留，与全局 RPM / TPM 配额形成两层防护。
 
 ### 全链路请求标识
 

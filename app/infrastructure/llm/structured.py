@@ -70,5 +70,5 @@ def validate_parsed(
             jsonschema_validate(value, schema)
         except JsonSchemaValidationError as exc:
             raise LLMValidationError(f"JSON Schema 校验失败: {exc.message}") from exc
-    # 未启用校验时返回对象 / 数组均可，业务层自行判断
+    # 未启用校验时不改变原有返回类型（对象 / 数组均可，业务层自行判断）
     return value
