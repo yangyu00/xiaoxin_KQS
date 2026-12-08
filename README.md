@@ -14,7 +14,7 @@
 
 运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 61 个键；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
 
-时间口径依赖宿主机本地时区：`app/data_acquisition/party_interfaces/parameters.py` 的 `parse_time_range` / `compute_cycle` 与 `app/services/answer_generation.py` 使用无时区信息的 `datetime.now()`；仓库未提供 `TZ` 配置项，部署时需保证容器时区与业务口径一致。
+时间口径依赖容器本地时区：`app/data_acquisition/party_interfaces/parameters.py` 的 `parse_time_range` / `compute_cycle` 与 `app/services/answer_generation.py` 使用无时区信息的 `datetime.now()`；`Dockerfile` 固定 `TZ=Asia/Shanghai`，`settings.py` 未提供 `TZ` 应用配置项，部署时需确认该时区与业务口径一致。
 
 
 ## 目录结构
@@ -117,8 +117,8 @@ docker run -dit --name xiaoxin_qa -p 23333:23333 \
   `attachment`、`create_time`、`userId`（别名，对应内部 `user_id`）、`region_num`、
   `include_999`（默认 `True`）、`session_id`。响应为 `text/event-stream`，每条事件一行
   `data: {json}`；事件 `type` 包括 `messages`、`logs`、`answer_chunk`、`attachment_judge`、
-  `get_similar_qa`、`redirection`、`formTable`，流以 `data: [DONE]` 结束。
-- `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output` / `request_id`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` / `request_id` 及 `NodeSpec.emit` 声明的状态字段（由 `app/workflow/tracking.py` 的 `make_node` 发射）；`app/services/multi_api.py` 另把上游 `tool_monitor` / `redirection` 数据转成 `logs` 事件（含 `type` / `current_node` / `content`）发射；`answer_chunk` 含 `type` / `current_node` / `content` / `request_id`；`get_similar_qa` 含 `type` / `search_results`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
+  `redirection`、`formTable`，流以 `data: [DONE]` 结束。
+- `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output` / `request_id`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` / `request_id` 及 `NodeSpec.emit` 声明的状态字段（由 `app/workflow/tracking.py` 的 `make_node` 发射）；`app/services/multi_api.py` 另把上游 `tool_monitor` / `redirection` 数据转成 `logs` 事件（含 `type` / `current_node` / `content`）发射；`answer_chunk` 含 `type` / `current_node` / `content` / `request_id`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
 - 事件发射口径：`make_node` 恒定通过 `get_stream_writer()` 把 `messages` / `logs` 事件写入 LangGraph custom stream，不区分运行模式；`/ask` 与 `/getSimilarQA` 均固定以 `stream_mode="custom"` 消费。节点异常仍由 `logger` 记录业务日志。`messages` / `logs` / `answer_chunk` 事件均带 `request_id`，与响应头 `X-Request-ID`、所有 loguru 日志（patcher 自动注入）使用同一个值。
 - LLM 调用口径：客户端独立在 `app/infrastructure/llm/`（`LLMService`），业务层只调 `invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法。正常返回不向 custom stream 推送「大模型输入 / 输出」调试信息；成功调用记录一次「模型 / 端点 / 请求ID / 尝试次数 / 耗时 / token 用量」日志，调用异常、JSON 不可解析、结构校验失败、文本响应为空或流式生成中断时，把 `system_prompt`、`user_input`、原始返回、已生成内容、模型与端点、异常堆栈写入错误日志（不记录 api_key）。
   - **传输层**：按 `LLM_MAX_RETRIES` 指数退避 + 抖动重试，仅对连接失败 / 超时 / 429 / 5xx 生效，4xx 与未分类异常不重试；SDK 自带重试显式关闭，避免叠加放大。整体超时与流式单 chunk 读超时均可配置。
@@ -199,7 +199,7 @@ docker run -dit --name xiaoxin_qa -p 23333:23333 \
 
 上表取值与凭据属外部依赖，由部署环境提供；获取渠道与责任人由部署方填写，本仓库不列取值、不提供凭据。`INT_LLM_FALLBACK_*` / `ANS_LLM_FALLBACK_*` 同属外部依赖但为可选项，留空即不启用熔断切换，不影响启动。
 
-补充：`tests/manual/llm_connectivity.py` 与 `sql_api_connectivity.py` 不读仓库根 `.env`，两脚本按 `Path(__file__).resolve().parent.parent / ".env"`（即 `tests/.env`）加载；所读 `INT_LLM_*` / `ZC_USER_INFO_API_URL` 的键名与缺失行为见上表，属外部依赖；本仓库不列取值、不提供凭据。
+补充：`tests/manual/llm_connectivity.py` 与 `sql_api_connectivity.py` 不读仓库根 `.env`，两脚本按 `Path(__file__).resolve().parent.parent / ".env"`（即 `tests/.env`）加载；所读 `INT_LLM_*` / `ZC_USER_INFO_API_URL` 的键名与缺失行为见上表，属外部依赖；本仓库不列取值、不提供凭据。`tests/.env` 由部署方提供，键名同主 `.env` 对应项；获取渠道 / 责任人：待部署方填写（仓库不提供取值）；缺失时两脚本读不到端点地址与凭据，连通性检查不通过（推断，属外部依赖）。
 
 
 ## 架构与工作流
@@ -224,7 +224,7 @@ docker run -dit --name xiaoxin_qa -p 23333:23333 \
 
 ### 大模型调用能力域
 
-`app/infrastructure/llm/` 是外部 LLM 的唯一出口，与 `redis_client.py` / `minio_client.py` 同级；它不含任何业务算法，因此不再放在业务算法目录 `app/services/`。
+`app/infrastructure/llm/` 是外部 LLM 的唯一出口，与 `redis_client.py` / `minio_client.py` 同级；它不含任何业务算法。
 
 | 文件 | 职责 |
 | --- | --- |
@@ -236,7 +236,7 @@ docker run -dit --name xiaoxin_qa -p 23333:23333 \
 | `circuit_breaker.py` | `CircuitBreaker`：连续失败熔断、冷却后半开试探；由 `client.py` 决定是否切备用端点 |
 | `structured.py` | pydantic / JSON Schema 本地校验、Schema 提示注入、缓存签名 |
 
-SDK 自带重试由 `max_retries=0` 显式关闭，避免与本模块重试叠加上游压力；`max_retries` 只计首次失败后的传输层重试，`content_retries` 独立计内容级重试，退避为指数增长叠加随机抖动。`timeout` 作为整体请求超时下发给端点，`LLM_STREAM_READ_TIMEOUT` 约束流式单个 chunk 的等待上限。INT / ANS 两个模型各装配一个 `LLMService` 实例，共用一份 `Settings.LLM_CALL` 策略与同一份共享 limiter / cache；启动预热也走 `invoke_text`，同样受策略与调用日志覆盖。流式失败日志中的「已生成内容」由客户端统一记录，`answer_generation` 不再自行拼 messages、不再重复写一份失败日志。`candidate_selection` 原有的局部 `Semaphore(8)` 作为单请求并发上限保留，与全局 RPM / TPM 配额形成两层防护。
+SDK 自带重试由 `max_retries=0` 显式关闭，避免与本模块重试叠加上游压力；`max_retries` 只计首次失败后的传输层重试，`content_retries` 独立计内容级重试，退避为指数增长叠加随机抖动。`timeout` 作为整体请求超时下发给端点，`LLM_STREAM_READ_TIMEOUT` 约束流式单个 chunk 的等待上限。INT / ANS 两个模型各装配一个 `LLMService` 实例，共用一份 `Settings.LLM_CALL` 策略与同一份共享 limiter / cache；启动预热也走 `invoke_text`，同样受策略与调用日志覆盖。流式失败日志中的「已生成内容」由客户端统一记录，`answer_generation` 的流式生成与失败上下文日志由客户端处理。`candidate_selection` 的局部 `Semaphore(8)` 作为单请求并发上限，与全局 RPM / TPM 配额形成两层防护。
 
 ### 全链路请求标识
 
@@ -344,7 +344,7 @@ NodeSpec(
 
 - **加节点**：写 handler → 加一条 `NodeSpec` → 在 `routing.py` 补边；无需新建文件。
 - **换实现**：在 `AppContext.__post_init__` 替换服务构造，节点代码零改动；换 LLM 端点改 `INT_LLM_*` / `ANS_LLM_*`，配置备用端点改 `*_FALLBACK_*`，调整重试 / 超时 / 配额 / 缓存 / 熔断改 `Settings.LLM_CALL`，业务层不感知。
-- **换附件提取上游**：`FileTools.load_files` 统一调用 `DOC2MD_URL`（doc2md-api 的 `POST /api/v1/convert`，multipart `file`，取响应 `markdown` 字段）；原图片 / 文档两条独立解析接口已移除，节点与服务层零改动，`xls` / `xlsx` 仍按原口径跳过。
+- **换附件提取上游**：`FileTools.load_files` 统一调用 `DOC2MD_URL`（doc2md-api 的 `POST /api/v1/convert`，multipart `file`，取响应 `markdown` 字段）；`xls` / `xlsx` 按当前口径跳过。
 - **加结构化约束**：在 `invoke_json` 调用点传 `response_model` 或 `schema` 即可启用本地校验与内容级重试，无需改客户端。
 - **换配置源**：修改 `Settings`（如接入配置中心），其余层不感知。
 - **加外部服务**：通用连接在 `app/infrastructure` 增加客户端并纳入 `AppContext.aclose()`；向量检索 / 甲方查询接口分别在 `app/data_acquisition/vector_retrieval/`、`app/data_acquisition/party_interfaces/` 维护（见两个模块 README）。

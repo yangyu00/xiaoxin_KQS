@@ -1,13 +1,4 @@
-"""附件文件工具：下载附件并统一调用 doc2md-api 提取 Markdown 正文。
-
-替换说明：
-- 原实现按后缀把图片发往图片解析接口（JSON + base64 data URI），
-  把 doc/docx/pdf 发往文件解析接口（multipart ``file``），并把上游整个
-  JSON 响应 ``str()`` 拼进提示词文本。
-- 现统一走 doc2md-api 的 ``POST /api/v1/convert``（multipart ``file``，
-  ``format=json``），只取响应里的 ``markdown`` 字段作为附件正文；
-  上游的请求 ID / 解析器 / 产物 URL 等元数据不再进入业务提示词。
-"""
+"""附件文件工具：下载附件并统一调用 doc2md-api 提取 Markdown 正文。"""
 from __future__ import annotations
 
 import os
@@ -21,7 +12,7 @@ from app.core.settings import settings, BASE_DIR
 from app.infrastructure.minio_client import MinioTools
 
 # xls / xlsx 不在 doc2md-api 的支持集合内（其内置扩展名不含表格二进制格式），
-# 保留原有「暂不解析」行为，避免 415 中断整批附件。
+# 按当前口径跳过，避免 415 中断整批附件。
 _SKIP_SUFFIXES = {"xls", "xlsx"}
 
 

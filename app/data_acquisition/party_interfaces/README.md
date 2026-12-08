@@ -174,4 +174,4 @@ SELECT subsid FROM subscriber WHERE servnumber=%s AND active='1'
 
 - 改 zc 入参：只动 `parameters.py`（提取 / 组装）与 `zc.py`（`businessInfo` 全量下发），不在 `info_query.py` 里按 apiCode 写入参白名单。
 - 改 nk 业务：只动 `nengkai/` 对应文件与 `nk.py` 分派，并把入参 / 处理逻辑登记到本 README。
-- 两类取数模块共享 `app/core/settings.py` 中声明的端点配置与 `app/infrastructure/redis_client.py` 的缓存实例；能开各业务的 OpenAPI 地址与凭据内嵌在 `nengkai/` 实现中，维护时按现状登记。不要在模块内新写 `os.getenv` 或自建 Redis 客户端。
+- 两类取数模块共享 `app/core/settings.py` 中声明的端点配置与 `app/infrastructure/redis_client.py` 的缓存实例；能开各业务的 OpenAPI 地址与凭据内嵌在 `nengkai/` 实现中，维护时按现状登记。上述内嵌地址与凭据属外部依赖：获取渠道 / 责任人：待部署方填写（仓库不提供取值）；缺失行为：该业务请求无法到达上游，`InfoQueryService._safe_query` 把异常转成「查询失败: ...」/「执行异常: ...」文本回填 `ref_info`（推断）。不要在模块内新写 `os.getenv` 或自建 Redis 客户端。

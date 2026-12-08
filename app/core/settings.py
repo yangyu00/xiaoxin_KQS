@@ -260,7 +260,7 @@ class Settings:
 
     @cached_property
     def DOC2MD_TIMEOUT(self) -> float:
-        """调用 doc2md-api 的客户端总超时（秒），与原图片/文件解析口径一致。"""
+        """调用 doc2md-api 的客户端总超时（秒）。"""
         return self._float("DOC2MD_TIMEOUT", 360.0)
 
     def validate(self) -> list[str]:
