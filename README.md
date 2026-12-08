@@ -79,7 +79,7 @@ GBase 建连或 LLM 预热失败会抛出异常，同样使启动失败。启动
 
 ```bash
 docker build -t xiaoxin-kqs:v2 .
-docker run -dit --name xiaoxin_qa -p 23333:23333 \
+docker run -dit --name xiaoxin_kqs -p 23333:23333 \
   --user "$(id -u):$(id -g)" \
   --security-opt seccomp=unconfined \
   -v "$(pwd):/app" \
@@ -87,7 +87,7 @@ docker run -dit --name xiaoxin_qa -p 23333:23333 \
   xiaoxin-kqs:v2
 ```
 
-一键运行用 `./run.sh`（`load` 模式按 `IMAGE_TAR` 在当前 / 上级 / 上两级目录查找镜像归档并 `docker load`，本仓库不含该归档；找不到即报错）或 `./run.sh build`
+一键运行用 `./run.sh`（镜像需提前手动 `docker load -i <归档>.tar` 导入；脚本启动时不再查找 / 导入 tar 包，直接用已有镜像启动）或 `./run.sh build`
 （自行构建并启动），详见 `how_to_run` 与 `DOCKER.md`。三条固定约束：
 容器内进程 uid/gid 与执行脚本的用户一致、`--security-opt seccomp=unconfined`、
 整个项目目录直接挂载到 `/app`（可写，不再单独挂 `.env`）。

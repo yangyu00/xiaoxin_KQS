@@ -3,7 +3,7 @@
 #
 # 写法模仿 yangyu00/issue_focus_extraction 的 ReadMe.md：
 #   docker build -t xiaoxin:v1 .
-#   docker run -dit --name xiaoxin_qa -p 8887-8889:8887-8889 xiaoxin_qa:v1
+#   docker run -dit --name xiaoxin_kqs -p 8887-8889:8887-8889 xiaoxin_kqs:v1
 #
 # 本项目的三条运行约束（相对范本的调整）：
 #   1. 容器内进程 uid/gid = 执行本脚本的宿主机用户（--user "$(id -u):$(id -g)"）
@@ -12,13 +12,13 @@
 #      宿主机文件属主本来就是运行者，与 --user 一致，源码 / 日志 / .env 都可直接改。
 #
 # 用法：
-#   ./run.sh              # 默认：导入随包 tar 并启动（离线，推荐）
+#   ./run.sh              # 默认：直接用已导入的镜像启动（镜像由使用者手动 docker load）
 #   ./run.sh build        # 从 Dockerfile 构建后启动
 #   ./run.sh health       # 查一次 /health
 #   ./run.sh logs         # 跟随容器日志
 #   ./run.sh stop         # 停止并删除容器
 #   ./run.sh help         # 帮助
-# 可覆盖：IMAGE_TAG / CONTAINER / PORT / IMAGE_TAR / NO_HEALTH
+# 可覆盖：IMAGE_TAG / CONTAINER / PORT / NO_HEALTH
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -32,16 +32,15 @@ HOST_GID="$(id -g)"
 RUN_USER="${HOST_UID}:${HOST_GID}"
 
 IMAGE_TAG="${IMAGE_TAG:-xiaoxin-kqs:v2}"
-CONTAINER="${CONTAINER:-xiaoxin_qa}"
+CONTAINER="${CONTAINER:-xiaoxin_kqs}"
 PORT="${PORT:-23333}"
-IMAGE_TAR="${IMAGE_TAR:-xiaoxin-kqs-v2.tar}"
-MODE="${1:-load}"
+MODE="${1:-start}"
 
 usage() {
     cat <<EOF
-用法: ./run.sh [load|build|health|logs|stop|help]
+用法: ./run.sh [start|build|health|logs|stop|help]
 
-  load    默认。docker load 随包 xiaoxin-kqs-v2.tar，再启动容器（离线）
+  start   默认。直接用镜像 <IMAGE_TAG> 启动容器（镜像需提前手动 docker load，脚本不查找/导入 tar 包）
   build   docker build -t <IMAGE_TAG> . 后启动容器（需能拉取 python:3.11-slim）
   health  查询一次 http://127.0.0.1:${PORT}/health
   logs    docker logs -f <CONTAINER>
@@ -54,14 +53,16 @@ usage() {
   -v ${PROJECT_DIR}:/app             整个项目可写挂载，源码 / logs / .env 随项目进入容器
 
 环境变量（均有默认值）：
-  IMAGE_TAG   镜像标签，默认 xiaoxin-kqs:v2
-  CONTAINER   容器名，默认 xiaoxin_qa
+  IMAGE_TAG   镜像标签，默认 xiaoxin-kqs:v2（需已存在于本机 docker images）
+  CONTAINER   容器名，默认 xiaoxin_kqs
   PORT        宿主机端口，默认 23333（容器内固定 23333）
-  IMAGE_TAR   离线镜像包，默认 ./xiaoxin-kqs-v2.tar（也会找上两级目录）
   NO_HEALTH=1 启动后跳过 /health 等待
 
 配置：项目根目录的 .env（随整个项目挂载，容器读 /app/.env）。
      换环境时直接改项目里的 .env，或从 .env.example 拷贝。
+
+镜像准备：自行执行 docker load -i <归档>.tar 或 ./run.sh build；
+         脚本启动时不再查找 / 导入任何 tar 包。旧参数 load 仅作兼容，等价于 start。
 EOF
 }
 
@@ -87,33 +88,6 @@ require_project() {
     fi
     mkdir -p "${PROJECT_DIR}/logs"
     echo "==> 项目目录: ${PROJECT_DIR} | 运行者: uid=${HOST_UID} gid=${HOST_GID}"
-}
-
-find_tar() {
-    # 镜像包可能与本脚本同目录，也可能在解压后的上一级 / 上两级目录
-    local candidate
-    for candidate in "$IMAGE_TAR" "../$IMAGE_TAR" "../../$IMAGE_TAR"; do
-        if [[ -f "$candidate" ]]; then
-            printf '%s\n' "$candidate"
-            return 0
-        fi
-    done
-    return 1
-}
-
-do_load() {
-    local tar
-    tar="$(find_tar)" || {
-        echo "错误：找不到 ${IMAGE_TAR}（当前目录与上两级目录都找过）。" >&2
-        echo "      可设置 IMAGE_TAR=/path/to/xiaoxin-kqs-v2.tar，或改用 ./run.sh build。" >&2
-        exit 1
-    }
-    echo "==> docker load -i ${tar}"
-    docker load -i "$tar"
-    docker image inspect "$IMAGE_TAG" >/dev/null 2>&1 || {
-        echo "错误：导入后未找到镜像 ${IMAGE_TAG}，请用 docker images 确认 RepoTags。" >&2
-        exit 1
-    }
 }
 
 do_build() {
@@ -188,11 +162,16 @@ EOF
 }
 
 case "$MODE" in
-    load)
-        need_docker; require_project; do_load; start_container; wait_health; print_tips
+    start|run)
+        need_docker; require_project; start_container; wait_health; print_tips
         ;;
     build)
         need_docker; require_project; do_build; start_container; wait_health; print_tips
+        ;;
+    load)
+        # 兼容旧命令：镜像由使用者手动导入，这里不再查找 / 导入 tar 包
+        echo "==> load 参数仅作兼容：镜像请手动 docker load -i <归档>.tar，脚本直接用 ${IMAGE_TAG} 启动"
+        need_docker; require_project; start_container; wait_health; print_tips
         ;;
     health)
         need_docker; do_health

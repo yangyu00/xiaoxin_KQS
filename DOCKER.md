@@ -4,23 +4,23 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `xiaoxin-kqs-v2.tar` | 本仓库不含该归档；`run.sh` 的 `load` 按 `IMAGE_TAR`（默认 `xiaoxin-kqs-v2.tar`）在当前 / 上级 / 上两级目录查找，找到后 `docker load`，找不到即报错并提示改用 `./run.sh build` |
+| `xiaoxin-kqs-v2.tar` | 本仓库不含该归档；由使用者手动执行 `docker load -i <归档>` 导入，`run.sh` 启动时不再查找 / 导入 tar 包 |
 | `Dockerfile` | 生产镜像定义：`python:3.11-slim` + 依赖层缓存 + 非 root + 时区 + 健康检查 |
 | `.dockerignore` | 把 `.env`、密钥、测试、缓存、镜像包排除在构建上下文之外 |
-| `run.sh` | 唯一的一键脚本：`load` / `build` / `health` / `logs` / `stop`；固定带 `--user`、`seccomp=unconfined`、整个项目挂载 |
+| `run.sh` | 唯一的一键脚本：`start` / `build` / `health` / `logs` / `stop`；固定带 `--user`、`seccomp=unconfined`、整个项目挂载 |
 | `how_to_run` | 极简中文运行说明：工作流、镜像与启动命令、接口、文件职责、字段、排障 |
 
 ## 使用外部镜像归档或自行构建
 
 镜像标签：`xiaoxin-kqs:v2`（`run.sh` 的 `IMAGE_TAG` 默认值）。
 
-本仓库不含 `xiaoxin-kqs-v2.tar`；若部署环境提供该归档，可执行：
+本仓库不含 `xiaoxin-kqs-v2.tar`；镜像由使用者手动导入，例如：
 
 ```bash
 docker load -i xiaoxin-kqs-v2.tar
 docker images | grep xiaoxin-kqs
 
-docker run -dit --name xiaoxin_qa -p 23333:23333 \
+docker run -dit --name xiaoxin_kqs -p 23333:23333 \
   --user "$(id -u):$(id -g)" \
   --security-opt seccomp=unconfined \
   -v "$(pwd):/app" \
@@ -31,7 +31,7 @@ curl -s http://127.0.0.1:23333/health
 # {"status":"healthy","service":"knowledge-qa-system"}
 ```
 
-更省事的做法是在本目录执行 `./run.sh`：它的 `load` 模式按 `IMAGE_TAR` 在当前 / 上级 / 上两级目录查找归档，`docker load` 后以 `-dit` 启动容器并轮询 `/health`；找不到归档时报错并提示改用 `./run.sh build`。可用 `IMAGE_TAG` / `CONTAINER` / `PORT` / `IMAGE_TAR` / `NO_HEALTH` 覆盖。
+更省事的做法是在本目录执行 `./run.sh`：它直接用本机已有的 `IMAGE_TAG` 镜像以 `-dit` 启动容器并轮询 `/health`，启动时不再查找 / 导入任何 tar 包；镜像需提前手动 `docker load -i <归档>.tar` 导入，或改用 `./run.sh build` 自行构建。可用 `IMAGE_TAG` / `CONTAINER` / `PORT` / `NO_HEALTH` 覆盖。
 
 
 脚本固定加三条运行约束，手动启动上面那条命令也照此执行：
@@ -64,7 +64,7 @@ curl -s http://127.0.0.1:23333/health
 docker build -t xiaoxin-kqs:v2 .
 
 # 2. 启动（也可直接 ./run.sh build 一步完成上面两步）
-docker run -dit --name xiaoxin_qa -p 23333:23333 \
+docker run -dit --name xiaoxin_kqs -p 23333:23333 \
   --user "$(id -u):$(id -g)" \
   --security-opt seccomp=unconfined \
   -v "$(pwd):/app" \

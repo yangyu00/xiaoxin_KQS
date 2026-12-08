@@ -10,11 +10,11 @@
         含超时、重试、全局配额、响应缓存、熔断切换、结构化校验与全链路 request_id。
 部署方式：docker（容器常驻）；也可本地 uvicorn app.main:app --host 0.0.0.0 --port 23333。
 docker镜像打包命令：docker build -t xiaoxin-kqs:v2 .
-离线导入命令（推荐，随包已提供 tar）：docker load -i xiaoxin-kqs-v2.tar
-docker容器启动命令：docker run -dit --name xiaoxin_qa -p 23333:23333 --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined -v "$(pwd):/app" --restart unless-stopped xiaoxin-kqs:v2
+离线导入命令（手动执行；仓库不含该归档）：docker load -i xiaoxin-kqs-v2.tar
+docker容器启动命令：docker run -dit --name xiaoxin_kqs -p 23333:23333 --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined -v "$(pwd):/app" --restart unless-stopped xiaoxin-kqs:v2
 三条约束：--user 取运行者 uid/gid，容器内进程与宿主机项目文件属主一致；
           --security-opt seccomp=unconfined；整个项目目录直接挂到 /app（不再单独挂 .env）。
-一键脚本：./run.sh（导入 tar 并启动）｜./run.sh build（源码构建并启动）
+一键脚本：./run.sh（直接用已导入镜像启动，不查找 tar）｜./run.sh build（源码构建并启动）
           ./run.sh health｜./run.sh logs｜./run.sh stop｜./run.sh help
 
 调用后端接口（本项目依赖的上游）：INT_LLM_* / ANS_LLM_* 两个大模型端点；
@@ -40,7 +40,7 @@ app/core/settings.py：唯一配置读取点，读 /app/.env（load_dotenv overr
 app/infrastructure/llm/：独立的大模型调用模块（client / config / errors / ratelimit /
              cache / circuit_breaker / structured）。
 Dockerfile：python:3.11-slim 单阶段构建，非 root 用户 app，固定 Asia/Shanghai 时区。
-run.sh：本文配套的一键脚本，封装 docker load / build / run / health / logs / stop；
+run.sh：本文配套的一键脚本，封装 build / run / health / logs / stop（镜像由使用者手动 docker load）；
         固定加 --user、--security-opt seccomp=unconfined，并挂载整个项目到 /app。
 how_to_run：本文件。
 DOCKER.md：镜像归档格式、离线 tar 与 Dockerfile 产物差异、自行构建命令、运行期约定。
