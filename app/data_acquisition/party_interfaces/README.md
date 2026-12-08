@@ -76,7 +76,7 @@
 | `starttime` / `endtime` | 查询起止时间 | LLM 时间解析（`parameters.parse_time_range`），见下「时间口径」 | 默认空串；未来时间会被修正 |
 | `time_jf` | 缴费时间 | LLM 输出 `YYYYMMDD`（仅明确提及时） | 空串；`YESY_JFBKJCX` 会做 8 位数字 + 合法日期校验 |
 | `prodid` | 产品 ID | `PreprocessQueryService.get_prodid`：LLM 提取 `privid` / `prodid` 列表 → 合并去重 → 取在文本中最先出现的 ID（命中「无删除权限…禁止退订…6781001…优惠…自定义错误提示」特殊模式时取第二个） | 无则 `""` |
-| `prodname` | 产品名称 | `PreprocessQueryService.extract_prodname`：正则取所有 `[]` 内容中**含中文的最后一项**，并去掉末尾非中文方括号内容 | 无则 `""` |
+| `prodname` | 产品名称 | `PreprocessQueryService.extract_prodname`：纯硬编码正则、无提示词/LLM；按顺序 ① 取「包[]」内首个内容 ② 取**第一个**「奖品[]」内内容，命中即停 | 无则 `""` |
 | `errinfo` | 自定义错误提示 | `PreprocessQueryService.extract_err_info`：正则匹配 `自定义错误提示：` 后的词（支持「不允许 / 不满足 / 且」组合），去除末尾非中文方括号 | 无则 `""` |
 | `inv_id` | 资源序号 | `PreprocessQueryService.extract_inv_id`：正则 `资源序号\D{0,2}(\d{5,})` | 无则 `""` |
 | `cycle` | 账期 | `parameters.compute_cycle`：`starttime` 所在月的 1 号（`YYYYMM01`）；`starttime` 为空时取当月 1 号 | 必填，总有值 |

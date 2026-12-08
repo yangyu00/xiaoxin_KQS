@@ -5,6 +5,15 @@ from typing import Dict, Any, Optional
 from app.infrastructure.phone import build_phone_extraction_rule
 
 
+# prodname 专用硬编码正则（不经过任何提示词 / LLM）：按顺序尝试，命中即停。
+# 模式一：取「包[]」里 [] 中的内容（第一个出现的「包[]」）。
+# 模式二：取「奖品[]」里 [] 中的内容（第一个出现的「奖品[]」）。
+_PRODNAME_PATTERNS = (
+    re.compile(r'包\[([^\[\]]*)\]'),
+    re.compile(r'奖品\[([^\[\]]*)\]'),
+)
+
+
 class PreprocessQueryService:
     """专门处理用户问题预处理的服务。"""
 
@@ -52,23 +61,29 @@ class PreprocessQueryService:
 
     async def extract_prodname(self, original_question: str, additional_info: Optional[str]) -> str:
         """
-        提取产品名称（prodname）：取句子中所有方括号 [] 内容里「包含中文」的最后一项。
+        提取产品名称（prodname）：只走硬编码的特殊正则，不经过任何提示词 / LLM。
+
+        按顺序尝试两种模式，命中即停：
+        1. 提取「包[]」里 [] 中的内容（取第一个出现的「包[]」）；
+        2. 提取「奖品[]」里 [] 中的内容（取第一个出现的「奖品[]」）。
 
         拼接 original_question + additional_info 后做正则提取。
         例如：
-        "档1：[全省消费券礼遇活动-180元]失败：奖品[2.13---WIFI6路由器180元（带货上门）]"
-        "依赖的奖品[2.13---WIFI6路由器180元(绑定终端硬件受理)]不存在……！[ms-6kn9v]"
-        含中文的 [] 共 3 个，取最后一个 -> "2.13---WIFI6路由器180元(绑定终端硬件受理)"；
-        不是取第二个，末尾纯英文/数字的追踪码 [ms-6kn9v] 因不含中文被排除。
+        "15053128008 包[新飞享+必选包]下订购产品的数量不能超过3个"
+        -> "新飞享+必选包"
+        "档1：[全省消费券礼遇活动-180元]失败：奖品[2.13--WIFI6路由器180元（带货上门）]"
+        "依赖的奖品[2.13--WIFI6路由器180元(绑定终端硬件受理)]不存在……！[ms-6kn9v]"
+        -> "2.13--WIFI6路由器180元（带货上门）"（第一个「奖品[]」，不是最后一个）。
+        两种模式均未命中时返回 ""。
         """
         all_text = str(original_question) + "。" + str(additional_info)
-        # 逐个取出 [] 内的内容（不含方括号本身），不跨括号匹配
-        bracket_contents = re.findall(r'\[([^\[\]]*)\]', all_text)
-        # 只保留含中文的项，再取最后一项
-        chinese_pattern = re.compile(r'[\u4e00-\u9fff]')
-        candidates = [content.strip() for content in bracket_contents
-                      if chinese_pattern.search(content)]
-        return candidates[-1] if candidates else ""
+        for pattern in _PRODNAME_PATTERNS:
+            match = pattern.search(all_text)
+            if match:
+                prodname = match.group(1).strip()
+                if prodname:
+                    return prodname
+        return ""
 
     async def get_prodid(self, original_question: str, additional_info: Optional[str]) -> Dict[str, Any]:
         all_text = str(original_question) + "\n\n" + str(additional_info)

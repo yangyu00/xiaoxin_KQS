@@ -92,7 +92,7 @@ class ZCClient:
             end_time: 查询截至时间
             time_jf: 查询缴费时间
             prodid: 产品ID编码
-            prodname: 产品名称（取方括号内容中含中文的最后一项）
+            prodname: 产品名称（硬编码正则：优先取「包[]」内容，否则取第一个「奖品[]」内容）
             errinfo: 自定义错误信息
             inv_id: 资源序号
             cycle: 账期日期 YYYYMM01
