@@ -254,12 +254,14 @@ class Settings:
         return self._str("KNOWLEDGE_IDS_BY_KEYWORD_URL", "http://localhost:8005")
 
     @cached_property
-    def VLM2MD_URL(self) -> str:
-        return self._str("VLM2MD_URL", "http://localhost:23345/api/vLM/getContentMd")
+    def DOC2MD_URL(self) -> str:
+        """doc2md-api 单文件转换端点：POST multipart ``file``，取响应 ``markdown``。"""
+        return self._str("DOC2MD_URL", "http://localhost:23345/api/v1/convert")
 
     @cached_property
-    def FILE2MD_URL(self) -> str:
-        return self._str("FILE2MD_URL", "http://localhost:23346/convert/upload")
+    def DOC2MD_TIMEOUT(self) -> float:
+        """调用 doc2md-api 的客户端总超时（秒），与原图片/文件解析口径一致。"""
+        return self._float("DOC2MD_TIMEOUT", 360.0)
 
     def validate(self) -> list[str]:
         """返回启动前缺失的配置项，由 lifespan 决定是否阻断。"""
