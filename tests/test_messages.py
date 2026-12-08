@@ -1,4 +1,4 @@
-"""话术与源码凭据回归测试：兜底话术单点定义，且 app 源码中不出现凭据字面量。"""
+"""话术与源码凭据回归测试：兜底话术单点定义，且 app 源码中不出现 `LEAKED_SECRETS` 中列出的凭据字面量。"""
 from __future__ import annotations
 
 from pathlib import Path

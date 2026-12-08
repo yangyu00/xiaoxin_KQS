@@ -87,7 +87,7 @@ docker run -dit --name xiaoxin_qa -p 23333:23333 \
   xiaoxin-kqs:v2
 ```
 
-一键运行用 `./run.sh`（导入随包 `xiaoxin-kqs-v2.tar` 并启动）或 `./run.sh build`
+一键运行用 `./run.sh`（`load` 模式按 `IMAGE_TAR` 在当前 / 上级 / 上两级目录查找镜像归档并 `docker load`，本仓库不含该归档；找不到即报错）或 `./run.sh build`
 （自行构建并启动），详见 `how_to_run` 与 `DOCKER.md`。三条固定约束：
 容器内进程 uid/gid 与执行脚本的用户一致、`--security-opt seccomp=unconfined`、
 整个项目目录直接挂载到 `/app`（可写，不再单独挂 `.env`）。
@@ -120,7 +120,7 @@ docker run -dit --name xiaoxin_qa -p 23333:23333 \
   `get_similar_qa`、`redirection`、`formTable`，流以 `data: [DONE]` 结束。
 - `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output` / `request_id`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` / `request_id` 及 `NodeSpec.emit` 声明的状态字段（由 `app/workflow/tracking.py` 的 `make_node` 发射）；`app/services/multi_api.py` 另把上游 `tool_monitor` / `redirection` 数据转成 `logs` 事件（含 `type` / `current_node` / `content`）发射；`answer_chunk` 含 `type` / `current_node` / `content` / `request_id`；`get_similar_qa` 含 `type` / `search_results`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
 - 事件发射口径：`make_node` 恒定通过 `get_stream_writer()` 把 `messages` / `logs` 事件写入 LangGraph custom stream，不区分运行模式；`/ask` 与 `/getSimilarQA` 均固定以 `stream_mode="custom"` 消费。节点异常仍由 `logger` 记录业务日志。`messages` / `logs` / `answer_chunk` 事件均带 `request_id`，与响应头 `X-Request-ID`、所有 loguru 日志（patcher 自动注入）使用同一个值。
-- LLM 调用口径：客户端独立在 `app/infrastructure/llm/`（`LLMService`），业务层只调 `invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法，不再持有 `ChatOpenAI` 实例或调用私有方法。正常返回不再向 custom stream 推送「大模型输入 / 输出」调试信息；成功调用记录一次「模型 / 端点 / 请求ID / 尝试次数 / 耗时 / token 用量」日志，调用异常、JSON 不可解析、结构校验失败、文本响应为空或流式生成中断时，把 `system_prompt`、`user_input`、原始返回、已生成内容、模型与端点、异常堆栈写入错误日志（不记录 api_key）。
+- LLM 调用口径：客户端独立在 `app/infrastructure/llm/`（`LLMService`），业务层只调 `invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法。正常返回不向 custom stream 推送「大模型输入 / 输出」调试信息；成功调用记录一次「模型 / 端点 / 请求ID / 尝试次数 / 耗时 / token 用量」日志，调用异常、JSON 不可解析、结构校验失败、文本响应为空或流式生成中断时，把 `system_prompt`、`user_input`、原始返回、已生成内容、模型与端点、异常堆栈写入错误日志（不记录 api_key）。
   - **传输层**：按 `LLM_MAX_RETRIES` 指数退避 + 抖动重试，仅对连接失败 / 超时 / 429 / 5xx 生效，4xx 与未分类异常不重试；SDK 自带重试显式关闭，避免叠加放大。整体超时与流式单 chunk 读超时均可配置。
   - **内容层**：`LLM_CONTENT_RETRIES` 控制 JSON 不可解析 / 空文本 / 结构校验失败后的二次调用，把失败原因回注到 user_input；耗尽后仍走原有兜底（`fallback` / 空串）。
   - **配额与复用**：`LLM_RPM` / `LLM_TPM` 是进程级共享的双令牌桶，按真实 usage 结算；`LLM_CACHE_*` 控制响应缓存（LRU + TTL），并发的相同 prompt 由 singleflight 合并为一次上游请求；流式不缓存。
@@ -179,9 +179,14 @@ docker run -dit --name xiaoxin_qa -p 23333:23333 \
 `cleaned_question=""`、`minimal_question=""`、`extracted_info={}`、`retrieved_qa=[]`、
 `candidate_qa=[]`、`matched_qa=[]`、`last_matched_qa=[]`、`needs_redirection=False`、
 `redirection_uri=None`、`needs_info_query=False`、`zc_query_parameter={}`、
-`nk_query_parameter={}`、`after_info_query=False`、`is_multi_api=False`、`final_answer=None`、
+`nk_query_parameter={}`、`after_info_query=False`、`is_multi_api=False`、`time_info_handle=None`、`final_answer=None`、
 `attachment_exists=False`、`show_attachment=False`、`error=None`、`node_durations={}`、
 `total_duration=0.0`；键的类型声明见 `app/domain/state.py`，`TypedDict(total=False)`。
+
+`time_info_handle` 是 `preprocess_query` 启动的「时间解析 LLM」预取任务句柄，与
+`rag_query` / `candidate_select` / `qa_match` 重叠执行，由 `info_query` 收割；历史快捷路径
+不经过 `preprocess_query` 时该值为 `None`，`info_query` 回退本地解析。该字段仅进程内传递，
+不进入 `emit` 白名单、不写 SSE 日志。
 
 
 外部依赖取值清单（属外部依赖；只列键名与缺失行为，不列取值）：
