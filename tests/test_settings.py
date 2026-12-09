@@ -135,3 +135,37 @@ def test_llm_infrastructure_overrides_and_fallback_group():
     assert cfg.ANS_LLM.fallback_partial is True
     assert cfg.ANS_LLM.has_fallback is False
     assert cfg.validate() == []
+
+
+
+def test_self_host_placeholder_is_rendered():
+    """占位符按注入的 SELF_HOST 展开，纯字符串值不受影响。"""
+    cfg = Settings({
+        **FULL_ENV,
+        "SELF_HOST": "134.84.27.39",
+        "REDIS_HOST": "${SELF_HOST}",
+        "MINIO_HOST": "${SELF_HOST}",
+        "RAG_SERVICE_URL": "http://${SELF_HOST}:33333/x",
+        "DOC2MD_URL": "http://${SELF_HOST}:23345/api/v1/convert",
+    })
+    assert cfg.REDIS.host == "134.84.27.39"
+    assert cfg.MINIO.host == "134.84.27.39"
+    assert cfg.RAG_SERVICE_URL == "http://134.84.27.39:33333/x"
+    assert cfg.DOC2MD_URL == "http://134.84.27.39:23345/api/v1/convert"
+    assert cfg.validate() == []
+
+
+def test_unresolved_self_host_fails_fast():
+    """SELF_HOST 未注入时，启动期 validate() 明确报错，不产生坏 URL。"""
+    unresolved = Settings({**FULL_ENV, "RAG_SERVICE_URL": "http://${SELF_HOST}:33333/x"})
+    assert any("SELF_HOST" in p and "RAG_SERVICE_URL" in p for p in unresolved.validate())
+
+    empty = Settings({**FULL_ENV, "REDIS_HOST": ""})
+    assert any("SELF_HOST" in p for p in empty.validate())
+
+
+def test_plain_ip_values_stay_unchanged():
+    """向后兼容：旧配置里写死 IP 仍可原样工作。"""
+    cfg = Settings({**FULL_ENV, "REDIS_HOST": "134.84.27.37"})
+    assert cfg.REDIS.host == "134.84.27.37"
+    assert cfg.validate() == []

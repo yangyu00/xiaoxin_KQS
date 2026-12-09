@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -16,6 +17,17 @@ load_dotenv(BASE_DIR / ".env", override=False)
 
 _MISSING = object()
 _TRUTHY = {"1", "true", "yes", "on", "y"}
+
+# 本机地址占位符：.env 中写 ${SELF_HOST}，由部署环境注入实际 IP。
+# python-dotenv 会先插值一次；这里再解析一遍，兼容 --env-file / os.environ
+# 直接注入字面量 ${SELF_HOST} 的场景。
+_PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_SELF_HOST_URL_FIELDS = (
+    "RAG_SERVICE_URL", "QUERY_KNOWLEDGE_BY_IDS_URL", "MULTIAPI_SERVICE_URL",
+    "API_CODE_EXTEND_URL", "HISTORY_LOG_URL", "KEYWORDS_URL",
+    "KNOWLEDGE_IDS_BY_KEYWORD_URL", "DOC2MD_URL",
+)
+_SELF_HOST_HOST_FIELDS = ("REDIS", "MINIO")
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,8 +123,19 @@ class Settings:
             raise KeyError(f"缺少必需环境变量：{key}（可参考 .env.example）")
         return value
 
+    def _render(self, value: str) -> str:
+        """解析 ${VAR} 占位符；未解析的原样保留，由 validate() 在启动期报错。"""
+        if "${" not in value:
+            return value
+
+        def repl(match: re.Match[str]) -> str:
+            resolved = self._env.get(match.group(1))
+            return resolved if resolved else match.group(0)
+
+        return _PLACEHOLDER.sub(repl, value)
+
     def _str(self, key: str, default: Any = _MISSING) -> str:
-        return str(self._get(key, default))
+        return self._render(str(self._get(key, default)))
 
     def _int(self, key: str, default: Any = _MISSING) -> int:
         return int(self._get(key, default))
@@ -273,6 +296,16 @@ class Settings:
             problems.append("MINIO_ACCESS_KEY / MINIO_SECRET_KEY 未配置")
         if not self.GBASE.password or not self.GBASE.user:
             problems.append("GBASE_USER / GBASE_PASSWORD 未配置")
+        # 本机地址占位符必须已解析（SELF_HOST 已注入），否则启动期阻断，
+        # 避免请求期才暴露 http://:port/... 这类不可达地址。
+        for name in _SELF_HOST_URL_FIELDS:
+            value = getattr(self, name)
+            if "${" in value or "://:" in value or not value.strip():
+                problems.append(f"{name} 未解析：请注入 SELF_HOST（部署机 IP）")
+        for name in _SELF_HOST_HOST_FIELDS:
+            host = getattr(self, name).host
+            if "${" in host or not host.strip():
+                problems.append(f"{name}_HOST 未解析：请注入 SELF_HOST（部署机 IP）")
         return problems
 
 

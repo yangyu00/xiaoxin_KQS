@@ -12,7 +12,7 @@
 
 大模型调用统一收敛在 `app/infrastructure/llm/`：传输层重试与超时、内容级重试、全局 RPM/TPM 配额、响应缓存与并发幂等、熔断与备用端点、结构化输出校验、token 计量；所有 loguru 日志与节点事件通过 `contextvars` 串联同一个 `request_id`，并由 `X-Request-ID` 响应头回写。
 
-运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 61 个键；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
+运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 62 个键（含 SELF_HOST）；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
 
 时间口径依赖容器本地时区：`app/data_acquisition/party_interfaces/parameters.py` 的 `parse_time_range` / `compute_cycle` 与 `app/services/answer_generation.py` 使用无时区信息的 `datetime.now()`；`Dockerfile` 固定 `TZ=Asia/Shanghai`，`settings.py` 未提供 `TZ` 应用配置项，部署时需确认该时区与业务口径一致。
 
@@ -38,7 +38,7 @@ xiaoxin_kqs/
 │   └── manual/                  # 需外部服务的手动连通性 / 冒烟脚本
 ├── pyproject.toml
 ├── Dockerfile                   # 单阶段容器构建（不含 compose 编排）
-├── .env                         # 随包交付的配置，共 61 个键
+├── .env                         # 随包交付的配置，共 62 个键（含 SELF_HOST）
 └── .env.example                 # 字段模板，用于换环境时对照
 ```
 
@@ -54,7 +54,11 @@ pip install -e ".[dev]"
 uvicorn app.main:app --host 0.0.0.0 --port 23333
 ```
 
-`.env` 已随包提供；换环境时对照 `.env.example` 改对应行。
+`.env` 已随包提供。本机地址不再写死 IP：10 处统一写 `${SELF_HOST}`，由 `./run.sh`
+启动容器时自动探测部署机 IP 并以 `-e SELF_HOST` 注入，`python-dotenv` 插值后生效；
+换服务器（例如 `134.84.27.37` → `134.84.27.39`）无需改动任何配置。多网卡或探测不准时，
+用 `SELF_HOST=134.84.27.39 ./run.sh` 显式指定，或给 `.env` 里的 `SELF_HOST` 填值。
+外部固定地址（LLM / GBase / ZC 等）与凭据仍按 `.env.example` 对照填写。
 
 > 服务依赖外部 LLM、Redis、GBase、MinIO 与 RAG 服务。启动时会校验必填配置，
 > 缺失会以明确的错误信息阻断，而不是在运行中途抛出 `KeyError`。
@@ -83,6 +87,7 @@ docker run -dit --name xiaoxin_kqs -p 23333:23333 \
   --user "$(id -u):$(id -g)" \
   --security-opt seccomp=unconfined \
   -v "$(pwd):/app" \
+  -e "SELF_HOST=$(hostname -I | cut -d' ' -f1)" \
   --restart unless-stopped \
   xiaoxin-kqs:v2
 ```
@@ -97,6 +102,12 @@ docker run -dit --name xiaoxin_kqs -p 23333:23333 \
 `docker run --env-file .env`；但随包 `.env` 有 1 个带引号的值，`--env-file` 会把引号
 按字面带入，故推荐挂载方式。`run.sh` 启动前会以运行者身份 `mkdir -p logs`，
 供 loguru 写 `/app/logs/app.log`。
+本机地址口径：`.env` 内所有本机上游写 `${SELF_HOST}`，`./run.sh` 自动探测宿主机 IP
+并加 `-e SELF_HOST=<ip>`（手动 `docker run` 时请照上面的命令自行加这一项）。
+`load_dotenv(override=False)` 保证注入值优先，`python-dotenv` 会展开 `.env` 中的
+`${SELF_HOST}`；`app/core/settings.py` 另做一次占位符解析，兼容 `--env-file` 直接注入
+字面量的场景。未注入时 `Settings.validate()` 在启动期直接报错，不会出现
+`http://:port/...` 这类坏地址。
 容器暴露 `23333`（`API_PORT` 默认值），内置 `HEALTHCHECK` 轮询 `GET /health`；
 启动成功信号同为 `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`。
 
@@ -170,7 +181,7 @@ docker run -dit --name xiaoxin_kqs -p 23333:23333 \
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera)；`GBASE_USER` / `GBASE_PASSWORD` 默认空串 | 用户 / 密码两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
 | 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`MULTIAPI_SERVICE_URL`、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`（默认 `http://localhost:8001` ~ `http://localhost:8005`，逐键见 `app/core/settings.py`）、`INFO_QUERY_TIMEOUT`(300)、`DOC2MD_URL`(http://localhost:23345/api/v1/convert)、`DOC2MD_TIMEOUT`(360) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供 |
 上述上游地址与凭据属外部依赖，由部署环境提供；本文档不列取值。
-全部配置项共 61 个键，键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 仅检查上表三组。
+全部配置项共 62 个键（含 `SELF_HOST`），键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`SELF_HOST` 由 `run.sh` 注入部署机 IP，`.env` 中 10 处本机地址以 `${SELF_HOST}` 引用它。`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 除上表三组外，还会检查本机地址占位符是否已解析。
 
 **GraphState 键清单（34 个，`app/domain/state.py`）**：`initial_state()` 构造的初始状态为
 `history_id=None`、`file_id_list=None`、`user_id=None`、`create_time=None`、`session_id=None`、

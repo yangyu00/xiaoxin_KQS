@@ -59,7 +59,10 @@ usage() {
   NO_HEALTH=1 启动后跳过 /health 等待
 
 配置：项目根目录的 .env（随整个项目挂载，容器读 /app/.env）。
-     换环境时直接改项目里的 .env，或从 .env.example 拷贝。
+     本机地址统一写 \${SELF_HOST}（共 10 处），不再写死 IP。
+     ./run.sh 自动探测部署机 IP 并以 -e SELF_HOST 注入，换服务器零改动；
+     多网卡/探测不准时用 SELF_HOST=<IP> ./run.sh 显式指定，
+     也可直接给 .env 里的 SELF_HOST 填值。字段模板见 .env.example。
 
 镜像准备：自行执行 docker load -i <归档>.tar 或 ./run.sh build；
          脚本启动时不再查找 / 导入任何 tar 包。旧参数 load 仅作兼容，等价于 start。
@@ -90,19 +93,66 @@ require_project() {
     echo "==> 项目目录: ${PROJECT_DIR} | 运行者: uid=${HOST_UID} gid=${HOST_GID}"
 }
 
+# ── 部署机地址解析 ────────────────────────────────────────────
+# 优先级：显式 SELF_HOST 环境变量 > .env 中非空值 > 自动探测本机出口 IP。
+# 解析结果以 -e 注入容器；load_dotenv(override=False) 保证它优先于 .env，
+# 并供 .env 内所有 ${SELF_HOST} 插值（python-dotenv 默认开启变量展开）。
+detect_self_host() {
+    if [[ -n "${SELF_HOST:-}" ]]; then
+        printf '%s' "$SELF_HOST"
+        return 0
+    fi
+    if [[ -f "${PROJECT_DIR}/.env" ]]; then
+        local raw val
+        while IFS= read -r raw || [[ -n "$raw" ]]; do
+            [[ "$raw" =~ ^[[:space:]]*SELF_HOST=(.*)$ ]] || continue
+            val="${BASH_REMATCH[1]}"
+            val="${val%\"}"
+            val="${val#\"}"
+            if [[ -n "$val" ]]; then
+                printf '%s' "$val"
+                return 0
+            fi
+        done < "${PROJECT_DIR}/.env"
+    fi
+    local line candidate
+    if command -v ip >/dev/null 2>&1; then
+        line="$(ip -4 route get 1.1.1.1 2>/dev/null || true)"
+        if [[ "$line" =~ src\ ([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+) ]]; then
+            printf '%s' "${BASH_REMATCH[1]}"
+            return 0
+        fi
+    fi
+    if command -v hostname >/dev/null 2>&1; then
+        for candidate in $(hostname -I 2>/dev/null); do
+            if [[ "$candidate" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                printf '%s' "$candidate"
+                return 0
+            fi
+        done
+    fi
+    return 1
+}
+
 do_build() {
     echo "==> docker build -t ${IMAGE_TAG} ."
     docker build -t "$IMAGE_TAG" .
 }
 
 start_container() {
+    RESOLVED_SELF_HOST="$(detect_self_host)" || {
+        echo "错误：无法自动获取部署机 IP，请显式指定：SELF_HOST=<IP> ./run.sh" >&2
+        exit 1
+    }
+    echo "==> 部署机地址 SELF_HOST=${RESOLVED_SELF_HOST}（.env 内 \${SELF_HOST} 全部引用它）"
     docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-    echo "==> docker run -dit --name ${CONTAINER} --user ${RUN_USER} --security-opt seccomp=unconfined -p ${PORT}:23333 -v ${PROJECT_DIR}:/app ${IMAGE_TAG}"
+    echo "==> docker run -dit --name ${CONTAINER} --user ${RUN_USER} --security-opt seccomp=unconfined -p ${PORT}:23333 -e SELF_HOST=${RESOLVED_SELF_HOST} -v ${PROJECT_DIR}:/app ${IMAGE_TAG}"
     docker run -dit \
         --name "$CONTAINER" \
         --user "$RUN_USER" \
         --security-opt seccomp=unconfined \
         -p "${PORT}:23333" \
+        -e "SELF_HOST=${RESOLVED_SELF_HOST}" \
         -v "${PROJECT_DIR}:/app" \
         --restart unless-stopped \
         "$IMAGE_TAG"
@@ -147,6 +197,7 @@ print_tips() {
     cat <<EOF
 
 容器已启动：${CONTAINER}（镜像 ${IMAGE_TAG}）
+部署机地址：SELF_HOST=${RESOLVED_SELF_HOST}（.env 内 \${SELF_HOST} 统一引用）
 运行身份：  ${RUN_USER}（与执行 ./run.sh 的用户一致）
 项目挂载：  ${PROJECT_DIR} -> /app（可写；改源码 / .env 后重启容器生效）
 安全选项：  seccomp=unconfined
