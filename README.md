@@ -54,10 +54,8 @@ pip install -e ".[dev]"
 uvicorn app.main:app --host 0.0.0.0 --port 23333
 ```
 
-`.env` 已随包提供。本机地址不再写死 IP：10 处统一写 `${SELF_HOST}`，由 `./run.sh`
-启动容器时自动探测部署机 IP 并以 `-e SELF_HOST` 注入，`python-dotenv` 插值后生效；
-换服务器（例如 `134.84.27.37` → `134.84.27.39`）无需改动任何配置。多网卡或探测不准时，
-用 `SELF_HOST=134.84.27.39 ./run.sh` 显式指定，或给 `.env` 里的 `SELF_HOST` 填值。
+`.env` 已随包提供。本机地址不再写死 IP，换服务器（例如 `134.84.27.37` →
+`134.84.27.39`）无需改动任何配置，详见「换服务器配置：SELF_HOST」。
 外部固定地址（LLM / GBase / ZC 等）与凭据仍按 `.env.example` 对照填写。
 
 > 服务依赖外部 LLM、Redis、GBase、MinIO 与 RAG 服务。启动时会校验必填配置，
@@ -102,17 +100,72 @@ docker run -dit --name xiaoxin_kqs -p 23333:23333 \
 `docker run --env-file .env`；但随包 `.env` 有 1 个带引号的值，`--env-file` 会把引号
 按字面带入，故推荐挂载方式。`run.sh` 启动前会以运行者身份 `mkdir -p logs`，
 供 loguru 写 `/app/logs/app.log`。
-本机地址口径：`.env` 内所有本机上游写 `${SELF_HOST}`，`./run.sh` 自动探测宿主机 IP
-并加 `-e SELF_HOST=<ip>`（手动 `docker run` 时请照上面的命令自行加这一项）。
-`load_dotenv(override=False)` 保证注入值优先，`python-dotenv` 会展开 `.env` 中的
-`${SELF_HOST}`；`app/core/settings.py` 另做一次占位符解析，兼容 `--env-file` 直接注入
-字面量的场景。未注入时 `Settings.validate()` 在启动期直接报错，不会出现
-`http://:port/...` 这类坏地址。
+本机地址口径见「换服务器配置：SELF_HOST」：`.env` 内本机上游统一写 `${SELF_HOST}`，
+`./run.sh` 自动注入部署机 IP；手动 `docker run` 需照上面的命令自行加 `-e SELF_HOST=<部署机IP>`。
 容器暴露 `23333`（`API_PORT` 默认值），内置 `HEALTHCHECK` 轮询 `GET /health`；
 启动成功信号同为 `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`。
 
 仓库不含 `docker-compose.yml` 或任何编排文件；Redis、GBase、MinIO、RAG 与各 `*_URL`
 上游仍由部署方在容器外提供，多容器编排需自行补充。
+
+## 换服务器配置：SELF_HOST
+
+### 为什么需要它
+
+原 `.env` 里 `134.84.27.37` 一共出现 **10 次**：`REDIS_HOST`、`MINIO_HOST`、
+`RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`MULTIAPI_SERVICE_URL`、
+`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、
+`KNOWLEDGE_IDS_BY_KEYWORD_URL`、`DOC2MD_URL`。它们指向的都是 Redis / MinIO / RAG /
+multi_api / xxa / doc2md 所在**部署机（宿主机）的 IP**。应用跑在 Docker bridge 容器里，
+容器内 `localhost` 指向容器自身，连不到宿主机服务，所以不能直接换成 `127.0.0.1`；
+按原写法每换一台服务器就要把这 10 行全改一遍。
+
+其余 IP（`134.84.255.13` 大模型、`134.85.16.139` GBase、`134.80.191.196` ZC 规则）
+是**外部固定上游**，不属于本机地址，不随部署机变化。
+
+### 做法
+
+1. `.env` 顶部新增唯一开关 `SELF_HOST=`，10 处硬编码全部改成 `${SELF_HOST}`，
+   配置文件里不再出现本机 IP。
+2. `run.sh` 启动时自动探测部署机 IP 并以 `-e SELF_HOST=<ip>` 注入容器。探测顺序：
+   显式 `SELF_HOST=<IP>` > `.env` 里填的值 > `ip -4 route get 1.1.1.1` 的 src >
+   `hostname -I` 第一个地址；全部失败则报错退出。
+3. `load_dotenv(..., override=False)` 保证注入值优先，`python-dotenv>=1.0` 展开 `.env`
+   中的 `${SELF_HOST}`；`app/core/settings.py` 的 `_str()` 再做一次占位符解析，兼容
+   `--env-file` / `os.environ` 直接注入字面量的场景（写死 IP 的旧配置原样工作）。
+4. `Settings.validate()` 在启动期检查本机地址：残留 `${`、为空或变成 `http://:port/...`
+   即报错并提示注入 `SELF_HOST`，不会带病运行到请求期。
+
+### 换服务器怎么用
+
+| 场景 | 操作 |
+| --- | --- |
+| 常规（推荐） | 直接 `./run.sh`，自动探测新机器 IP，配置一行都不用改 |
+| 多网卡 / 探测不准 | `SELF_HOST=134.84.27.39 ./run.sh` |
+| 手动 `docker run` | 加 `-e SELF_HOST=134.84.27.39`（或用上节命令的自动探测写法） |
+| 不用 Docker、本地 uvicorn | `export SELF_HOST=134.84.27.39` 后启动，或给 `.env` 的 `SELF_HOST` 填值 |
+| 只想改一行 | 把 `.env` 里 `SELF_HOST=` 填成实际 IP |
+
+优先级：**`-e` / `export` > `.env` 中填值 > `run.sh` 自动探测**。
+
+### 注意事项
+
+- 上游服务需监听 `0.0.0.0`（或部署机 IP）；若只绑定了旧网卡地址，换机器后服务本身仍要调整。
+- `docker run --env-file .env` 会把 `${SELF_HOST}` 当字面量注入，此时配置层的第二层解析兜底，
+  但仍需同时提供 `SELF_HOST`；推荐按上文挂载 `.env` 的方式。
+- 更彻底的思路是容器改用 `--network=host`、本机地址全写 `localhost`，连 `SELF_HOST` 都不需要；
+  代价是与宿主机共享网络、端口冲突、`-p` 映射失效，且 Docker Desktop 不支持 host 网络。
+  本次未采用，保持原有部署约束不变。
+- `.env` 内含原有明文凭据，压缩包请按原仓库口径保管，覆盖配置文件前建议备份。
+
+### 实现落点与验证
+
+改动落在 `.env`、`.env.example`、`app/core/settings.py`、`run.sh`、
+`tests/test_settings.py` 与 `README.md` / `DOCKER.md` / `how_to_run`；配置键数 61 → 62。
+
+已验证：注入 `SELF_HOST=134.84.27.39` 后 10 个地址全部解析为 `.39` 且
+`Settings.validate() == []`；不注入时启动期明确报错，不产生 `http://:port/...`；
+`pytest tests/test_settings.py -q` 11 passed（原有 8 + 新增 3），`bash -n run.sh` 通过。
 
 ## 接口
 
