@@ -165,7 +165,6 @@ def test_unresolved_self_host_fails_fast():
 
 
 def test_plain_ip_values_stay_unchanged():
-    """向后兼容：旧配置里写死 IP 仍可原样工作。"""
     cfg = Settings({**FULL_ENV, "REDIS_HOST": "134.84.27.37"})
     assert cfg.REDIS.host == "134.84.27.37"
     assert cfg.validate() == []

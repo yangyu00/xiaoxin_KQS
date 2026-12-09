@@ -68,7 +68,7 @@ class InfoQueryService:
         )
 
         if time_info is None:
-            # 未预取（如历史快捷路径）或预取失败：沿用原有的本地解析
+            # 未预取（如历史快捷路径）或预取失败：本地解析
             time_info = await self.parameters.parse_time_range(
                 self.llm_client, original_question, extracted_info, create_time
             )

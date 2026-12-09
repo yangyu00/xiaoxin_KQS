@@ -4,7 +4,7 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `xiaoxin-kqs-v2.tar` | 本仓库不含该归档；由使用者手动执行 `docker load -i <归档>` 导入，`run.sh` 启动时不再查找 / 导入 tar 包 |
+| `xiaoxin-kqs-v2.tar` | 本仓库不含该归档；由使用者手动执行 `docker load -i <归档>` 导入，`run.sh` 直接用已有镜像启动 |
 | `Dockerfile` | 生产镜像定义：`python:3.11-slim` + 依赖层缓存 + 非 root + 时区 + 健康检查 |
 | `.dockerignore` | 把 `.env`、密钥、测试、缓存、镜像包排除在构建上下文之外 |
 | `run.sh` | 唯一的一键脚本：`start` / `build` / `health` / `logs` / `stop`；固定带 `--user`、`seccomp=unconfined`、整个项目挂载，并自动注入 `SELF_HOST` |
@@ -32,7 +32,7 @@ curl -s http://127.0.0.1:23333/health
 # {"status":"healthy","service":"knowledge-qa-system"}
 ```
 
-更省事的做法是在本目录执行 `./run.sh`：它直接用本机已有的 `IMAGE_TAG` 镜像以 `-dit` 启动容器并轮询 `/health`，启动时不再查找 / 导入任何 tar 包；镜像需提前手动 `docker load -i <归档>.tar` 导入，或改用 `./run.sh build` 自行构建。可用 `IMAGE_TAG` / `CONTAINER` / `PORT` / `NO_HEALTH` 覆盖。
+可用 `IMAGE_TAG` / `CONTAINER` / `PORT` / `NO_HEALTH` 覆盖 `./run.sh` 的默认参数。
 
 
 脚本固定加三条运行约束，手动启动上面那条命令也照此执行：
@@ -89,7 +89,7 @@ docker save -o xiaoxin-kqs-v2.tar xiaoxin-kqs:v2
 
 - `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`，镜像内置 HEALTHCHECK 轮询该端点。
 - 启动期 `AppContext.startup()` 会建 GBase 连接池并按 `WARMUP_ON_STARTUP` 预热两个 LLM 端点；`Settings.validate()` 缺配置会阻断启动。Redis / MinIO / RAG / 各 `*_URL` 在请求期按需访问。
-- 新增的 LLM 策略键（`LLM_RPM`、`LLM_TPM`、`LLM_CACHE_*`、`LLM_CB_*`、`*_FALLBACK_*` 等）均有代码默认值，未显式配置也能启动；`LLM_RPM=0` / `LLM_TPM=0` 表示不限流，备用端点三项齐全才启用熔断切换。全部配置项共 62 个键（含 SELF_HOST），键名与本地占位值见 `.env.example`。
+- LLM 策略键（`LLM_RPM`、`LLM_TPM`、`LLM_CACHE_*`、`LLM_CB_*`、`*_FALLBACK_*` 等）均有代码默认值，未显式配置也能启动；`LLM_RPM=0` / `LLM_TPM=0` 表示不限流，备用端点三项齐全才启用熔断切换。全部配置项共 62 个键（含 SELF_HOST），键名与本地占位值见 `.env.example`。
 - 排障：响应头 `X-Request-ID`、SSE 事件与所有 loguru 日志携带同一个 `request_id`。
 - 容器进程 uid/gid 与执行 `run.sh` 的用户一致（`--user`），不会退回镜像里的 `app(1000)`；整个项目可写挂载到 `/app`，改源码或 `.env` 后 `./run.sh stop && ./run.sh` 重启即生效。
 - 若容器启动报缺少配置，检查项目根目录 `.env` 是否存在（`BASE_DIR` 由 `settings.py` 的 `parents[2]` 定位，工作目录必须是 `/app`；整个项目挂载后就是 `/app/.env`）。

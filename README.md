@@ -12,7 +12,7 @@
 
 大模型调用统一收敛在 `app/infrastructure/llm/`：传输层重试与超时、内容级重试、全局 RPM/TPM 配额、响应缓存与并发幂等、熔断与备用端点、结构化输出校验、token 计量；所有 loguru 日志与节点事件通过 `contextvars` 串联同一个 `request_id`，并由 `X-Request-ID` 响应头回写。
 
-运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 62 个键（含 SELF_HOST）；`Settings.validate()` 只校验 INT/ANS LLM、MinIO、GBase 三组必填项，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
+运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 62 个键（含 SELF_HOST）；`Settings.validate()` 校验 INT/ANS LLM、MinIO、GBase 三组必填项，并检查 `.env` 中 `${SELF_HOST}` 占位符是否已解析，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
 
 时间口径依赖容器本地时区：`app/data_acquisition/party_interfaces/parameters.py` 的 `parse_time_range` / `compute_cycle` 与 `app/services/answer_generation.py` 使用无时区信息的 `datetime.now()`；`Dockerfile` 固定 `TZ=Asia/Shanghai`，`settings.py` 未提供 `TZ` 应用配置项，部署时需确认该时区与业务口径一致。
 
@@ -54,8 +54,8 @@ pip install -e ".[dev]"
 uvicorn app.main:app --host 0.0.0.0 --port 23333
 ```
 
-`.env` 已随包提供。本机地址不再写死 IP，换服务器（例如 `134.84.27.37` →
-`134.84.27.39`）无需改动任何配置，详见「换服务器配置：SELF_HOST」。
+`.env` 已随包提供。本机地址通过 `SELF_HOST` 注入，换服务器无需改动任何配置，
+详见「换服务器配置：SELF_HOST」。
 外部固定地址（LLM / GBase / ZC 等）与凭据仍按 `.env.example` 对照填写。
 
 > 服务依赖外部 LLM、Redis、GBase、MinIO 与 RAG 服务。启动时会校验必填配置，
@@ -71,7 +71,6 @@ Redis（`REDIS_HOST` / `REDIS_PORT`）、MinIO、`RAG_SERVICE_URL` 等其余外�
 GBase 建连或 LLM 预热失败会抛出异常，同样使启动失败。启动成功的判定信号：`GET /health` 返回
 `{"status":"healthy","service":"knowledge-qa-system"}`。
 - 常驻方式：采用 Docker 容器常驻。仓库提供 `Dockerfile`（单阶段构建）与 `uvicorn app.main:app` 的前台单进程启动命令；不含 compose 编排文件，多容器编排由部署方自行补充，构建与运行命令见下节。
-- 启动期与请求期的上游边界：`AppContext.startup()` 内只建立 GBase 连接池，并按 `WARMUP_ON_STARTUP` 调用两个 LLM 客户端各一次；`redis_client` 为 `app/infrastructure/redis_client.py` 的模块级共享实例，`RAG_SERVICE_URL` 等其余外部端点不在 `startup()` 内访问。
 
 ### Docker 常驻
 
@@ -90,10 +89,10 @@ docker run -dit --name xiaoxin_kqs -p 23333:23333 \
   xiaoxin-kqs:v2
 ```
 
-一键运行用 `./run.sh`（镜像需提前手动 `docker load -i <归档>.tar` 导入；脚本启动时不再查找 / 导入 tar 包，直接用已有镜像启动）或 `./run.sh build`
+一键运行用 `./run.sh`（镜像需提前手动 `docker load -i <归档>.tar` 导入，脚本直接用已有镜像启动）或 `./run.sh build`
 （自行构建并启动），详见 `how_to_run` 与 `DOCKER.md`。三条固定约束：
 容器内进程 uid/gid 与执行脚本的用户一致、`--security-opt seccomp=unconfined`、
-整个项目目录直接挂载到 `/app`（可写，不再单独挂 `.env`）。
+整个项目目录直接挂载到 `/app`（可写）。
 
 配置注入口径：`app/core/settings.py` 以 `load_dotenv(BASE_DIR / ".env", override=False)`
 读取 `/app/.env`（随整个项目挂载进入容器），已注入的环境变量优先，因此也可用
@@ -102,37 +101,34 @@ docker run -dit --name xiaoxin_kqs -p 23333:23333 \
 供 loguru 写 `/app/logs/app.log`。
 本机地址口径见「换服务器配置：SELF_HOST」：`.env` 内本机上游统一写 `${SELF_HOST}`，
 `./run.sh` 自动注入部署机 IP；手动 `docker run` 需照上面的命令自行加 `-e SELF_HOST=<部署机IP>`。
-容器暴露 `23333`（`API_PORT` 默认值），内置 `HEALTHCHECK` 轮询 `GET /health`；
-启动成功信号同为 `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`。
+容器暴露 `23333`（`API_PORT` 默认值），内置 `HEALTHCHECK` 轮询 `GET /health`。
 
-仓库不含 `docker-compose.yml` 或任何编排文件；Redis、GBase、MinIO、RAG 与各 `*_URL`
-上游仍由部署方在容器外提供，多容器编排需自行补充。
+Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供。
 
 ## 换服务器配置：SELF_HOST
 
 ### 为什么需要它
 
-原 `.env` 里 `134.84.27.37` 一共出现 **10 次**：`REDIS_HOST`、`MINIO_HOST`、
-`RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`MULTIAPI_SERVICE_URL`、
-`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、
-`KNOWLEDGE_IDS_BY_KEYWORD_URL`、`DOC2MD_URL`。它们指向的都是 Redis / MinIO / RAG /
-multi_api / xxa / doc2md 所在**部署机（宿主机）的 IP**。应用跑在 Docker bridge 容器里，
-容器内 `localhost` 指向容器自身，连不到宿主机服务，所以不能直接换成 `127.0.0.1`；
-按原写法每换一台服务器就要把这 10 行全改一遍。
+本机上游地址（Redis / MinIO / RAG / multi_api / xxa / doc2md 所在宿主机）由 `.env` 中
+10 处 `${SELF_HOST}` 引用（`REDIS_HOST`、`MINIO_HOST`、`RAG_SERVICE_URL`、
+`QUERY_KNOWLEDGE_BY_IDS_URL`、`MULTIAPI_SERVICE_URL`、`API_CODE_EXTEND_URL`、
+`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`、`DOC2MD_URL`），
+由 `run.sh` 注入部署机 IP。应用跑在 Docker bridge 容器里，容器内 `localhost` 指向容器自身，
+连不到宿主机服务，不能写成 `127.0.0.1`。
 
-其余 IP（`134.84.255.13` 大模型、`134.85.16.139` GBase、`134.80.191.196` ZC 规则）
-是**外部固定上游**，不属于本机地址，不随部署机变化。
+其余外部上游（大模型、GBase、ZC 规则）是**外部固定上游**，不属于本机地址，
+不随部署机变化；取值由部署环境提供，本文档不列。
 
 ### 做法
 
-1. `.env` 顶部新增唯一开关 `SELF_HOST=`，10 处硬编码全部改成 `${SELF_HOST}`，
-   配置文件里不再出现本机 IP。
+1. `.env` 以唯一开关 `SELF_HOST=` 提供部署机地址，10 处本机地址写为 `${SELF_HOST}`，
+   配置文件不含本机 IP。
 2. `run.sh` 启动时自动探测部署机 IP 并以 `-e SELF_HOST=<ip>` 注入容器。探测顺序：
    显式 `SELF_HOST=<IP>` > `.env` 里填的值 > `ip -4 route get 1.1.1.1` 的 src >
    `hostname -I` 第一个地址；全部失败则报错退出。
 3. `load_dotenv(..., override=False)` 保证注入值优先，`python-dotenv>=1.0` 展开 `.env`
-   中的 `${SELF_HOST}`；`app/core/settings.py` 的 `_str()` 再做一次占位符解析，兼容
-   `--env-file` / `os.environ` 直接注入字面量的场景（写死 IP 的旧配置原样工作）。
+   中的 `${SELF_HOST}`；`app/core/settings.py` 的 `_str()` 再做一次占位符解析，支持
+   `--env-file` / `os.environ` 直接注入字面量的场景。
 4. `Settings.validate()` 在启动期检查本机地址：残留 `${`、为空或变成 `http://:port/...`
    即报错并提示注入 `SELF_HOST`，不会带病运行到请求期。
 
@@ -153,19 +149,8 @@ multi_api / xxa / doc2md 所在**部署机（宿主机）的 IP**。应用跑在
 - 上游服务需监听 `0.0.0.0`（或部署机 IP）；若只绑定了旧网卡地址，换机器后服务本身仍要调整。
 - `docker run --env-file .env` 会把 `${SELF_HOST}` 当字面量注入，此时配置层的第二层解析兜底，
   但仍需同时提供 `SELF_HOST`；推荐按上文挂载 `.env` 的方式。
-- 更彻底的思路是容器改用 `--network=host`、本机地址全写 `localhost`，连 `SELF_HOST` 都不需要；
-  代价是与宿主机共享网络、端口冲突、`-p` 映射失效，且 Docker Desktop 不支持 host 网络。
-  本次未采用，保持原有部署约束不变。
-- `.env` 内含原有明文凭据，压缩包请按原仓库口径保管，覆盖配置文件前建议备份。
+- `.env` 内含明文凭据，请按仓库口径保管，覆盖配置文件前建议备份。
 
-### 实现落点与验证
-
-改动落在 `.env`、`.env.example`、`app/core/settings.py`、`run.sh`、
-`tests/test_settings.py` 与 `README.md` / `DOCKER.md` / `how_to_run`；配置键数 61 → 62。
-
-已验证：注入 `SELF_HOST=134.84.27.39` 后 10 个地址全部解析为 `.39` 且
-`Settings.validate() == []`；不注入时启动期明确报错，不产生 `http://:port/...`；
-`pytest tests/test_settings.py -q` 11 passed（原有 8 + 新增 3），`bash -n run.sh` 通过。
 
 ## 接口
 
@@ -213,7 +198,7 @@ multi_api / xxa / doc2md 所在**部署机（宿主机）的 IP**。应用跑在
 | `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` | 两者非空 | 阻断启动 |
 | `GBASE_USER` / `GBASE_PASSWORD` | 两者非空 | 阻断启动 |
 
-其余键在 `Settings` 中均带默认值，缺失不阻断启动（`validate()` 仅检查上表三组）。
+其余键在 `Settings` 中均带默认值，缺失不阻断启动。
 
 
 非必填键的键名与代码内默认值（`app/core/settings.py`；缺失时使用该值）：
@@ -232,7 +217,7 @@ multi_api / xxa / doc2md 所在**部署机（宿主机）的 IP**。应用跑在
 | Redis | `REDIS_HOST`(localhost)、`REDIS_PORT`(6379)、`REDIS_DB`(0)、`REDIS_PASSWORD`(空串转 `None`)、`REDIS_MAX_CONNECTIONS`(10)、`REDIS_DEFAULT_EXPIRE`(1800) | 使用代码内默认值，不阻断启动 |
 | MinIO | `MINIO_HOST`(localhost)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false)；`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` 默认空串 | 密钥两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera)；`GBASE_USER` / `GBASE_PASSWORD` 默认空串 | 用户 / 密码两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
-| 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`MULTIAPI_SERVICE_URL`、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`（默认 `http://localhost:8001` ~ `http://localhost:8005`，逐键见 `app/core/settings.py`）、`INFO_QUERY_TIMEOUT`(300)、`DOC2MD_URL`(http://localhost:23345/api/v1/convert)、`DOC2MD_TIMEOUT`(360) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供 |
+| 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`MULTIAPI_SERVICE_URL`、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`（逐键默认值：`RAG_SERVICE_URL` / `QUERY_KNOWLEDGE_BY_IDS_URL` 为 `http://localhost:8001`，`ZC_USER_INFO_API_URL` 为 `http://localhost:8002`，`MULTIAPI_SERVICE_URL` / `API_CODE_EXTEND_URL` / `HISTORY_LOG_URL` / `KEYWORDS_URL` / `KNOWLEDGE_IDS_BY_KEYWORD_URL` 为 `http://localhost:8005`，`DOC2MD_URL` 为 `http://localhost:23345/api/v1/convert`）、`INFO_QUERY_TIMEOUT`(300)、`DOC2MD_URL`(http://localhost:23345/api/v1/convert)、`DOC2MD_TIMEOUT`(360) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供 |
 上述上游地址与凭据属外部依赖，由部署环境提供；本文档不列取值。
 全部配置项共 62 个键（含 `SELF_HOST`），键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`SELF_HOST` 由 `run.sh` 注入部署机 IP，`.env` 中 10 处本机地址以 `${SELF_HOST}` 引用它。`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 除上表三组外，还会检查本机地址占位符是否已解析。
 
@@ -260,10 +245,11 @@ multi_api / xxa / doc2md 所在**部署机（宿主机）的 IP**。应用跑在
 | `INT_LLM_*` / `ANS_LLM_*` 的 `BASE_URL` / `API_KEY` / `MODEL_NAME` | `Settings.validate()` 报缺项，`lifespan` 抛 `RuntimeError` 阻断启动 | （待部署方填写；仓库不提供取值） |
 | `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`、`GBASE_USER` / `GBASE_PASSWORD` | 同上，阻断启动 | （待部署方填写；仓库不提供取值） |
 | `GBASE_HOST` / `GBASE_PORT`、`REDIS_HOST` / `REDIS_PORT`、`RAG_SERVICE_URL` 及 `settings.py` 中其余 `*_URL` 端点 | `Settings` 使用代码内默认值，不阻断启动 | （待部署方填写；仓库不提供取值） |
+| 能开 nk 各业务内嵌的 OpenAPI 地址与凭据（`app/data_acquisition/party_interfaces/nengkai/`） | 不经环境变量注入；缺失或不可达时该业务请求无法到达上游，`InfoQueryService._safe_query` 把异常转成「查询失败: ...」/「执行异常: ...」文本回填 `ref_info`（推断，属外部依赖） | （待部署方填写；仓库不提供取值） |
 
-上表取值与凭据属外部依赖，由部署环境提供；获取渠道与责任人由部署方填写，本仓库不列取值、不提供凭据。`INT_LLM_FALLBACK_*` / `ANS_LLM_FALLBACK_*` 同属外部依赖但为可选项，留空即不启用熔断切换，不影响启动。
+`INT_LLM_FALLBACK_*` / `ANS_LLM_FALLBACK_*` 同属外部依赖但为可选项，留空即不启用熔断切换，不影响启动。
 
-补充：`tests/manual/llm_connectivity.py` 与 `sql_api_connectivity.py` 不读仓库根 `.env`，两脚本按 `Path(__file__).resolve().parent.parent / ".env"`（即 `tests/.env`）加载；所读 `INT_LLM_*` / `ZC_USER_INFO_API_URL` 的键名与缺失行为见上表，属外部依赖；本仓库不列取值、不提供凭据。`tests/.env` 由部署方提供，键名同主 `.env` 对应项；获取渠道 / 责任人：待部署方填写（仓库不提供取值）；缺失时两脚本读不到端点地址与凭据，连通性检查不通过（推断，属外部依赖）。
+补充：`tests/manual/llm_connectivity.py` 与 `sql_api_connectivity.py` 不读仓库根 `.env`，两脚本按 `Path(__file__).resolve().parent.parent / ".env"`（即 `tests/.env`）加载；所读 `INT_LLM_*` / `ZC_USER_INFO_API_URL` 的键名与缺失行为见上表，属外部依赖。`tests/.env` 由部署方提供，键名同主 `.env` 对应项；获取渠道 / 责任人：待部署方填写；缺失时两脚本读不到端点地址与凭据，连通性检查不通过（推断，属外部依赖）。
 
 
 ## 架构与工作流
@@ -402,7 +388,6 @@ NodeSpec(
 
 `make_node` 统一负责：`messages` 事件（`node_state="processing"`）、计时、`node_durations`/`total_duration` 累计、
 `logs` 事件、异常兜底与错误日志；上述两类事件恒定写入 `get_stream_writer()`（custom stream），无运行模式分支。
-同名节点重复执行以 `#2/#3…` 记录，无次数上限。
 
 ### 扩展点
 
@@ -422,12 +407,12 @@ NodeSpec(
 
 ```bash
 python -m compileall -q app tests                 # 全量语法检查
-pytest -q                                        # 96 个纯逻辑单元测试
+pytest -q                                        # 106 个纯逻辑单元测试
 ruff check . --select F                          # 错误级静态检查
 ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
 ```
 
-判定标准：`pytest -q` 以 `96 passed` 结束；`ruff check` 以 `All checks passed!` 结束；
+判定标准：`pytest -q` 以 `106 passed` 结束；`ruff check` 以 `All checks passed!` 结束；
 `compileall` 静默且退出码为 0 即通过。这三项不依赖外部服务；`tests/test_llm_infrastructure.py` 用假 LLM 覆盖配额、缓存、熔断、备用端点、结构化校验与内容级重试，`tests/manual/` 下的脚本需在上游全部可达后手动执行。
 
 `tests/manual/` 脚本的执行命令与可判定成功信号（成功信号取自脚本 stdout 打印）：
