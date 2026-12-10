@@ -9,6 +9,7 @@ from loguru import logger
 
 from app.core.context import AppContext
 from app.core.messages import ATTACHMENT_FAILED, NO_MATCH, OUT_OF_SCOPE
+from app.core.tracing import request_id
 from app.domain.state import GraphState
 from app.infrastructure.phone import extract_first_phone, is_valid_phone
 
@@ -196,7 +197,18 @@ async def candidate_select(state: GraphState, ctx: AppContext) -> StatePatch:
     rule_filtered = await ctx.rule_match.rule_match(
         user_query=question, retrieved_qa=enriched
     )
-    after_del = await ctx.candidate_selection.del_candidates(question, rule_filtered)
+    after_del, filtered_reasons = await ctx.candidate_selection.del_candidates(
+        question, rule_filtered
+    )
+    # 过程日志：与重构前的「过滤结果」事件保持同一形状，交由 custom stream 输出。
+    # 判断依据不入 GraphState（避免污染状态与下游节点），因此在这里单独发射。
+    get_stream_writer()({
+        "type": "logs",
+        "current_node": "candidate_select",
+        "node_state": "processing",
+        "output": f"过滤结果：{filtered_reasons}",
+        "request_id": request_id(),
+    })
     selected = await ctx.candidate_selection.select_candidates(
         question,
         state["cleaned_question"],

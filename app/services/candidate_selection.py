@@ -49,16 +49,18 @@ class CandidateSelectionService:
 
     async def del_candidates(
             self, original_question: str, qa_list: List[Dict[str, Any]]
-    ) -> List[Dict[str, Any]]:
+    ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
         """
         根据 metadata 中的“过滤规则”筛选 qa_list。
-        返回没有“过滤规则”或“过滤规则”判断为保留的条目。
+        返回 (保留条目, 过滤判断依据列表)，由调用方决定如何输出过程日志。
 
         各条目的判断互不依赖，统一 gather 并发执行；LLM 出错时按原语义保留条目。
         """
         # 默认全部保留，只有“有过滤规则且 LLM 判定排除”的条目才会被置为 False
         keep = [True] * len(qa_list)
         pending: list[tuple[int, Any]] = []
+        # 逐条记录「过滤规则」的 LLM 判断依据（含 retain / reason / q）
+        filtered_reasons: List[Dict[str, Any]] = []
 
         for position, item in enumerate(qa_list):
             filter_rule = item.get("metadata", {}).get("过滤规则")
@@ -84,13 +86,17 @@ class CandidateSelectionService:
             )
             for (position, _), result in zip(pending, results):
                 if isinstance(result, BaseException):
-                    # 调用 LLM 出错，为了安全起见，选择保留
+                    # 调用 LLM 出错，为了安全起见，选择保留（不产生判断依据）
                     continue
-                if isinstance(result, dict) and str(result.get("retain")) == "1":
-                    continue
+                if isinstance(result, dict):
+                    reason_entry = dict(result)
+                    reason_entry["q"] = qa_list[position].get("question", "")
+                    filtered_reasons.append(reason_entry)
+                    if str(result.get("retain")) == "1":
+                        continue
                 keep[position] = False
 
-        return [item for item, ok in zip(qa_list, keep) if ok]
+        return [item for item, ok in zip(qa_list, keep) if ok], filtered_reasons
 
     async def select_candidates(
             self,
