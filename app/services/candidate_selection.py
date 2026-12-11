@@ -54,7 +54,8 @@ class CandidateSelectionService:
         根据 metadata 中的“过滤规则”筛选 qa_list。
         返回 (保留条目, 过滤判断依据列表)，由调用方决定如何输出过程日志。
 
-        各条目的判断互不依赖，统一 gather 并发执行；LLM 出错时按原语义保留条目。
+        各条目的判断互不依赖，统一 gather 并发执行；LLM 出错时按原语义保留条目，
+        但异常 / 结构异常同样写入判断依据，避免「过滤结果」里查不到静默分支。
         """
         # 默认全部保留，只有“有过滤规则且 LLM 判定排除”的条目才会被置为 False
         keep = [True] * len(qa_list)
@@ -85,26 +86,46 @@ class CandidateSelectionService:
                 *(task for _, task in pending), return_exceptions=True
             )
             for (position, _), result in zip(pending, results):
+                q = qa_list[position].get("question", "")
                 if isinstance(result, BaseException):
-                    # 调用 LLM 出错，为了安全起见，选择保留（不产生判断依据）
+                    # 调用 LLM 出错，为了安全起见仍保留；但把降级依据记下来。
+                    filtered_reasons.append({
+                        "retain": 1,
+                        "reason": f"过滤规则判断异常（{type(result).__name__}），保守保留",
+                        "q": q,
+                    })
                     continue
                 if isinstance(result, dict):
                     reason_entry = dict(result)
-                    reason_entry["q"] = qa_list[position].get("question", "")
+                    reason_entry["q"] = q
                     filtered_reasons.append(reason_entry)
                     if str(result.get("retain")) == "1":
                         continue
+                else:
+                    # 非 dict 结果按原语义排除，补上排除依据。
+                    filtered_reasons.append({
+                        "retain": 0,
+                        "reason": f"过滤规则返回结构异常（{type(result).__name__}），按排除处理",
+                        "q": q,
+                    })
                 keep[position] = False
 
         return [item for item, ok in zip(qa_list, keep) if ok], filtered_reasons
 
-    async def select_candidates(
+    async def select_candidates_with_reasons(
             self,
             original_question: str,
             cleaned_question: str,
             minimal_question: str,
             qa_list: List[Dict[str, Any]]
-    ) -> List[Dict[str, Any]]:
+    ) -> tuple[List[Dict[str, Any]], List[str]]:
+        """
+        LLM 择优，并返回候选被丢弃 / 被截断的原因与选中理由汇总。
+
+        选中条目里的 reason 已随节点 logs 事件的 candidate_qa 字段结构化输出，
+        这里再补一条可读汇总，并补齐此前完全静默的丢弃与截断分支。
+        """
+        reasons: List[str] = []
         # 构造上下文
         context = f"原始用户问题：{original_question}\n脱敏后用户问题：{cleaned_question}\n问题摘要：{minimal_question}\n\n候选 QA 对:\n"
 
@@ -143,25 +164,32 @@ class CandidateSelectionService:
         )
 
         if not isinstance(result, list):
-            return []
+            reasons.append("候选择优：LLM 返回非列表，未选出任何候选")
+            return [], reasons
 
         filtered = []
         # 用于存储已处理的索引，避免重复添加
         added_indices = set()
 
-        for item in result:
+        for pos, item in enumerate(result):
             if not isinstance(item, dict):
+                reasons.append("候选择优：因返回项非字典排除该候选")
                 continue
 
             candidate_idx = item.get("candidate_index")
+            if candidate_idx is None:
+                reasons.append("候选择优：因缺少 candidate_index 排除该候选")
+                continue
             # 确保索引存在且未被添加过
-            if candidate_idx is None or candidate_idx in added_indices:
+            if candidate_idx in added_indices:
+                reasons.append(f"候选择优：因索引重复排除的候选 index={candidate_idx}")
                 continue
 
             # 转换为整数进行判断
             try:
                 idx_val = int(candidate_idx)
             except (ValueError, TypeError):
+                reasons.append(f"候选择优：因索引非整数排除的候选 index={candidate_idx}")
                 continue
 
             # 构建基础条目
@@ -178,6 +206,9 @@ class CandidateSelectionService:
                     "answer": qa_data.get("answer", "")
                 })
             else:
+                reasons.append(
+                    f"候选择优：因映射不到 retrieved_qa 排除的候选 index={idx_val}"
+                )
                 continue
 
             filtered.append(filtered_entry)
@@ -185,6 +216,38 @@ class CandidateSelectionService:
 
             # 如果已经达到5个，跳出循环
             if len(filtered) >= 5:
+                rest = result[pos + 1:]
+                dropped = len(rest)
+                if dropped:
+                    rest_idx = [
+                        r.get("candidate_index") for r in rest
+                        if isinstance(r, dict)
+                    ]
+                    reasons.append(
+                        f"候选择优：因已达最多5个截断排除的候选 {dropped} 项"
+                        f"（index={rest_idx}）"
+                    )
                 break
 
+        if filtered:
+            summary = "; ".join(
+                f"{e['candidate_index']}({e['reason']})" for e in filtered
+            )
+            reasons.append(f"候选择优结果：保留 {len(filtered)} 条 -> {summary}")
+        else:
+            reasons.append("候选择优结果：未保留任何候选")
+
+        return filtered, reasons
+
+    async def select_candidates(
+            self,
+            original_question: str,
+            cleaned_question: str,
+            minimal_question: str,
+            qa_list: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """LLM 择优；保持原有签名与返回类型，兼容既有调用方。"""
+        filtered, _ = await self.select_candidates_with_reasons(
+            original_question, cleaned_question, minimal_question, qa_list
+        )
         return filtered

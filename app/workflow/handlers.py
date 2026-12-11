@@ -191,30 +191,50 @@ async def rag_query(state: GraphState, ctx: AppContext) -> StatePatch:
 async def candidate_select(state: GraphState, ctx: AppContext) -> StatePatch:
     question = state["original_question"]
 
-    enriched = await ctx.retrieved_add.add_retrieved(
+    enriched, recall_reasons = await ctx.retrieved_add.add_retrieved_with_reasons(
         user_query=question, retrieved_qa=state.get("retrieved_qa") or []
     )
-    rule_filtered = await ctx.rule_match.rule_match(
+    rule_filtered, rule_excluded_reasons = await ctx.rule_match.rule_match_with_reasons(
         user_query=question, retrieved_qa=enriched
     )
     after_del, filtered_reasons = await ctx.candidate_selection.del_candidates(
         question, rule_filtered
     )
+    # 过程日志：召回补回链路 + 规则过滤阶段的排除原因，逐条保持原事件形状，
+    # 由本节点统一写入 custom stream（服务层不直接依赖 stream）。
+    writer = get_stream_writer()
+    for reason in [*recall_reasons, *rule_excluded_reasons]:
+        writer({
+            "type": "logs",
+            "current_node": "candidate_select",
+            "node_state": "processing",
+            "output": reason,
+            "request_id": request_id(),
+        })
     # 过程日志：与重构前的「过滤结果」事件保持同一形状，交由 custom stream 输出。
     # 判断依据不入 GraphState（避免污染状态与下游节点），因此在这里单独发射。
-    get_stream_writer()({
+    writer({
         "type": "logs",
         "current_node": "candidate_select",
         "node_state": "processing",
         "output": f"过滤结果：{filtered_reasons}",
         "request_id": request_id(),
     })
-    selected = await ctx.candidate_selection.select_candidates(
+    selected, select_reasons = await ctx.candidate_selection.select_candidates_with_reasons(
         question,
         state["cleaned_question"],
         state["minimal_question"],
         after_del,
     )
+    # 过程日志：LLM 择优的丢弃 / 截断原因与选中理由汇总。
+    for reason in select_reasons:
+        writer({
+            "type": "logs",
+            "current_node": "candidate_select",
+            "node_state": "processing",
+            "output": reason,
+            "request_id": request_id(),
+        })
     return {
         "candidate_qa": selected,
         "final_answer": None if selected else OUT_OF_SCOPE,
@@ -222,10 +242,19 @@ async def candidate_select(state: GraphState, ctx: AppContext) -> StatePatch:
 
 
 async def get_similar_qa(state: GraphState, ctx: AppContext) -> StatePatch:
-    await ctx.get_similar_qa.get_similar_qa(
+    skip_reasons = await ctx.get_similar_qa.get_similar_qa(
         retrieved_qa=state.get("retrieved_qa") or [],
         candidate_qa=state.get("candidate_qa") or [],
     )
+    writer = get_stream_writer()
+    for reason in skip_reasons:
+        writer({
+            "type": "logs",
+            "current_node": "get_similar_qa",
+            "node_state": "processing",
+            "output": reason,
+            "request_id": request_id(),
+        })
     return {"error": ""}
 
 

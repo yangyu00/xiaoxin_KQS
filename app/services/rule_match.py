@@ -157,21 +157,35 @@ class RuleMatchService:
         return False
 
 
-    async def rule_match(self, retrieved_qa: List[Dict], user_query: str) -> List[dict]:
+    async def rule_match_with_reasons(
+            self, retrieved_qa: List[Dict], user_query: str
+    ) -> tuple[List[dict], List[str]]:
         """
-        主匹配逻辑
+        主匹配逻辑，并额外返回规则过滤阶段所有「被排除候选」的原因。
+
+        重构后过程日志统一由调用方（workflow/handlers.py）写入 custom stream，
+        这里只负责收集原因；每条原因写明排除类别与候选 q，文案按命中语义明确化。
         """
         rule_filtered_qa_1 = []
         rule_filtered_qa_2 = []
+        # 规则过滤阶段各类「排除候选」的原因，供调用方输出过程日志
+        rule_excluded_reasons: List[str] = []
         ############### 第一步，排除无意义的qa，一般情况下，就是q为“。。。”的qa ###############
         for item in retrieved_qa:
             matched_question = item.get("question", "")
             if self._clean_and_transform_text(matched_question):
                 rule_filtered_qa_1.append(item)
+            else:
+                rule_excluded_reasons.append(
+                    f"因问题清洗后为空（无意义）排除的候选q: {matched_question}"
+                )
 
         ############### 第二步，通过 metadata 中 设置的匹配规则 进行过滤 ###############
         for item in rule_filtered_qa_1:
             if item['access_key'] in ["202607071721250166"]:
+                rule_excluded_reasons.append(
+                    f"因固定知识ID跳过规则排除的候选q: {item.get('question', '')}"
+                )
                 continue
 
             # 根据元数据中记录的规则过滤
@@ -190,6 +204,9 @@ class RuleMatchService:
 
             # 2. 如果满足停止匹配规则，直接抛弃 (停止匹配为空时，is_stop=False，会进行下面关键匹配校验)
             if is_stop:
+                rule_excluded_reasons.append(
+                    f"因命中停止匹配规则排除的候选q: {item.get('question', '')}"
+                )
                 continue
 
             # 3. 如果关键匹配为空，添加入候选
@@ -200,8 +217,17 @@ class RuleMatchService:
             # 意味着，如果设置了"关键匹配"，问题中必须出现"关键匹配"覆盖的关键词
             if pass_condition_str and is_pass:
                 rule_filtered_qa_2.append(item)
+            elif pass_condition_str:
+                rule_excluded_reasons.append(
+                    f"因未命中关键匹配规则排除的候选q: {item.get('question', '')}"
+                )
 
-        return rule_filtered_qa_2
+        return rule_filtered_qa_2, rule_excluded_reasons
+
+    async def rule_match(self, retrieved_qa: List[Dict], user_query: str) -> List[dict]:
+        """主匹配逻辑；保持原有返回类型，兼容既有调用方。"""
+        filtered, _ = await self.rule_match_with_reasons(retrieved_qa, user_query)
+        return filtered
 
     async def is_spec_answer(self, user_query: str) -> bool:
         # 1. 定义要查询的特定知识ID

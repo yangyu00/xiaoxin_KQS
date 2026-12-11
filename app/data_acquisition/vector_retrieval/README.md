@@ -16,8 +16,8 @@
 | 文件 | 职责 |
 | --- | --- |
 | `client.py` | `RAGService.query`（清洗后问题 + 摘要两次检索）、`RAGService.spec_query`（按 ID 取回） |
-| `keywords_client.py` | `get_keywords()`、`get_ids(keyword)` |
-| `retrieved_add.py` | `RetrievedAddService.add_retrieved`：命中关键词后按 ID 补回 QA 条目 |
+| `keywords_client.py` | `get_keywords()`、`get_ids(keyword)`；均可传可选 `reasons` 收集 HTTP 非 200 / 异常 / 空结果 / 非列表结构的原因 |
+| `retrieved_add.py` | `RetrievedAddService.add_retrieved_with_reasons`：命中关键词后按 ID 补回 QA 条目，并返回召回链路原因；`add_retrieved` 为保持旧签名的薄封装 |
 | `metadata.py` | metadata 统一解析：跳转 / 多接口 / 是否需要查业务数据 / 接口编码 |
 | `models.py` | `SearchResultItem`、`SearchResponseData`、`QueryByIdsRequest`（Pydantic v2） |
 
@@ -26,7 +26,7 @@
 1. `rag_query` 节点调用 `RAGService.query(cleaned_question, minimal_question, region_num, include_999)`：
    两次检索分别 `top_k=7` 与 `top_k=3`、`score_threshold=0.3`；`include_999=True` 时 `region_nums = [region, "999"]`（region 为空或 999 时只查 999）。按 `id` 去重、保留 `similarity_score` 最高者，降序后编号 `index` 从 1 开始。
 2. 每次检索结果转成 QA 字典时复制 `metadata` 并**丢弃 `metadata["content"]`**（答案取顶层 `content` 字段）。
-3. `candidate_select` 节点先调 `RetrievedAddService.add_retrieved`：取关键词表 → 保留出现在原始问题中的关键词 → 按关键词取知识 ID → `QueryByIdsRequest(ids=...)` 查回条目；请求体字段见 `models.py`：`ids`（`list[str]`，必填）、`collection_name`（`str | None`，默认 `None`）、`region_num`（`str | None`，默认 `None`）；新增条目 `index = len(retrieved_qa)+1`，同样把 `metadata["content"]` 作为 `answer` 后 pop。
+3. `candidate_select` 节点先调 `RetrievedAddService.add_retrieved_with_reasons`：取关键词表 → 保留出现在原始问题中的关键词 → 按关键词取知识 ID → `QueryByIdsRequest(ids=...)` 查回条目；请求体字段见 `models.py`：`ids`（`list[str]`，必填）、`collection_name`（`str | None`，默认 `None`）、`region_num`（`str | None`，默认 `None`）；新增条目 `index = len(retrieved_qa)+1`，同样把 `metadata["content"]` 作为 `answer` 后 pop。`原因列表` 连同规则过滤、LLM 择优的排除原因，由 `candidate_select` 节点逐条写成 `logs` 事件（`type` / `current_node` / `node_state` / `output` / `request_id`），不入 GraphState。
 4. `spec_query` 用于 `is_spec_answer`（固定知识 ID `202607071721250166` 取回规则文本）与按 ID 补充场景，转换规则同上。
 5. 候选过滤 / 择优：`rule_match`（关键匹配、停止匹配）、`candidate_selection`（过滤规则、最多 5 个）、`qa_matching`（LLM 唯一匹配 / 择优）。
 
@@ -42,7 +42,7 @@
 | `跳转` | 如 `"流量"`（样例 `access_key=202606051838550257`） | `metadata.extract_redirection` | 置 `needs_redirection=True` 且 `redirection_uri` = 该值 → `redirection` 节点发 `redirection` 事件（`access_key` / `cached_phone` / `session_id` / `redirection_uri`） |
 | `关键匹配` | 规则字符串：`/*正则*/`、`(...)` AND 组、逗号 / 顿号分隔的 OR 项 | `app/services/rule_match.py` | 非空时用户问题必须命中任一规则才保留该 QA；文本会去标点、转大写后比对 |
 | `停止匹配` | 同上 | `app/services/rule_match.py` | 命中即直接丢弃该 QA（优先于关键匹配） |
-| `过滤规则` | 自然语言规则 | `app/services/candidate_selection.py` 的 `del_candidates` | 拼进 LLM 提示词判断是否 `retain=1`；LLM 异常时保守保留 |
+| `过滤规则` | 自然语言规则 | `app/services/candidate_selection.py` 的 `del_candidates` | 拼进 LLM 提示词判断是否 `retain=1`；LLM 异常时保守保留，并把降级依据写入「过滤结果」；返回结构异常按排除处理并同样记录 |
 | `通用知识` | 键名字符串 | `app/services/qa_matching.py` 的 `match_qa` | 收集候选的键并从 `app/resources/general_knowledge.py` 的 `GK` 取业务常识文本，注入 LLM 唯一匹配提示词 |
 | `attachment_exists` | `true` / `false`（`tests/manual/look_data.py` 的 7 条样例中 3 条带有该键；缺省按 `False` 处理） | `app/services/answer_generation.py` | 决定 SOP 提示词是否要求末尾附加「见附件」；同时写入 `GraphState.attachment_exists` 供 `attachment_judge` 事件判断 |
 
