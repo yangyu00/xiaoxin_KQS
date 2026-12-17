@@ -1,67 +1,32 @@
-"""MinIO 异步工具：基于官方 minio 包的对象存储访问。"""
+"""MinIO 工具：基于官方同步 SDK 的对象存储访问，由 AppContext 显式注入。
+
+SDK 本身是同步的，下载动作通过 ``anyio.to_thread`` 放到线程池，避免阻塞
+事件循环；客户端在应用生命周期内复用一份，不再每个附件 new 一次。
+"""
 from __future__ import annotations
 
-import traceback
-
 import anyio
+from loguru import logger
 from minio import Minio
 
-from app.core.settings import settings
+from app.core.settings import MinIOSettings, settings
+
+DEFAULT_BUCKET = "xagent"
 
 
 class MinioTools:
-
-    def __init__(self):
-        self.endpoint = f"{settings.MINIO.host}:{settings.MINIO.port}"
-        self.access_key = settings.MINIO.access_key
-        self.secret_key = settings.MINIO.secret_key
-        self.secure = settings.MINIO.secure
-        self.bucket = "xagent"
-        self.client = None
-
-    def __enter__(self):
-        self.connect()
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        self.close()
-
-    async def __aenter__(self):
-        await self.connect_async()
-        return self
-
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
-        await self.close_async()
-
-    def connect(self):
+    def __init__(self, config: MinIOSettings | None = None, *, bucket: str = DEFAULT_BUCKET):
+        cfg = config or settings.MINIO
+        self.bucket = bucket
         self.client = Minio(
-            endpoint=self.endpoint,
-            access_key=self.access_key,
-            secret_key=self.secret_key,
-            secure=self.secure
+            endpoint=f"{cfg.host}:{cfg.port}",
+            access_key=cfg.access_key,
+            secret_key=cfg.secret_key,
+            secure=cfg.secure,
         )
 
-
-    async def connect_async(self):
-        # Minio 客户端本身是同步的，但在异步环境中可以运行在线程池
-        await anyio.to_thread.run_sync(self.connect)
-
-    def close(self):
-        if self.client:
-            self.client = None
-
-    async def close_async(self):
-        await anyio.to_thread.run_sync(self.close)
-
-
-    async def download_file(self, object_name, file_path):
-        """
-        下载文件
-        object_name: 对象名称
-        file_path: 本地保存路径
-        Returns:
-        bool: 是否下载成功
-        """
+    async def download_file(self, object_name: str, file_path: str) -> bool:
+        """下载对象到本地路径；失败写日志并返回 False，不吞成静默 None。"""
         try:
             await anyio.to_thread.run_sync(
                 self.client.fget_object,
@@ -69,8 +34,7 @@ class MinioTools:
                 object_name,
                 file_path,
             )
-
             return True
-        except:
-            exc = traceback.format_exc()
-            print(exc, flush=True)
+        except Exception as exc:  # noqa: BLE001 - 对外只暴露布尔结果
+            logger.error("MinIO 下载失败 bucket={} object={}: {}", self.bucket, object_name, exc)
+            return False

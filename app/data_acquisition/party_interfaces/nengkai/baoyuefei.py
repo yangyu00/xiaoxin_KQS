@@ -6,7 +6,7 @@ get_subsid_by_tel / convert_units / rename_keys 与 get_baoyuefei_data 的
 """
 from loguru import logger
 
-from .client import get_shared_client
+from .client import NengkaiClient
 
 
 async def get_subsid_by_tel(tel, gbase_pool):
@@ -128,9 +128,12 @@ def rename_keys(data):
 
 
 # --- 主异步函数（薄适配）---
-async def get_baoyuefei_data(tel, subsid, CYCLE):
+async def get_baoyuefei_data(tel, subsid, CYCLE, client: NengkaiClient | None = None):
+    if client is None:
+        logger.error("能开包月费查询缺少 NengkaiClient 注入")
+        return {"error": "Failed to get data from baoyuefei 能开 API"}
     try:
-        data = await get_shared_client().query_baoyuefei(str(tel), str(subsid), str(CYCLE))
+        data = await client.query_baoyuefei(str(tel), str(subsid), str(CYCLE))
         result = data.get("result") or {}
         return result.get("BUSIINFOS") or []
     except Exception as exc:  # noqa: BLE001 - 与融合前一致，失败返回 error 字典

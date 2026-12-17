@@ -3,19 +3,39 @@ from __future__ import annotations
 
 from typing import Any
 
+import asyncio
+
 import httpx
 from loguru import logger
 
 from app.core.settings import settings
+from app.infrastructure.http import TimeoutPolicies, create_async_client, get_shared_client
 
 from .models import QueryByIdsRequest, SearchResponseData
 
 
 class RAGService:
-    def __init__(self, client: httpx.AsyncClient | None = None) -> None:
-        self.query_base_url = settings.RAG_SERVICE_URL
-        self.spec_query_base_url = settings.QUERY_KNOWLEDGE_BY_IDS_URL
-        self.client = client or httpx.AsyncClient(timeout=100.0)
+    def __init__(
+        self,
+        client: httpx.AsyncClient | None = None,
+        *,
+        query_base_url: str | None = None,
+        spec_query_base_url: str | None = None,
+        own_client: bool = False,
+    ) -> None:
+        self.query_base_url = query_base_url or settings.RAG_SERVICE_URL
+        self.spec_query_base_url = (
+            spec_query_base_url or settings.QUERY_KNOWLEDGE_BY_IDS_URL
+        )
+        if client is not None:
+            self.client = client
+            self._owns_client = False
+        elif own_client:
+            self.client = create_async_client()
+            self._owns_client = True
+        else:
+            self.client = get_shared_client()
+            self._owns_client = False
 
     async def query(
         self,
@@ -43,7 +63,11 @@ class RAGService:
                 "region_nums": region_nums,
             }
             try:
-                response = await self.client.post(self.query_base_url, json=payload, timeout=timeout)
+                response = await self.client.post(
+                    self.query_base_url,
+                    json=payload,
+                    timeout=TimeoutPolicies.RAG.timeout(total=timeout),
+                )
                 response.raise_for_status()
                 search_response = SearchResponseData(**response.json())
                 for item in search_response.results:
@@ -58,8 +82,11 @@ class RAGService:
             except Exception:
                 logger.exception("RAG 检索失败 query={}", query_text)
 
-        await search(question, top_k=7, score_threshold=0.3)
-        await search(abstract, top_k=3, score_threshold=0.3)
+        # 两路检索互不依赖，并发执行以缩短主链路延迟
+        await asyncio.gather(
+            search(question, top_k=7, score_threshold=0.3),
+            search(abstract, top_k=3, score_threshold=0.3),
+        )
 
         unique = sorted(merged.values(), key=lambda item: item.similarity_score, reverse=True)
         qa_list: list[dict[str, Any]] = []
@@ -95,7 +122,7 @@ class RAGService:
             response = await self.client.post(
                 self.spec_query_base_url,
                 json=request.model_dump(),
-                timeout=timeout,
+                timeout=TimeoutPolicies.RAG_BY_IDS.timeout(total=timeout),
             )
             response.raise_for_status()
             raw_items = response.json().get("data", [])
@@ -123,4 +150,6 @@ class RAGService:
         return qa_list
 
     async def close(self) -> None:
-        await self.client.aclose()
+        # 共享连接池由 AppContext 统一关闭，单个服务不得越权关掉全局池
+        if self._owns_client:
+            await self.client.aclose()

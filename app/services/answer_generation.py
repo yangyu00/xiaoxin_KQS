@@ -1,6 +1,8 @@
 from app.core.messages import OUT_OF_SCOPE
 from typing import List, Dict, Any, Optional
 from datetime import datetime
+
+import httpx
 from langgraph.config import get_stream_writer
 
 from app.core.tracing import request_id
@@ -11,8 +13,9 @@ from app.data_acquisition.party_interfaces.nengkai.baoyuefei import rename_keys,
 class AnswerGenerationService:
     """专门处理最终答案生成的服务，支持流式输出。"""
 
-    def __init__(self, llm_client):
+    def __init__(self, llm_client, client: "httpx.AsyncClient | None" = None):
         self.llm_client = llm_client
+        self._client = client
 
     def _get_system_prompt(self, has_additional_info: bool = False, attachment_exists: bool = False) -> str:
         system_prompt = """
@@ -83,7 +86,7 @@ class AnswerGenerationService:
         api_code = first_match.get("api_code", "未调用接口")
         api_code = "未调用接口" if not api_code else api_code
         cached_phone = "无缓存电话" if not cached_phone else cached_phone
-        api_code_extend = await get_api_code_extend(api_code)
+        api_code_extend = await get_api_code_extend(api_code, client=self._client)
 
         writer = get_stream_writer()
         processing_event = {

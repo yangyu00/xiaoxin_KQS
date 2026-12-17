@@ -1,52 +1,69 @@
-"""按 optionKey 查询接口编码的扩展说明（用于日志与前端展示）。"""
-import aiohttp
+"""按 optionKey 查询接口编码的扩展说明（用于日志与前端展示）。
+
+复用共享 httpx 连接池；结果按 optionKey 做进程内 TTL 缓存，避免每个
+请求都向外部服务重拉同一份低频变动的说明文本。
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Any
+
+import httpx
 from loguru import logger
-from typing import Optional
+
 from app.core.settings import settings
+from app.infrastructure.http import TimeoutPolicies, get_shared_client
+
+CACHE_TTL_SECONDS = 300.0
+CACHE_MAX_ENTRIES = 256
+
+_cache: dict[str, tuple[float, str]] = {}
+_cache_lock = asyncio.Lock()
+
+
+def clear_cache() -> None:
+    """供测试 / 配置热更新显式清空缓存。"""
+    _cache.clear()
 
 
 async def get_api_code_extend(
-        option_key: str,
-        session: Optional[aiohttp.ClientSession] = None
-) -> Optional[str]:
-    """
-    异步获取指定 optionKey 对应的 result 值。
+    option_key: str,
+    client: httpx.AsyncClient | None = None,
+) -> str:
+    """返回 optionKey 对应的 result 值；失败 / 无数据 / 非 200 返回空串。"""
+    now = time.monotonic()
+    cached = _cache.get(option_key)
+    if cached and cached[0] > now:
+        return cached[1]
 
-    Args:
-        option_key (str): 查询键，例如 '接口-YESY_ZJYEBD'。
-        session (Optional[aiohttp.ClientSession]): 可选的 aiohttp 会话对象。
-            若未提供，函数将自动创建临时会话。
+    async with _cache_lock:
+        cached = _cache.get(option_key)
+        if cached and cached[0] > now:
+            return cached[1]
+        value = await _fetch(option_key, client)
+        if len(_cache) >= CACHE_MAX_ENTRIES:
+            _cache.pop(next(iter(_cache)))
+        _cache[option_key] = (time.monotonic() + CACHE_TTL_SECONDS, value)
+        return value
 
-    Returns:
-        Optional[str]: 成功时返回 result 字段的字符串值；失败、无数据或非 200 返回空字符串（不返回 None）。
-    """
-    params = {"optionKey": option_key}
 
-    should_close_session = False
-    if session is None:
-        session = aiohttp.ClientSession()
-        should_close_session = True
-
+async def _fetch(option_key: str, client: httpx.AsyncClient | None) -> str:
+    http_client = client or get_shared_client()
     try:
-        async with session.get(settings.API_CODE_EXTEND_URL, params=params) as response:
-            if response.status == 200:
-                data = await response.json()
-
-                result_value = data.get("result")
-
-                if result_value is not None:
-                    return str(result_value)
-                else:
-                    logger.warning(f"api_code_extend 返回成功但 result 为空: {data}")
-                    return ""
-            else:
-                logger.error(f"API 请求失败，状态码: {response.status}")
-                return ""
-
-    except Exception as e:
-        logger.error(f"请求发生异常: {e}")
+        response = await http_client.get(
+            settings.API_CODE_EXTEND_URL,
+            params={"optionKey": option_key},
+            timeout=TimeoutPolicies.AUX.timeout(),
+        )
+        if response.status_code == 200:
+            data: Any = response.json()
+            if isinstance(data, dict) and data.get("result") is not None:
+                return str(data["result"])
+            logger.warning("api_code_extend 返回成功但 result 为空: {}", data)
+            return ""
+        logger.error("API 请求失败，状态码: {}", response.status_code)
         return ""
-
-    finally:
-        if should_close_session:
-            await session.close()
+    except Exception as exc:  # noqa: BLE001 - 展示型增强，失败只降级
+        logger.error("请求发生异常: {}", exc)
+        return ""

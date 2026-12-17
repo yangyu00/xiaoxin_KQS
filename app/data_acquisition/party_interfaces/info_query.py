@@ -8,23 +8,41 @@
 import asyncio
 from typing import Any, Dict, List, Optional, Tuple
 
+import httpx
 from loguru import logger
 
-from app.infrastructure.redis_client import redis_client
+from app.core.settings import settings
+from app.infrastructure.redis_client import RedisClient
 
+from .nengkai.client import NengkaiClient
 from .nk import NKClient
 from .parameters import QueryParameterBuilder
 from .zc import ZCClient
 
 
 class InfoQueryService:
-    def __init__(self, llm_client, gbase=None):
+    def __init__(
+        self,
+        llm_client,
+        gbase=None,
+        redis: RedisClient | None = None,
+        nengkai: NengkaiClient | None = None,
+        http: httpx.AsyncClient | None = None,
+        zc_base_url: str | None = None,
+        timeout: int | None = None,
+    ):
         super().__init__()
         self.gbase = gbase
         self.llm_client = llm_client
+        self.redis = redis if redis is not None else RedisClient(settings.REDIS)
         self.parameters = QueryParameterBuilder()
-        self.zc_client = ZCClient()
-        self.nk_client = NKClient(gbase=gbase)
+        self.zc_client = ZCClient(
+            base_url=zc_base_url or settings.ZC_USER_INFO_API_URL,
+            timeout=timeout if timeout is not None else settings.INFO_QUERY_TIMEOUT,
+            cache=self.redis,
+            client=http,
+        )
+        self.nk_client = NKClient(gbase=gbase, nengkai=nengkai)
 
     async def _safe_query(self, query_func, **kwargs):
         """
@@ -149,14 +167,21 @@ class InfoQueryService:
                 api_results[api_full_code] = "未知接口类型"
 
         if api_tasks:
-            task_results = await asyncio.gather(*api_tasks.values(), return_exceptions=True)
+            try:
+                task_results = await asyncio.gather(*api_tasks.values(), return_exceptions=True)
 
-            for (api_code, task_obj), result in zip(api_tasks.items(), task_results):
-                if isinstance(result, Exception):
-                    logger.error(f"并发查询 {api_code} 时发生未捕获异常: {result}")
-                    api_results[api_code] = f"并发异常: {str(result)}"
-                else:
-                    api_results[api_code] = result
+                for (api_code, task_obj), result in zip(api_tasks.items(), task_results):
+                    if isinstance(result, Exception):
+                        logger.error(f"并发查询 {api_code} 时发生未捕获异常: {result}")
+                        api_results[api_code] = f"并发异常: {str(result)}"
+                    else:
+                        api_results[api_code] = result
+            finally:
+                # 客户端断连 / 上游节点被取消时，显式回收仍在途的接口查询，
+                # 不把活协程留给事件循环（此处不 await，避免干扰取消传播）。
+                for task in api_tasks.values():
+                    if not task.done():
+                        task.cancel()
 
         # --- 第四阶段：结果回填 ---
         enriched = []
@@ -169,7 +194,7 @@ class InfoQueryService:
         # 只有 session_id 与号码都存在时才写 Redis 历史映射；
         # 无 session_id 不影响本轮使用，也不把 None / 空串写成缓存值。
         if session_id and cached_phone:
-            await redis_client.set(session_id, cached_phone)
+            await self.redis.set(session_id, cached_phone)
 
         return enriched, zc_query_parameter, nk_query_parameter, cached_phone
 

@@ -1,9 +1,17 @@
+from __future__ import annotations
+
+import asyncio
 import re
+import time
 from typing import TypedDict, Literal, List, Dict, Union
 
 from loguru import logger
 
 from app.data_acquisition.vector_retrieval.client import RAGService
+
+# 「停止匹配」规则来自固定知识 ID，低频变动；缓存后不再每请求做一次串行 HTTP
+SPEC_IDS = ("202607071721250166",)
+SPEC_CACHE_TTL_SECONDS = 300.0
 
 
 # 定义匹配项：可以是纯文本，也可以是正则
@@ -19,7 +27,37 @@ class RuleGroup(TypedDict):
 
 
 class RuleMatchService:
+    def __init__(
+        self,
+        rag: RAGService | None = None,
+        *,
+        spec_cache_ttl: float = SPEC_CACHE_TTL_SECONDS,
+    ) -> None:
+        self._rag = rag
+        self._spec_cache_ttl = max(0.0, float(spec_cache_ttl))
+        self._spec_cache: tuple[float, str] | None = None
+        self._spec_lock = asyncio.Lock()
 
+    async def _stop_question(self) -> str:
+        """取回并缓存固定知识 ID 对应的停止匹配规则文本。"""
+        cached = self._spec_cache
+        if cached and cached[0] > time.monotonic():
+            return cached[1]
+
+        async with self._spec_lock:
+            cached = self._spec_cache
+            if cached and cached[0] > time.monotonic():
+                return cached[1]
+            rag = self._rag or RAGService()
+            try:
+                qa_list = await rag.spec_query(ids=list(SPEC_IDS))
+                question = str(qa_list[0].get("question", "")) if qa_list else ""
+                logger.info("spec_query result for ids {}: {}", list(SPEC_IDS), qa_list)
+            finally:
+                if self._rag is None:
+                    await rag.close()
+            self._spec_cache = (time.monotonic() + self._spec_cache_ttl, question)
+            return question
 
     def _parse_condition(self, condition_str):
         """
@@ -182,7 +220,7 @@ class RuleMatchService:
 
         ############### 第二步，通过 metadata 中 设置的匹配规则 进行过滤 ###############
         for item in rule_filtered_qa_1:
-            if item['access_key'] in ["202607071721250166"]:
+            if item['access_key'] in SPEC_IDS:
                 rule_excluded_reasons.append(
                     f"因固定知识ID跳过规则排除的候选q: {item.get('question', '')}"
                 )
@@ -230,40 +268,16 @@ class RuleMatchService:
         return filtered
 
     async def is_spec_answer(self, user_query: str) -> bool:
-        # 1. 定义要查询的特定知识ID
-        spec_ids = ["202607071721250166"]
-
-        # 2. 实例化 RAG 服务客户端
-        rag_service = RAGService()
-
+        """判断是否命中固定知识 ID 的停止匹配规则（规则带 TTL 缓存）。"""
         try:
-            # 3. 调用 spec_query 查询指定 ID 的知识信息
-            qa_list = await rag_service.spec_query(ids=spec_ids)
-
-            # 4. 记录日志
-            logger.info(f"spec_query result for ids {spec_ids}: {qa_list}")
-
-            # 5. 如果查询到结果，获取其问题文本作为停止匹配规则
-            if qa_list:
-                # 假设只查询一个ID，取列表第一个元素
-                stop_question = qa_list[0].get("question", "")
-
-                if stop_question:
-                    # 6. 将问题文本作为停止匹配规则进行解析
-                    stop_rules = self._parse_condition(stop_question)
-
-                    # 7. 判断用户查询是否匹配该停止规则
-                    # 注意：_check_match 内部会处理文本清洗，所以这里可以直接传入原始 user_query
-                    is_stop = self._check_match(user_query, stop_rules)
-
-                    logger.info(f"User query '{user_query}' matched stop rule '{stop_question}': {is_stop}")
-                    return is_stop
-
-        except Exception as e:
-            logger.exception(f"Error in is_spec_answer: {e}")
-        finally:
-            # 8. 关闭客户端连接
-            await rag_service.close()
-
-        # 如果查询失败或没有匹配到规则，返回 False
+            stop_question = await self._stop_question()
+            if stop_question:
+                is_stop = self._check_match(user_query, self._parse_condition(stop_question))
+                logger.info(
+                    "User query '{}' matched stop rule '{}': {}",
+                    user_query, stop_question, is_stop,
+                )
+                return is_stop
+        except Exception as exc:  # noqa: BLE001 - 规则查询失败按「非特殊答案」降级
+            logger.exception("Error in is_spec_answer: {}", exc)
         return False

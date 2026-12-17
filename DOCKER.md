@@ -87,9 +87,9 @@ docker save -o xiaoxin-kqs-v2.tar xiaoxin-kqs:v2
 
 ## 运行期约定
 
-- `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`，镜像内置 HEALTHCHECK 轮询该端点。
+- `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`，镜像内置 HEALTHCHECK 轮询该端点；另可用 `GET /ready` 探测 GBase / Redis 实际连通性（异常为 503，不代表进程该重启）。`/ask` 在节点间无事件时每 15 秒发一行 `: keep-alive` SSE 注释。
 - 启动期 `AppContext.startup()` 会建 GBase 连接池并按 `WARMUP_ON_STARTUP` 预热三个 LLM 端点（含 EXEC_LLM）；`Settings.validate()` 缺配置会阻断启动。Redis / MinIO / RAG / 各 `*_URL` 在请求期按需访问。
-- LLM 策略键（`LLM_RPM`、`LLM_TPM`、`LLM_CACHE_*`、`LLM_CB_*`、`*_FALLBACK_*` 等）均有代码默认值，未显式配置也能启动；`LLM_RPM=0` / `LLM_TPM=0` 表示不限流，备用端点三项齐全才启用熔断切换。全部配置项共 76 个键（含 SELF_HOST；73 项必用 + 3 项 EXEC 备用端点），键名与本地占位值见 `.env.example`。
+- LLM 策略键（`LLM_RPM`、`LLM_TPM`、`LLM_RATE_LIMIT_MAX_WAIT`、`LLM_CACHE_*`、`LLM_CB_*`、`*_FALLBACK_*` 等）均有代码默认值，未显式配置也能启动；`LLM_RPM=0` / `LLM_TPM=0` 表示不限流，`LLM_RATE_LIMIT_MAX_WAIT` 限制配额排队上限，备用端点三项齐全才启用熔断切换。全部配置项共 77 个键（含 SELF_HOST；74 项必用 + 3 项 EXEC 备用端点），键名与本地占位值见 `.env.example`。
 - 排障：响应头 `X-Request-ID`、SSE 事件与所有 loguru 日志携带同一个 `request_id`。
 - 容器进程 uid/gid 与执行 `run.sh` 的用户一致（`--user`），不会退回镜像里的 `app(1000)`；整个项目可写挂载到 `/app`，改源码或 `.env` 后 `./run.sh stop && ./run.sh` 重启即生效。
 - 若容器启动报缺少配置，检查项目根目录 `.env` 是否存在（`BASE_DIR` 由 `settings.py` 的 `parents[2]` 定位，工作目录必须是 `/app`；整个项目挂载后就是 `/app/.env`）。

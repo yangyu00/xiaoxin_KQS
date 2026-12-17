@@ -12,15 +12,24 @@ import httpx
 from loguru import logger
 
 from app.core.settings import settings
-from app.infrastructure.redis_client import redis_client
+from app.infrastructure.http import TimeoutPolicies, get_shared_client
+from app.infrastructure.redis_client import RedisClient
 
 
 class ZCClient:
-    def __init__(self, base_url: str | None = None, timeout: int | None = None, cache=None) -> None:
+    def __init__(
+        self,
+        base_url: str | None = None,
+        timeout: int | None = None,
+        cache=None,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
         self.base_url = base_url or settings.ZC_USER_INFO_API_URL
         self.timeout = timeout if timeout is not None else settings.INFO_QUERY_TIMEOUT
-        self.cache = cache if cache is not None else redis_client
-        self.api_client = httpx.AsyncClient(timeout=self.timeout)
+        self.cache = cache if cache is not None else RedisClient(settings.REDIS)
+        self.api_client = client or get_shared_client()
+        # 共享连接池由 AppContext 统一关闭
+        self._owns_client = False
 
     @staticmethod
     async def _get_cache_key(api_code: str, phone: Optional[str],
@@ -144,7 +153,11 @@ class ZCClient:
         try:
             logger.info(f"调用智测中枢信息接口: {api_code}")
             logger.info(f"智测中枢信息接口参数: {payload}")
-            response = await self.api_client.post(self.base_url, json=payload)
+            response = await self.api_client.post(
+                self.base_url,
+                json=payload,
+                timeout=TimeoutPolicies.INFO_QUERY.timeout(total=self.timeout),
+            )
             response.raise_for_status()
             result = response.json()
 
@@ -202,7 +215,11 @@ class ZCClient:
 
         try:
             logger.info("调用智测中枢信息接口(归一化): {}", api_code)
-            response = await self.api_client.post(self.base_url, json=payload)
+            response = await self.api_client.post(
+                self.base_url,
+                json=payload,
+                timeout=TimeoutPolicies.INFO_QUERY.timeout(total=self.timeout),
+            )
             response.raise_for_status()
             body = response.json()
             if str(body.get("code")) == "-1":
@@ -222,4 +239,5 @@ class ZCClient:
             return {"success": False, "data": None, "error": f"用户信息查询异常: {exc}"}
 
     async def close(self) -> None:
-        await self.api_client.aclose()
+        if self._owns_client:
+            await self.api_client.aclose()

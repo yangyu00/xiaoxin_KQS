@@ -10,6 +10,7 @@ from loguru import logger
 from app.agents.event_adapter import EventAdapter
 from app.core.context import AppContext
 from app.core.messages import ATTACHMENT_FAILED, NO_MATCH, OUT_OF_SCOPE
+from app.core.tasks import spawn
 from app.core.tracing import request_id
 from app.domain.state import GraphState
 from app.infrastructure.llm.errors import CircuitOpenError
@@ -165,7 +166,7 @@ async def preprocess_query(state: GraphState, ctx: AppContext) -> StatePatch:
                 logger.warning("时间范围预取失败，info_query 将回退本地解析: {}", exc)
                 return None
 
-        time_info_handle = _TimeInfoHandle(asyncio.create_task(_prefetch_time_info()))
+        time_info_handle = _TimeInfoHandle(spawn(_prefetch_time_info()))
 
     return {
         "original_question": original_question,

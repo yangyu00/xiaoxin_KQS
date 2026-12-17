@@ -9,11 +9,13 @@ from loguru import logger
 
 from .nengkai.balance import get_balance_data
 from .nengkai.baoyuefei import get_baoyuefei_data, get_subsid_by_tel
+from .nengkai.client import NengkaiClient
 
 
 class NKClient:
-    def __init__(self, gbase=None) -> None:
+    def __init__(self, gbase=None, nengkai: NengkaiClient | None = None) -> None:
         self.gbase = gbase
+        self.nengkai = nengkai
 
     async def query(self, api_name: str, params: Dict[str, Any]) -> Dict[str, Any]:
         try:
@@ -38,12 +40,12 @@ class NKClient:
                 logger.info(f"查询到 subsid: {subsid}")
 
                 # 获取包月费数据
-                data = await get_baoyuefei_data(tel, subsid, cycle)
+                data = await get_baoyuefei_data(tel, subsid, cycle, client=self.nengkai)
 
             if api_name == "balance":
                 tel = params.get("TELNUM")
                 # 获取最新余额数据
-                data = await get_balance_data(tel)
+                data = await get_balance_data(tel, client=self.nengkai)
 
             return {
                 "success": True,

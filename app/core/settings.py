@@ -74,6 +74,7 @@ class LLMCallSettings:
     max_tokens: int | None
     rpm: int
     tpm: int
+    rate_limit_max_wait: float
     cache_enabled: bool
     cache_ttl: float
     cache_max_entries: int
@@ -199,6 +200,7 @@ class Settings:
             max_tokens=self._int("LLM_MAX_TOKENS", 0) or None,
             rpm=max(0, self._int("LLM_RPM", 0)),
             tpm=max(0, self._int("LLM_TPM", 0)),
+            rate_limit_max_wait=max(0.0, self._float("LLM_RATE_LIMIT_MAX_WAIT", 60.0)),
             cache_enabled=self._bool("LLM_CACHE_ENABLED", True),
             cache_ttl=self._float("LLM_CACHE_TTL", 300.0),
             cache_max_entries=max(1, self._int("LLM_CACHE_MAX_ENTRIES", 512)),

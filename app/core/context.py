@@ -16,10 +16,10 @@ from app.core.llm_governance import GovernanceCallbackHandler
 from app.core.settings import LLMCallSettings, Settings, settings
 from app.data_acquisition.party_interfaces.gbase import GBasePool
 from app.data_acquisition.party_interfaces.info_query import InfoQueryService
-from app.data_acquisition.party_interfaces.nengkai.client import NengkaiClient, set_shared_client
+from app.data_acquisition.party_interfaces.nengkai.client import NengkaiClient
 from app.data_acquisition.vector_retrieval.client import RAGService
 from app.data_acquisition.vector_retrieval.retrieved_add import RetrievedAddService
-from app.infrastructure.http import create_async_client
+from app.infrastructure.http import aclose_shared_client, get_shared_client
 from app.infrastructure.llm import (
     CircuitBreaker,
     LLMCallConfig,
@@ -27,7 +27,8 @@ from app.infrastructure.llm import (
     LLMService,
     ResponseCache,
 )
-from app.infrastructure.redis_client import RedisClient, redis_client
+from app.infrastructure.minio_client import MinioTools
+from app.infrastructure.redis_client import RedisClient
 from app.services.answer_generation import AnswerGenerationService
 from app.services.attachment_data_extraction import AttachmentDataExtractService
 from app.services.attachment_judge import AttachmentJudgeService
@@ -112,13 +113,18 @@ class AppContext:
     agent_gateway: AgentGateway = field(init=False)
 
     redis: RedisClient = field(init=False)
+    minio: MinioTools = field(init=False)
+    nengkai: NengkaiClient = field(init=False)
     gbase: GBasePool = field(init=False)
     http: httpx.AsyncClient = field(init=False)
+    governance: GovernanceCallbackHandler = field(init=False)
 
     def __post_init__(self) -> None:
         call_cfg = self.settings.LLM_CALL
         # 主端点与备用端点共享同一份额度与缓存，避免「切备用 = 额度翻倍」
-        self.llm_limiter = LLMRateLimiter(call_cfg.rpm, call_cfg.tpm)
+        self.llm_limiter = LLMRateLimiter(
+            call_cfg.rpm, call_cfg.tpm, max_wait=call_cfg.rate_limit_max_wait
+        )
         self.llm_cache = ResponseCache(
             enabled=call_cfg.cache_enabled,
             ttl=call_cfg.cache_ttl,
@@ -171,29 +177,50 @@ class AppContext:
                     label,
                 )
 
-        self.http = create_async_client()
-        self.gbase = GBasePool(self.settings.GBASE, db_name=self.settings.GBASE.db)
+        # ── 基础设施：进程内唯一，全部由本处构造并在 aclose() 释放 ──
+        cfg = self.settings
+        self.http = get_shared_client()
+        self.redis = RedisClient(cfg.REDIS)
+        self.minio = MinioTools(cfg.MINIO)
+        self.gbase = GBasePool(cfg.GBASE, db_name=cfg.GBASE.db)
+        self.nengkai = NengkaiClient(self.http, self.settings)
+        self.governance = exec_callback
         self.intention_llm = llm_int
         self.answer_llm = llm_ans
         self.exec_llm = llm_exec
 
-        # 能开客户端与 KQS 既有 nengkai/ 薄适配函数合流：共享 http，不新建连接池
-        set_shared_client(NengkaiClient(self.http, self.settings))
-
-        self.skip_connection = SkipConnectionService()
+        # ── 业务服务：只接受显式注入，不再读全局 settings / 模块级单例 ──
+        self.skip_connection = SkipConnectionService(client=self.http)
         self.stuff_matched_qa = StuffMatchedQAService()
-        self.rule_match = RuleMatchService()
-        self.is_spec_answer = self.rule_match
-        self.attachment_data_extraction = AttachmentDataExtractService()
+        self.attachment_data_extraction = AttachmentDataExtractService(
+            minio=self.minio, http=self.http
+        )
         self.preprocess_query = PreprocessQueryService(llm_int)
-        self.rag = RAGService(client=self.http)
-        self.retrieved_add = RetrievedAddService()
+        self.rag = RAGService(
+            client=self.http,
+            query_base_url=cfg.RAG_SERVICE_URL,
+            spec_query_base_url=cfg.QUERY_KNOWLEDGE_BY_IDS_URL,
+        )
+        # is_spec_answer 复用同一份 RAG 客户端与规则缓存
+        self.rule_match = RuleMatchService(rag=self.rag)
+        self.is_spec_answer = self.rule_match
+        self.retrieved_add = RetrievedAddService(
+            client=self.http, query_url=cfg.QUERY_KNOWLEDGE_BY_IDS_URL
+        )
         self.candidate_selection = CandidateSelectionService(llm_int)
         self.get_similar_qa = GetSimilarQAService()
         self.qa_matching = QAMatchingService(llm_int)
-        self.info_query = InfoQueryService(llm_int, gbase=self.gbase)
+        self.info_query = InfoQueryService(
+            llm_int,
+            gbase=self.gbase,
+            redis=self.redis,
+            nengkai=self.nengkai,
+            http=self.http,
+            zc_base_url=cfg.ZC_USER_INFO_API_URL,
+            timeout=cfg.INFO_QUERY_TIMEOUT,
+        )
         self.redirection = RedirectionService()
-        self.answer_generation = AnswerGenerationService(llm_ans)
+        self.answer_generation = AnswerGenerationService(llm_ans, client=self.http)
         self.attachment_judge = AttachmentJudgeService()
 
         self.agent_gateway = AgentGateway(
@@ -203,8 +230,6 @@ class AppContext:
             nk=self.info_query.nk_client,
         )
         self.exec_agent = ExecutorAgentRunner(llm_exec, self.agent_gateway, self.settings)
-
-        self.redis = redis_client
 
     async def startup(self) -> None:
         """建立连接并按配置做一次 LLM 预热。"""
@@ -239,9 +264,18 @@ class AppContext:
     async def aclose(self) -> None:
         """按创建的逆序释放资源，任一失败不影响其余清理。"""
         self.llm_cache.clear()
+        from app.data_acquisition.party_interfaces.api_code_extend import (
+            clear_cache as clear_api_code_cache,
+        )
+        from app.data_acquisition.vector_retrieval.keywords_client import (
+            clear_cache as clear_keyword_cache,
+        )
+
+        clear_api_code_cache()
+        clear_keyword_cache()
         for label, coro in (
             ("智策中枢客户端", self.info_query.close()),
-            ("HTTP / RAG 客户端", self.http.aclose()),
+            ("共享 HTTP 连接池", aclose_shared_client()),
             ("Redis 连接池", self.redis.close()),
             ("GBase 连接池", self.gbase.close()),
         ):

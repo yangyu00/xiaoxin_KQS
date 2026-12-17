@@ -1,12 +1,17 @@
-import json
-from typing import Dict, Any
+from __future__ import annotations
 
+import json
+from typing import Any, Dict
+
+import httpx
 from langgraph.config import get_stream_writer
 
 from app.infrastructure.history_log import get_history_log
 
 
 class SkipConnectionService:
+    def __init__(self, client: httpx.AsyncClient | None = None) -> None:
+        self._client = client
     # 1. 定义保护字段：这些字段即使在历史日志中存在，也绝不允许覆盖当前 State
     PROTECTED_KEYS = {
         "final_answer",
@@ -47,7 +52,7 @@ class SkipConnectionService:
 
         talkId, _ = history_id.split("-", maxsplit=1)
         # 3. 获取原始日志字符串
-        raw_logs = await get_history_log(talkId)
+        raw_logs = await get_history_log(talkId, client=self._client)
         if not raw_logs:
             return {}
 

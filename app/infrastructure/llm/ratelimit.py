@@ -14,9 +14,10 @@ import time
 
 
 class LLMRateLimiter:
-    def __init__(self, rpm: int = 0, tpm: int = 0) -> None:
+    def __init__(self, rpm: int = 0, tpm: int = 0, *, max_wait: float = 60.0) -> None:
         self.rpm = max(0, int(rpm))
         self.tpm = max(0, int(tpm))
+        self.max_wait = max(0.0, float(max_wait))
         self._req_available = float(self.rpm)
         self._tok_available = float(self.tpm)
         self._last = time.monotonic()
@@ -41,6 +42,7 @@ class LLMRateLimiter:
         if not self.enabled:
             return 0
         estimate = max(1, int(estimated_tokens))
+        waited = 0.0
         while True:
             async with self._lock:
                 now = time.monotonic()
@@ -59,7 +61,12 @@ class LLMRateLimiter:
                 wait = min(wait, 60.0)
                 self.wait_count += 1
             # 在锁外等待，避免阻塞其他协程的额度补充
+            if waited + wait > self.max_wait:
+                raise TimeoutError(
+                    f"LLM 配额等待超过 {self.max_wait}s（rpm={self.rpm}, tpm={self.tpm}）"
+                )
             await asyncio.sleep(wait)
+            waited += wait
 
     async def release(self, estimated_tokens: int, actual_tokens: int | None) -> None:
         """调用结束后结算：成功按实际用量校正，失败传 None 全额退还。"""

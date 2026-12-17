@@ -12,7 +12,9 @@
 
 大模型调用统一收敛在 `app/infrastructure/llm/`：传输层重试与超时、内容级重试、全局 RPM/TPM 配额、响应缓存与并发幂等、熔断与备用端点、结构化输出校验、token 计量；所有 loguru 日志与节点事件通过 `contextvars` 串联同一个 `request_id`，并由 `X-Request-ID` 响应头回写。
 
-运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 76 个键（含 SELF_HOST，其中 73 项为必用键、3 项为可选 EXEC 备用端点）；`Settings.validate()` 校验 INT/ANS/EXEC LLM、MinIO、GBase 四组必填项，并检查 `.env` 中 `${SELF_HOST}` 占位符是否已解析，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
+外部 HTTP 统一由 `app/infrastructure/http.py` 的共享连接池与 `TimeoutPolicies` 超时表管理，全部依赖经 `AppContext` 显式注入并在 `aclose()` 释放；请求级后台预取任务由 `app/core/tasks.py` 登记，在 HTTP 层 `finally` 统一取消回收，客户端断连不会留下悬挂协程。
+
+运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 77 个键（含 SELF_HOST，其中 74 项为必用键、3 项为可选 EXEC 备用端点）；`Settings.validate()` 校验 INT/ANS/EXEC LLM、MinIO、GBase 四组必填项，并检查 `.env` 中 `${SELF_HOST}` 占位符是否已解析，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
 
 时间口径依赖容器本地时区：`app/data_acquisition/party_interfaces/parameters.py` 的 `parse_time_range` / `compute_cycle` 与 `app/services/answer_generation.py` 使用无时区信息的 `datetime.now()`；`Dockerfile` 固定 `TZ=Asia/Shanghai`，`settings.py` 未提供 `TZ` 应用配置项，部署时需确认该时区与业务口径一致。
 
@@ -24,7 +26,7 @@ xiaoxin_kqs/
 ├── app/
 │   ├── main.py                  # create_app() 工厂：只组装
 │   ├── api/                     # HTTP 契约：schemas.py / routes.py
-│   ├── core/                    # settings / context / logging / tracing / messages
+│   ├── core/                    # settings / context / logging / tracing / messages / tasks / log_context / llm_governance
 │   ├── data_acquisition/        # 数据获取层：两类取数按来源分模块（见其 README）
 │   │   ├── vector_retrieval/    #   A：Milvus 中间件 / 向量检索，含 metadata 契约
 │   │   └── party_interfaces/    #   B：甲方接口 zc / nk / GBase，含参数提取
@@ -38,7 +40,7 @@ xiaoxin_kqs/
 │   └── manual/                  # 需外部服务的手动连通性 / 冒烟脚本
 ├── pyproject.toml
 ├── Dockerfile                   # 单阶段容器构建（不含 compose 编排）
-├── .env                         # 随包交付的配置，共 76 个键（含 SELF_HOST）
+├── .env                         # 随包交付的配置，共 77 个键（含 SELF_HOST）
 └── .env.example                 # 字段模板，用于换环境时对照
 ```
 
@@ -159,7 +161,8 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | --- | --- | --- |
 | `POST` | `/ask` | 流式问答（SSE，逐节点推送 logs / 结果事件） |
 | `POST` | `/getSimilarQA` | 相似问题检索，返回 `SearchResponseData` |
-| `GET` | `/health` | 健康检查 |
+| `GET` | `/health` | 存活探针：进程已起来，不探测外部依赖 |
+| `GET` | `/ready` | 就绪探针：探测 GBase / Redis 连通性并暴露治理状态，异常返回 503 |
 
 请求与响应形状：
 
@@ -167,19 +170,23 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
   `attachment`、`create_time`、`userId`（别名，对应内部 `user_id`）、`region_num`、
   `include_999`（默认 `True`）、`session_id`。响应为 `text/event-stream`，每条事件一行
   `data: {json}`；事件 `type` 包括 `messages`、`logs`、`answer_chunk`、`attachment_judge`、
-  `redirection`、`formTable`，流以 `data: [DONE]` 结束。
+  `redirection`、`formTable`，流以 `data: [DONE]` 结束。节点间长时间无事件时按
+  `HEARTBEAT_INTERVAL_SECONDS`（默认 15 秒）插一行 `: keep-alive` SSE 注释保持链路活跃，
+  注释行不是业务事件、不进 `data:` 通道。客户端断连或工作流异常时，生成器在
+  `finally` 中取消在途取数、关闭工作流流并回收本请求登记的全部后台任务。
 - `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output` / `request_id`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` / `request_id` 及 `NodeSpec.emit` 声明的状态字段（由 `app/workflow/tracking.py` 的 `make_node` 发射）；`app/agents/event_adapter.py` 是 `multi_api` 分支的唯一事件翻译点，把 agent 的 `tool_monitor` / `redirection` / `warning` / `error` 转成冻结的 `logs` / `answer_chunk` 事件（含 `type` / `current_node` / `content`）发射；`answer_chunk` 含 `type` / `current_node` / `content` / `request_id`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
 - 事件发射口径：`make_node` 恒定通过 `get_stream_writer()` 把 `messages` / `logs` 事件写入 LangGraph custom stream，不区分运行模式；`/ask` 与 `/getSimilarQA` 均固定以 `stream_mode="custom"` 消费。节点异常仍由 `logger` 记录业务日志。`messages` / `logs` / `answer_chunk` 事件均带 `request_id`，与响应头 `X-Request-ID`、所有 loguru 日志（patcher 自动注入）使用同一个值。
-- LLM 调用口径：客户端独立在 `app/infrastructure/llm/`（`LLMService`），业务层只调 `invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法。正常返回不向 custom stream 推送「大模型输入 / 输出」调试信息；成功调用记录一次「模型 / 端点 / 请求ID / 尝试次数 / 耗时 / token 用量」日志，调用异常、JSON 不可解析、结构校验失败、文本响应为空或流式生成中断时，把 `system_prompt`、`user_input`、原始返回、已生成内容、模型与端点、异常堆栈写入错误日志（不记录 api_key）。
+- LLM 调用口径：客户端独立在 `app/infrastructure/llm/`（`LLMService`），业务层只调 `invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法。正常返回不向 custom stream 推送「大模型输入 / 输出」调试信息；成功调用记录一次「模型 / 端点 / 请求ID / 尝试次数 / 耗时 / token 用量」日志，调用异常、JSON 不可解析、结构校验失败、文本响应为空或流式生成中断时，把 `system_prompt`、`user_input`、原始返回、已生成内容、模型与端点、异常堆栈写入错误日志（不记录 api_key）；长上下文由 `app/core/log_context.py` 统一保留首尾、截断中段（默认 2000 字符），避免故障期一次抖动产生多条超长 ERROR。文件 sink 默认 `INFO` 级，需要完整调试信息时由部署方显式开启。
   - **传输层**：按 `LLM_MAX_RETRIES` 指数退避 + 抖动重试，仅对连接失败 / 超时 / 429 / 5xx 生效，4xx 与未分类异常不重试；SDK 自带重试显式关闭，避免叠加放大。整体超时与流式单 chunk 读超时均可配置。
   - **内容层**：`LLM_CONTENT_RETRIES` 控制 JSON 不可解析 / 空文本 / 结构校验失败后的二次调用，把失败原因回注到 user_input；耗尽后仍走原有兜底（`fallback` / 空串）。
-  - **配额与复用**：`LLM_RPM` / `LLM_TPM` 是进程级共享的双令牌桶，按真实 usage 结算；`LLM_CACHE_*` 控制响应缓存（LRU + TTL），并发的相同 prompt 由 singleflight 合并为一次上游请求；流式不缓存。
+  - **配额与复用**：`LLM_RPM` / `LLM_TPM` 是进程级共享的双令牌桶，按真实 usage 结算；`LLM_RATE_LIMIT_MAX_WAIT`（默认 60 秒）限制单次调用为配额排队的最长时间，超限抛 `TimeoutError` 走原有兜底，不无限挂起；`LLM_CACHE_*` 控制响应缓存（LRU + TTL），并发的相同 prompt 由 singleflight 合并为一次上游请求；流式不缓存。
   - **熔断与备用**：`LLM_CB_*` 控制连续失败阈值 / 恢复时间 / 半开试探数，熔断打开时切 `*_FALLBACK_*` 备用端点（三项齐全才启用），无备用则快速失败。
   - **结构化输出**：`invoke_json` 可传 `response_model`（pydantic）或 `schema`（JSON Schema），本地严格校验并把 Schema 作为提示注入；已接入 `qa_matching._select_best_match_from_candidates` 与 `candidate_selection.select_candidates`，其余调用点可渐进接入。
   - 流式仅在首包前失败时重试；已推送内容后的断流直接抛错，避免前端收到重复答案。失败兜底不变：异常最终上抛由 `make_node` 统一兜底。
 - `POST /getSimilarQA` 请求体为 `SearchRequest`（`query` 必填、`region_num` 可选），
   响应模型 `SearchResponseData`：`query` / `results` / `total` / `search_time_ms`。
-- `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`。
+- `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`，是启动成功的判定信号，也是容器内 `HEALTHCHECK` 的轮询目标。
+- `GET /ready` 返回 `status`（`ready` / `degraded` / `not_ready`）、`checks`（`gbase` / `redis` 短超时探活）、`llm_rate_limit`、`agent_governance`、`llm_cache` 三类进程内状态；依赖不可达时返回 503 但**不表示进程该被重启**，编排系统可用它控制流量接入。
 
 `/ask` 的对外字段为 `userId`（`Field(alias="userId")`），内部字段为 `user_id`；
 `QuestionRequest.model_config` 启用 `populate_by_name=True`。
@@ -209,7 +216,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | 服务运行 | `API_HOST`(0.0.0.0)、`API_PORT`(23333)、`WARMUP_ON_STARTUP`(true) | 使用代码内默认值，不阻断启动 |
 | 意图 / 答案 LLM | `INT_LLM_TEMPERATURE`(0.1)、`ANS_LLM_TEMPERATURE`(0.1)；两组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 默认空串 | 两组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 由 `validate()` 检查，缺一即阻断启动；温度项使用默认值 |
 | 大模型调用策略（传输层） | `LLM_TIMEOUT`(60)、`LLM_STREAM_READ_TIMEOUT`(60)、`LLM_MAX_RETRIES`(2)、`LLM_RETRY_BACKOFF_BASE`(0.5)、`LLM_RETRY_BACKOFF_MAX`(8)、`LLM_RETRY_JITTER`(0.25)、`LLM_MAX_TOKENS`(0 = 不下发) | 使用代码内默认值，不阻断启动；INT / ANS / EXEC 三类模型共用一份 `LLM_CALL` 策略 |
-| 全局配额 | `LLM_RPM`(0 = 不限)、`LLM_TPM`(0 = 不限) | 进程级共享令牌桶；主 / 备用端点共用，按真实 usage 结算 |
+| 全局配额 | `LLM_RPM`(0 = 不限)、`LLM_TPM`(0 = 不限)、`LLM_RATE_LIMIT_MAX_WAIT`(60 秒) | 进程级共享令牌桶；主 / 备用端点共用，按真实 usage 结算；排队超过最大等待时间即抛错走兜底 |
 | 响应缓存 | `LLM_CACHE_ENABLED`(true)、`LLM_CACHE_TTL`(300 秒)、`LLM_CACHE_MAX_ENTRIES`(512) | 非流式调用复用结果；并发相同 prompt 始终做 singleflight 去重；流式不缓存 |
 | 内容级重试 | `LLM_CONTENT_RETRIES`(1) | JSON 不可解析 / 空文本 / 结构校验失败后的二次调用次数，0 关闭 |
 | 熔断 | `LLM_CB_FAILURE_THRESHOLD`(5)、`LLM_CB_RECOVERY_TIMEOUT`(30 秒)、`LLM_CB_HALF_OPEN_MAX`(1) | 统计整次逻辑调用的成败；打开后切备用端点或快速失败 |
@@ -220,7 +227,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera)；`GBASE_USER` / `GBASE_PASSWORD` 默认空串 | 用户 / 密码两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
 | 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`ZHICE_STAFF_NO`(00000000)、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`、`NK_BALANCE_*` / `NK_BAOYUEFEI_*`（逐键默认值：`RAG_SERVICE_URL` / `QUERY_KNOWLEDGE_BY_IDS_URL` 为 `http://localhost:8001`，`ZC_USER_INFO_API_URL` 为 `http://localhost:8002`，`API_CODE_EXTEND_URL` / `HISTORY_LOG_URL` / `KEYWORDS_URL` / `KNOWLEDGE_IDS_BY_KEYWORD_URL` 为 `http://localhost:8005`，`DOC2MD_URL` 为 `http://localhost:23345/api/v1/convert`）、`INFO_QUERY_TIMEOUT`(300)、`DOC2MD_URL`、`DOC2MD_TIMEOUT`(360) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供；`NK_*` 与 `EXEC_LLM_BASE_URL` 属外部固定上游，不写 `${SELF_HOST}` |
 上述上游地址与凭据属外部依赖，由部署环境提供；本文档不列取值。
-全部配置项共 76 个键（含 `SELF_HOST`；73 项必用 + 3 项 EXEC 备用端点），键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`SELF_HOST` 由 `run.sh` 注入部署机 IP，`.env.example` 中 9 处本机地址以 `${SELF_HOST}` 引用它。`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 除上表四组外，还会检查本机地址占位符是否已解析，并在 `RUN_MODE != PROD` 时发 `RuntimeWarning`。
+全部配置项共 77 个键（含 `SELF_HOST`；74 项必用 + 3 项 EXEC 备用端点），键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`SELF_HOST` 由 `run.sh` 注入部署机 IP，`.env.example` 中 9 处本机地址以 `${SELF_HOST}` 引用它。`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 除上表四组外，还会检查本机地址占位符是否已解析，并在 `RUN_MODE != PROD` 时发 `RuntimeWarning`。
 
 **GraphState 键清单（34 个，`app/domain/state.py`）**：`initial_state()` 构造的初始状态为
 `history_id=None`、`file_id_list=None`、`user_id=None`、`create_time=None`、`session_id=None`、
@@ -271,7 +278,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 分层依赖方向：`api → workflow → services / agents / data_acquisition → infrastructure / domain → core`，
 下层不反向依赖上层。`AppContext` 是唯一的装配点：14 个业务服务、两类取数客户端、
 三个 LLM 主客户端（各可带一个备用客户端）、共享的 `LLMRateLimiter` / `ResponseCache` / `AgentGateway` / `ExecutorAgentRunner`、HTTP 客户端与 GBase 连接池在 `AppContext.__post_init__` 中集中构造，由 FastAPI `lifespan`
-创建并挂到 `app.state`，关闭时统一释放；Redis 使用 `app/infrastructure/redis_client.py` 的模块级共享实例，仅挂载到 `self.redis`。节点依赖由 `make_node(spec, ctx)`
+创建并挂到 `app.state`，关闭时统一释放；`RedisClient` / `MinioTools` / `NengkaiClient` / 共享 HTTP 连接池与 GBase 连接池同样全部在 `AppContext.__post_init__` 显式构造，不再有模块级全局单例。节点依赖由 `make_node(spec, ctx)`
 闭包注入，事件恒定写入 custom stream。`AppContext` 作为唯一装配根是例外：它从 `core` 反向引用各层实现（含 `infrastructure/llm`）来构造依赖，但自身不参与业务逻辑，运行时依赖方向仍是单向的。共享额度与缓存意味着切备用端点不会让配额翻倍，也不会重复缓存同一份结果。
 
 ### 大模型调用能力域
@@ -402,20 +409,22 @@ NodeSpec(
 
 ## 设计与实现说明
 
-部分客户端自建 `httpx.AsyncClient`；`infrastructure/http.py` 提供共享工厂，`vector_retrieval/client.py` 的 `RAGService` 经 `AppContext` 注入该客户端，`party_interfaces/zc.py` 的客户端由 `AppContext.aclose()` 统一释放。
+`infrastructure/http.py` 提供进程内唯一共享连接池、按上游分类的 `TimeoutPolicies` 超时表与显式关闭入口；RAG、关键词召回、规则 spec 查询、智策中枢、接口扩展说明、历史会话日志、doc2md 附件转换与能开客户端全部经 `AppContext` 注入该池，单个服务不再自建客户端、也不得越权关闭全局池。`RedisClient` / `MinioTools` / `GBasePool` 同样由 `AppContext` 显式构造并纳入 `aclose()`；GBase 池设 `pool_recycle` 主动回收老化连接，关键词表、知识 ID 映射与接口编码扩展说明各带进程内 TTL 缓存（只缓存成功结果）。
+
+主链路的并发与调用数口径：RAG 两路检索并发执行；关键词命中后的各 `get_ids` 查询以 `Semaphore(8)` 限流并发、按原顺序汇总，保证补回顺序不变；`qa_match` 由「唯一匹配判断 + 兜底择优投机并行」改为两阶段判定，仅当未唯一确定时才发起第二次 LLM，减少 unique 路径的白发调用；`FileTools.load_files` 用每请求独立暂存目录 + `Semaphore(4)` 并发处理附件，并设整批总超时。规则 spec 查询与上述三处 TTL 缓存均带失效兜底，上游一次故障不会被缓存成长期空数据。
 
 
 ## 验证
 
 ```bash
 python -m compileall -q app tests                 # 全量语法检查
-pytest -q                                        # 106 个纯逻辑单元测试
+pytest -q                                        # 200 个纯逻辑单元测试
 ruff check . --select F                          # 错误级静态检查
 ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
 ```
 
-判定标准：`pytest -q` 以 `106 passed` 结束；`ruff check` 以 `All checks passed!` 结束；
-`compileall` 静默且退出码为 0 即通过。这三项不依赖外部服务；`tests/test_llm_infrastructure.py` 用假 LLM 覆盖配额、缓存、熔断、备用端点、结构化校验与内容级重试，`tests/manual/` 下的脚本需在上游全部可达后手动执行。
+判定标准：`pytest -q` 以 `200 passed` 结束；`ruff check` 以 `All checks passed!` 结束；
+`compileall` 静默且退出码为 0 即通过。这三项不依赖外部服务；`tests/test_llm_infrastructure.py` 用假 LLM 覆盖配额、缓存、熔断、备用端点、结构化校验与内容级重试，`tests/test_resilience_refactor.py` 覆盖请求级任务回收、SSE 心跳、就绪探针、超时策略、限流最大等待、日志截断与治理状态清理，`tests/manual/` 下的脚本需在上游全部可达后手动执行。
 
 `tests/manual/` 脚本的执行命令与可判定成功信号（成功信号取自脚本 stdout 打印）：
 
@@ -434,7 +443,7 @@ ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
 把它的 Executor Agent 能力并入本进程，**对外契约冻结**：`/ask` / `/getSimilarQA` / `/health`
 的请求字段、SSE 事件类型集合（`messages` / `logs` / `answer_chunk` / `attachment_judge` /
 `redirection` / `formTable`）、`[DONE]` 结束标记、`X-Request-ID`、`current_node=multi_api`
-均未变化，前端零改动。
+均未变化，前端零改动。`/ready` 是另加的只读运维探针，不参与上述业务契约。
 
 替换只在 `is_multi_api=True` 分支生效：`qa_match` 或 `stuff_matched_qa` 依据
 `app/data_acquisition/vector_retrieval/metadata.py` 的「多接口」键置位；`info_query`

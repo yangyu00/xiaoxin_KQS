@@ -1,124 +1,156 @@
-"""关键词 / 知识 ID 查询：向量检索中间件的补充数据源。"""
-from typing import List, Optional
+"""关键词 / 知识 ID 查询：向量检索中间件的补充数据源。
+
+生产路径由 RetrievedAddService 注入共享 httpx 连接池；未注入时保留
+aiohttp 兼容路径（独立脚本 / 既有契约测试）。失败与空结果原因统一交调用方
+输出过程日志，不再在本层打业务日志。
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Any
 
 import aiohttp
+import httpx
 from loguru import logger
 
 from app.core.settings import settings
+from app.infrastructure.http import TimeoutPolicies
+
+# 关键词表 / 知识ID映射是低频变动数据；只缓存「成功且非空」的结果，
+# 避免把上游一次故障缓存成一整个 TTL 的空表。
+CACHE_TTL_SECONDS = 300.0
+CACHE_MAX_ENTRIES = 256
+_keywords_cache: tuple[float, list[str]] | None = None
+_ids_cache: dict[str, tuple[float, list[str]]] = {}
+_cache_lock = asyncio.Lock()
 
 
-def _note(reasons: Optional[List[str]], msg: str) -> None:
+def clear_cache() -> None:
+    """显式清空缓存（测试 / 运营刷新）。"""
+    global _keywords_cache
+    _keywords_cache = None
+    _ids_cache.clear()
+
+
+def _note(reasons: list[str] | None, msg: str, keyword: str | None = None) -> None:
     """把召回链路上的失败 / 空结果原因交给调用方统一输出过程日志。"""
     if reasons is not None:
         reasons.append(f"关键词召回：{msg}")
 
 
+async def _fetch_status_data(
+    url: str,
+    params: dict[str, Any] | None,
+    client: httpx.AsyncClient | None,
+) -> tuple[int, Any]:
+    """返回 (HTTP status, 解析后的 JSON)，屏蔽 httpx / aiohttp 两种传输层差异。"""
+    if client is not None:
+        response = await client.get(
+            url, params=params, timeout=TimeoutPolicies.KEYWORDS.timeout()
+        )
+        return response.status_code, response.json()
+
+    # 兼容路径：无注入时按原有 aiohttp 会话语义执行（保持可被 patch 的契约）
+    session = aiohttp.ClientSession()
+    try:
+        async with session.get(url, params=params) as response:
+            return response.status, await response.json()
+    finally:
+        await session.close()
+
+
 async def get_keywords(
-        session: Optional[aiohttp.ClientSession] = None,
-        reasons: Optional[List[str]] = None,
-) -> List[str]:
-    should_close_session = False
-    if session is None:
-        session = aiohttp.ClientSession()
-        should_close_session = True
+    client: httpx.AsyncClient | None = None,
+    *,
+    reasons: list[str] | None = None,
+) -> list[str]:
+    global _keywords_cache
+    cached = _keywords_cache
+    if cached and cached[0] > time.monotonic():
+        return cached[1]
 
     try:
-        async with session.get(settings.KEYWORDS_URL) as response:
-            if response.status == 200:
-                data = await response.json()
-
-                result_value = data.get("result", [])
-
-                if result_value is not None:
-                    if not result_value:
-                        _note(reasons, "关键词表接口返回空列表，未补充候选")
-                    return result_value
+        status, data = await _fetch_status_data(settings.KEYWORDS_URL, None, client)
+        if status == 200:
+            result_value = data.get("result", []) if isinstance(data, dict) else []
+            if result_value is not None:
+                values = result_value if isinstance(result_value, list) else []
+                if not values:
+                    _note(reasons, "关键词表接口返回空列表，未补充候选")
                 else:
-                    logger.warning(f"keywords 返回成功但 result 为空: {data}")
-                    _note(reasons, "关键词表接口 result 为空，未补充候选")
-                    return []
-            else:
-                logger.error(f"API 请求失败，状态码: {response.status}")
-                _note(reasons, f"获取关键词表 HTTP 非200（status={response.status}），未补充候选")
-                return []
-
-    except Exception as e:
-        logger.error(f"请求发生异常: {e}")
-        _note(reasons, f"获取关键词表异常（{type(e).__name__}: {e}），未补充候选")
+                    async with _cache_lock:
+                        _keywords_cache = (
+                            time.monotonic() + CACHE_TTL_SECONDS, list(values)
+                        )
+                return values
+            logger.warning("keywords 返回成功但 result 为空: {}", data)
+            _note(reasons, "关键词表接口 result 为空，未补充候选")
+            return []
+        logger.error("API 请求失败，状态码: {}", status)
+        _note(reasons, f"获取关键词表 HTTP 非200（status={status}），未补充候选")
         return []
-
-    finally:
-        if should_close_session:
-            await session.close()
+    except Exception as exc:  # noqa: BLE001 - 召回补回是可选增强，失败只降级
+        logger.error("请求发生异常: {}", exc)
+        _note(reasons, f"获取关键词表异常（{type(exc).__name__}: {exc}），未补充候选")
+        return []
 
 
 async def get_ids(
-        keyword: str,
-        session: Optional[aiohttp.ClientSession] = None,
-        reasons: Optional[List[str]] = None,
-) -> List[str]:
-    """
-    按 keyword 从 KNOWLEDGE_IDS_BY_KEYWORD_URL 获取 result 字段。
-
-    Args:
-        keyword (str): 查询键。
-        session (Optional[aiohttp.ClientSession]): 可选的 aiohttp 会话对象。
-            若未提供，函数将自动创建临时会话。
-        reasons (Optional[List[str]]): 可选的原因收集列表，供调用方输出过程日志。
-
-    Returns:
-        List[str]: 成功返回 result 字段的列表；失败返回 []。
-    """
-    params = {"keyword": keyword}
-
-    should_close_session = False
-    if session is None:
-        session = aiohttp.ClientSession()
-        should_close_session = True
+    keyword: str,
+    client: httpx.AsyncClient | None = None,
+    *,
+    reasons: list[str] | None = None,
+) -> list[str]:
+    """按 keyword 从 KNOWLEDGE_IDS_BY_KEYWORD_URL 获取 result 字段。"""
+    cached = _ids_cache.get(keyword)
+    if cached and cached[0] > time.monotonic():
+        return cached[1]
 
     try:
-        async with session.get(settings.KNOWLEDGE_IDS_BY_KEYWORD_URL, params=params) as response:
-            if response.status == 200:
-                data = await response.json()
-
-                result_value = data.get("result", {})
-
-                if result_value is not None:
-                    # 下游按 list 直接 extend；非列表结构（如空 dict）不能当 ID 用。
-                    if not isinstance(result_value, list):
-                        logger.warning(
-                            f"knowledge_ids_by_keyword 返回非列表结构: {type(result_value).__name__}"
-                        )
-                        _note(
-                            reasons,
-                            f"关键词「{keyword}」查知识ID返回非列表"
-                            f"（{type(result_value).__name__}），已忽略",
-                        )
-                        return []
-                    if not result_value:
-                        _note(reasons, f"关键词「{keyword}」未查到知识ID")
-                    return result_value
-                else:
-                    logger.warning(f"knowledge_ids_by_keyword 返回成功但 result 为空: {data}")
-                    _note(reasons, f"关键词「{keyword}」查知识ID result 为空，未补充候选")
-                    return []
-            else:
-                logger.error(f"API 请求失败，状态码: {response.status}")
-                _note(
-                    reasons,
-                    f"关键词「{keyword}」查知识ID HTTP 非200"
-                    f"（status={response.status}），未补充候选",
+        status, data = await _fetch_status_data(
+            settings.KNOWLEDGE_IDS_BY_KEYWORD_URL,
+            {"keyword": keyword},
+            client,
+        )
+        if status != 200:
+            logger.error("API 请求失败，状态码: {}", status)
+            _note(
+                reasons,
+                f"关键词「{keyword}」查知识ID HTTP 非200"
+                f"（status={status}），未补充候选",
+            )
+            return []
+        result_value = data.get("result", {}) if isinstance(data, dict) else {}
+        if result_value is None:
+            logger.warning("knowledge_ids_by_keyword 返回成功但 result 为空: {}", data)
+            _note(reasons, f"关键词「{keyword}」查知识ID result 为空，未补充候选")
+            return []
+        if not isinstance(result_value, list):
+            logger.warning(
+                "knowledge_ids_by_keyword 返回非列表结构: {}",
+                type(result_value).__name__,
+            )
+            _note(
+                reasons,
+                f"关键词「{keyword}」查知识ID返回非列表"
+                f"（{type(result_value).__name__}），已忽略",
+            )
+            return []
+        if not result_value:
+            _note(reasons, f"关键词「{keyword}」未查到知识ID")
+        else:
+            async with _cache_lock:
+                if len(_ids_cache) >= CACHE_MAX_ENTRIES:
+                    _ids_cache.pop(next(iter(_ids_cache)))
+                _ids_cache[keyword] = (
+                    time.monotonic() + CACHE_TTL_SECONDS, list(result_value)
                 )
-                return []
-
-    except Exception as e:
-        logger.error(f"请求发生异常: {e}")
+        return result_value
+    except Exception as exc:  # noqa: BLE001
+        logger.error("请求发生异常: {}", exc)
         _note(
             reasons,
-            f"关键词「{keyword}」查知识ID异常（{type(e).__name__}: {e}），未补充候选",
+            f"关键词「{keyword}」查知识ID异常（{type(exc).__name__}: {exc}），未补充候选",
         )
         return []
-
-    finally:
-        if should_close_session:
-            await session.close()

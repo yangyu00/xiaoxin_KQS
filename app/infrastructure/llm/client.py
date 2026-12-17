@@ -27,6 +27,7 @@ from langchain_openai import ChatOpenAI
 from loguru import logger
 from pydantic import BaseModel
 
+from app.core.log_context import clip_log_context
 from app.core.tracing import request_id
 from app.infrastructure.llm.cache import ResponseCache, make_cache_key
 from app.infrastructure.llm.circuit_breaker import CircuitBreaker
@@ -181,14 +182,14 @@ class LLMService:
         lines = [
             f"{self._header(call_type, attempt, duration_ms)} | 原因={reason}",
             "---- system_prompt ----",
-            str(system_prompt),
+            clip_log_context(system_prompt),
             "---- user_input ----",
-            str(user_input),
+            clip_log_context(user_input),
         ]
         if raw_content is not None:
-            lines += ["---- 原始返回 ----", str(raw_content)]
+            lines += ["---- 原始返回 ----", clip_log_context(raw_content)]
         if partial_content is not None:
-            lines += ["---- 已生成内容 ----", str(partial_content)]
+            lines += ["---- 已生成内容 ----", clip_log_context(partial_content)]
         if exc is not None:
             lines.append(f"---- 异常 ----\n{type(exc).__name__}: {exc}")
         message = "\n".join(lines)

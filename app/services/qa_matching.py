@@ -1,4 +1,3 @@
-import asyncio
 from typing import List, Dict, Any, Tuple, Optional
 from pydantic import BaseModel
 from app.resources.general_knowledge import GK
@@ -173,9 +172,6 @@ $common_knowledge_block
         system_prompt = system_prompt_template.substitute(
             common_knowledge_block=common_knowledge_block
         )
-        # 兜底择优只依赖 candidate_qa / retrieved_qa，与「唯一匹配」判断无数据依赖，
-        # 两者投机并行：判为 unique 时取消并丢弃兜底结果，ambiguous 时直接复用。
-        # 代价：unique 路径会多发一次 LLM 请求（cancel 不保证服务端未收到）。
         valid_candidates = []
         for item in candidate_qa:
             idx = item.get("candidate_index")
@@ -185,38 +181,14 @@ $common_knowledge_block
             if 0 <= idx0 < len(retrieved_qa):
                 valid_candidates.append((idx, retrieved_qa[idx0]))
 
-        unique_task = asyncio.create_task(
-            self.llm_client.invoke_json(
-                system_prompt=system_prompt,
-                user_input=context,
-                fallback={"decision": "ambiguous"}
-            )
+        # 两阶段判定：先做「唯一匹配」，只有未唯一确定时才发起择优调用。
+        # 改造前两者投机并行，unique 路径会白付一次 LLM 请求（取消也不保证
+        # 服务端未收到）；现在 unique 路径的调用数与延迟都降下来了。
+        llm_result = await self.llm_client.invoke_json(
+            system_prompt=system_prompt,
+            user_input=context,
+            fallback={"decision": "ambiguous"}
         )
-        best_task = (
-            asyncio.create_task(
-                self._select_best_match_from_candidates(
-                    original_question=original_question,
-                    cleaned_question=cleaned_question,
-                    minimal_question=minimal_question,
-                    valid_candidates=valid_candidates
-                )
-            )
-            if valid_candidates else None
-        )
-
-        async def _discard_best() -> None:
-            """取消/回收投机任务，避免悬挂协程与未检索异常。"""
-            if best_task is None:
-                return
-            if not best_task.done():
-                best_task.cancel()
-            await asyncio.gather(best_task, return_exceptions=True)
-
-        try:
-            llm_result = await unique_task
-        except BaseException:
-            await _discard_best()
-            raise
 
         matched_qa_list = []
         needs_info_query = False
@@ -247,13 +219,15 @@ $common_knowledge_block
         if llm_result.get("decision") == "unique":
             commit(llm_result.get("matched_index"))
 
-        # === 处理 ambiguous 或 unique 失败的情况 ===
-        if not matched_qa_list and best_task is not None:
-            # 两个 LLM 已并行执行完毕，这里直接取结果，不再额外等待
-            selected_idx = await best_task
+        # === ambiguous / unique 索引非法时，才发起第二次 LLM 择优 ===
+        if not matched_qa_list and valid_candidates:
+            selected_idx = await self._select_best_match_from_candidates(
+                original_question=original_question,
+                cleaned_question=cleaned_question,
+                minimal_question=minimal_question,
+                valid_candidates=valid_candidates,
+            )
             commit(selected_idx)
-        elif best_task is not None:
-            await _discard_best()
 
         return {
             "matched_qa": matched_qa_list,

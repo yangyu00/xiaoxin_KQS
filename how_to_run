@@ -25,7 +25,8 @@ docker容器启动命令：docker run -dit --name xiaoxin_kqs -p 23333:23333 --u
 对外接口：
 POST /ask          流式问答（SSE，逐节点推送），请求体 QuestionRequest
 POST /getSimilarQA 相似问题检索，请求体 SearchRequest，返回 SearchResponseData
-GET  /health       返回 {"status":"healthy","service":"knowledge-qa-system"}
+GET  /health       返回 {"status":"healthy","service":"knowledge-qa-system"}（存活）
+GET  /ready        就绪探针：GBase / Redis 短超时探活 + 治理状态，异常返回 503
 调用示例：curl -N -X POST http://127.0.0.1:23333/ask -H 'Content-Type: application/json' -d '{"question":"怎么重置密码"}'
           curl -s -X POST http://127.0.0.1:23333/getSimilarQA -H 'Content-Type: application/json' -d '{"query":"密码重置"}'
 请求字段：question（必填）、userId（别名，内部 user_id）、history_id、file_id_list、
@@ -35,7 +36,7 @@ GET  /health       返回 {"status":"healthy","service":"knowledge-qa-system"}
 入口文件职责：
 app/main.py：FastAPI 应用入口，lifespan 内校验配置、建连接池、装配 workflow；
              uvicorn app.main:app --host 0.0.0.0 --port 23333 启动。
-app/api/routes.py：/ask、/getSimilarQA、/health 三个端点。
+app/api/routes.py：/ask、/getSimilarQA、/health、/ready 四个端点。
 app/core/settings.py：唯一配置读取点，读 /app/.env（load_dotenv override=False）。
 app/infrastructure/llm/：独立的大模型调用模块（client / config / errors / ratelimit /
              cache / circuit_breaker / structured）。
@@ -44,7 +45,7 @@ run.sh：本文配套的一键脚本，封装 build / run / health / logs / stop
         固定加 --user、--security-opt seccomp=unconfined，并挂载整个项目到 /app。
 how_to_run：本文件。
 DOCKER.md：镜像归档格式、离线 tar 与 Dockerfile 产物差异、自行构建命令、运行期约定。
-.env / .env.example：运行时配置（76 个键，含 SELF_HOST）与字段模板；.env 不进镜像，随整个项目挂载。
+.env / .env.example：运行时配置（77 个键，含 SELF_HOST）与字段模板；.env 不进镜像，随整个项目挂载。
           本机地址统一写 ${SELF_HOST}，由 run.sh 自动探测部署机 IP 注入，换服务器零改动。
 tests/：96 项单元测试（pytest -q）；tests/manual/ 下另有连通性 smoke 脚本。
 说明：范本项目里的 app.py（每天定时）、app_batch.py（指定时间段批量）、

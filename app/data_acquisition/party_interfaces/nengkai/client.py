@@ -5,8 +5,8 @@
 - 凭据与地址全部来自 app/core/settings.py，不再硬编码；
 - token 按 client_id 缓存、两类业务对称重试 MAX_ATTEMPTS 次。
 
-AppContext 在 lifespan 里通过 set_shared_client 装配一次，薄适配函数经
-get_shared_client 取用，NKClient / info_query / answer_generation 均不改。
+AppContext 在 lifespan 里构造一份并显式注入 NKClient / 薄适配函数，
+不再使用模块级全局单例，配置与生命周期都收敛到 AppContext。
 """
 from __future__ import annotations
 
@@ -26,21 +26,6 @@ MAX_ATTEMPTS = 3
 BALANCE_API = ("/openapi/httpService/UserService", "qryAccBalance")
 BAOYUEFEI_API = ("/openapi/AccountService", "BLARQryBillCallInfo")
 TOKEN_FALLBACK_TTL = 600.0
-
-_shared_client: NengkaiClient | None = None
-
-
-def set_shared_client(client: NengkaiClient) -> None:
-    """由 AppContext 在启动时装配，进程内唯一。"""
-    global _shared_client
-    _shared_client = client
-
-
-def get_shared_client() -> NengkaiClient:
-    if _shared_client is None:
-        raise RuntimeError("能开客户端未初始化，请检查 AppContext.startup()")
-    return _shared_client
-
 
 @dataclass(frozen=True)
 class Endpoint:

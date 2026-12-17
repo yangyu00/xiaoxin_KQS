@@ -19,7 +19,7 @@ _LOG_FORMAT = (
 )
 
 
-def configure_logging(*, log_to_file: bool = True) -> None:
+def configure_logging(*, log_to_file: bool = True, file_level: str = "INFO") -> None:
     logger.remove()
     # patcher 对每条记录生效，包括第三方库通过 loguru 打出的日志
     logger.configure(
@@ -31,7 +31,9 @@ def configure_logging(*, log_to_file: bool = True) -> None:
             "logs/app.log",
             rotation="500 MB",
             retention="10 days",
-            level="DEBUG",
+            # 失败上下文日志很长，DEBUG 全量落盘在故障期会放大磁盘 IO；
+            # 需要完整调试信息时由部署方显式开启 file_level="DEBUG"。
+            level=file_level,
             enqueue=True,
             encoding="utf-8",
             format=_LOG_FORMAT,

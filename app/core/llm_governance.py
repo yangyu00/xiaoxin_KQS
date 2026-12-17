@@ -17,9 +17,13 @@ from uuid import UUID
 
 from loguru import logger
 
+from app.core.log_context import clip_log_context
 from app.core.tracing import request_id
 from app.infrastructure.llm.circuit_breaker import CircuitBreaker
 from app.infrastructure.llm.ratelimit import LLMRateLimiter
+
+# 回调未成对（取消 / 重试 / 流式中断）时条目的最长存活时间
+ENTRY_TTL_SECONDS = 120.0
 
 try:  # pragma: no cover - 生产环境必然走这一支
     from langchain_core.callbacks import AsyncCallbackHandler as _BaseCallbackHandler
@@ -82,6 +86,28 @@ class GovernanceCallbackHandler(_BaseCallbackHandler):
     def _key(self, run_id: Any) -> UUID:
         return run_id if isinstance(run_id, UUID) else UUID(str(run_id))
 
+    def _cleanup(self, key: UUID) -> None:
+        """无条件移除 run_id 对应的全部临时条目。"""
+        self._precharged.pop(key, None)
+        self._started.pop(key, None)
+        self._prompts.pop(key, None)
+
+    def prune(self) -> int:
+        """回收超期未成对回调的条目，返回清理数量；由 on_llm_start 顺带执行。"""
+        now = time.monotonic()
+        stale = [k for k, started in self._started.items() if now - started > ENTRY_TTL_SECONDS]
+        for key in stale:
+            self._cleanup(key)
+        return len(stale)
+
+    def stats(self) -> dict[str, int]:
+        """供 /ready 与监控打点暴露进程级治理状态。"""
+        return {
+            "precharged": len(self._precharged),
+            "started": len(self._started),
+            "prompts": len(self._prompts),
+        }
+
     async def on_llm_start(
         self,
         serialized: dict[str, Any],
@@ -91,40 +117,48 @@ class GovernanceCallbackHandler(_BaseCallbackHandler):
         **kwargs: Any,
     ) -> None:
         key = self._key(run_id)
-        self._started[key] = time.perf_counter()
+        self.prune()
+        # perf_counter 与 monotonic 同源单调时钟，prune 的 TTL 判定可直接复用
+        self._started[key] = time.monotonic()
         self._prompts[key] = list(prompts)
         self.breaker.check()
         self._precharged[key] = await self.limiter.acquire(estimate_tokens(prompts))
 
     async def on_llm_end(self, response: Any, *, run_id: Any, **kwargs: Any) -> None:
         key = self._key(run_id)
-        usage = usage_of(response)
-        precharged = self._precharged.pop(key, 0)
-        await self.limiter.release(precharged, usage["total"] if usage else None)
-        self.breaker.record_success()
-        tokens = (
-            f"输入={usage['input']} 输出={usage['output']} 合计={usage['total']}"
-            if usage else "不可用（端点未返回 usage）"
-        )
-        duration_ms = (time.perf_counter() - self._started.pop(key, time.perf_counter())) * 1000
-        self._prompts.pop(key, None)
-        logger.info(
-            "LLM 调用成功 | 类型=agent | 模型={} | 端点={} | 请求ID={} | "
-            "耗时={:.0f}ms | tokens={}",
-            self.model, self.endpoint, request_id(), duration_ms, tokens,
-        )
+        try:
+            usage = usage_of(response)
+            precharged = self._precharged.pop(key, 0)
+            await self.limiter.release(precharged, usage["total"] if usage else None)
+            self.breaker.record_success()
+            tokens = (
+                f"输入={usage['input']} 输出={usage['output']} 合计={usage['total']}"
+                if usage else "不可用（端点未返回 usage）"
+            )
+            duration_ms = (time.monotonic() - self._started.get(key, time.monotonic())) * 1000
+            logger.info(
+                "LLM 调用成功 | 类型=agent | 模型={} | 端点={} | 请求ID={} | "
+                "耗时={:.0f}ms | tokens={}",
+                self.model, self.endpoint, request_id(), duration_ms, tokens,
+            )
+        finally:
+            # 结算链路自身抛错也不能留下悬挂条目
+            self._cleanup(key)
 
     async def on_llm_error(self, error: BaseException, *, run_id: Any, **kwargs: Any) -> None:
         key = self._key(run_id)
-        precharged = self._precharged.pop(key, 0)
-        await self.limiter.release(precharged, None)
-        self.breaker.record_failure()
-        prompts = self._prompts.pop(key, [])
-        self._started.pop(key, None)
-        # 与 LLMService._log_failure 同格式：不含 api_key，含完整输入上下文
-        logger.opt(exception=error).error(
-            "LLM 调用 | 类型=agent | 模型={} | 端点={} | 请求ID={} | 原因=模型调用异常\n"
-            "---- prompts ----\n{}\n---- 异常 ----\n{}: {}",
-            self.model, self.endpoint, request_id(), "\n".join(prompts),
-            type(error).__name__, error,
-        )
+        try:
+            precharged = self._precharged.pop(key, 0)
+            await self.limiter.release(precharged, None)
+            self.breaker.record_failure()
+            prompts = self._prompts.get(key, [])
+            # 与 LLMService._log_failure 同格式：不含 api_key，带截断后的输入上下文
+            logger.opt(exception=error).error(
+                "LLM 调用 | 类型=agent | 模型={} | 端点={} | 请求ID={} | 原因=模型调用异常\n"
+                "---- prompts ----\n{}\n---- 异常 ----\n{}: {}",
+                self.model, self.endpoint, request_id(),
+                clip_log_context("\n".join(prompts)),
+                type(error).__name__, error,
+            )
+        finally:
+            self._cleanup(key)

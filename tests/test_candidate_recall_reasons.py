@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 import app.data_acquisition.vector_retrieval.retrieved_add as ra_mod
 import app.data_acquisition.vector_retrieval.keywords_client as kc_mod
-import app.services.candidate_selection as cs_mod
 import app.services.get_similar_qa as gs_mod
 import app.workflow.handlers as handlers
 from app.data_acquisition.vector_retrieval.retrieved_add import RetrievedAddService
