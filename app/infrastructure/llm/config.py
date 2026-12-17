@@ -1,7 +1,7 @@
 """LLM 调用参数（非凭据）。
 
 与 ``LLMSettings`` 分离：后者是端点身份（model / api_key / base_url / temperature），
-本对象是调用策略，两类模型共用一份，由 ``AppContext`` 从 ``Settings.LLM_CALL`` 装配。
+本对象是调用策略，三类模型共用一份，由 ``AppContext`` 从 ``Settings.LLM_CALL`` 装配。
 """
 from __future__ import annotations
 

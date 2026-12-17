@@ -160,11 +160,16 @@ SELECT subsid FROM subscriber WHERE servnumber=%s AND active='1'
 
 ---
 
-## 四、多接口出口（消费方，非甲方接口本体）
+## 四、多接口分支（消费方，非甲方接口本体）
 
-`app/services/multi_api.py` 的 `MultiAPIService.generate_answer` 接收 B 侧产出的参数字典，payload 为：
-`access_key` / `session_id` / `region_num` / `user_query` / `additional_info` / `zc_query_parameter` / `nk_query_parameter`。
-它以 SSE 流式读取外部多接口服务，转发 `answer_chunk` / `formTable`，并把上游 `tool_monitor` / `redirection` 数据转成 `logs` 事件发射；上游 `redirection` 数据里的 `agent_name` 归一化到 `{"账单", "流量", "家庭宽带", "余额溯源"}` 之一后置 `needs_redirection`。该文件不属于两类取数实现，保留在 `app/services/`。
+原 `app/services/multi_api.py` 的 HTTP 边界已删除。融合后 `multi_api` 节点直接跑
+`app/agents/runner.py::ExecutorAgentRunner`，工具经 `app/agents/gateway.py` 复用 B 侧
+产出的 `zc_query_parameter` / `nk_query_parameter` 与既有 `RAGService` / `ZCClient` /
+`NKClient`。`app/agents/event_adapter.py` 把 agent 事件翻成冻结的 `/ask` 事件口径：
+`messages` / `warning` / `error` → `answer_chunk`，`tool_monitor` / `redirection` → `logs`，
+`formTable` 直发；`redirection` 里的 `agent_name` 归一化到
+`{"账单", "流量", "家庭宽带", "余额溯源"}` 之一后置 `needs_redirection`。
+`info_query.py` 遇 `接口-多接口` 仍短路为 `"多接口类型"`、不实调接口，避免重复取数。
 
 ---
 
@@ -174,4 +179,4 @@ SELECT subsid FROM subscriber WHERE servnumber=%s AND active='1'
 
 - 改 zc 入参：只动 `parameters.py`（提取 / 组装）与 `zc.py`（`businessInfo` 全量下发），不在 `info_query.py` 里按 apiCode 写入参白名单。
 - 改 nk 业务：只动 `nengkai/` 对应文件与 `nk.py` 分派，并把入参 / 处理逻辑登记到本 README。
-- 两类取数模块共享 `app/core/settings.py` 中声明的端点配置与 `app/infrastructure/redis_client.py` 的缓存实例；能开各业务的 OpenAPI 地址与凭据内嵌在 `nengkai/` 实现中，维护时按现状登记。上述内嵌地址与凭据属外部依赖：获取渠道 / 责任人：待部署方填写（仓库不提供取值）；缺失行为：该业务请求无法到达上游，`InfoQueryService._safe_query` 把异常转成「查询失败: ...」/「执行异常: ...」文本回填 `ref_info`（推断）。不要在模块内新写 `os.getenv` 或自建 Redis 客户端。
+- 两类取数模块共享 `app/core/settings.py` 中声明的端点配置与 `app/infrastructure/redis_client.py` 的缓存实例；能开各业务的 OpenAPI 地址与凭据由 `nengkai/client.py` 从 `Settings` 读取（不再内嵌），由 `AppContext` 装配共享 `httpx` 客户端。上述地址与凭据属外部依赖：获取渠道 / 责任人：待部署方填写（仓库不提供取值）；缺失行为：该业务请求无法到达上游，`InfoQueryService._safe_query` 把异常转成「查询失败: ...」/「执行异常: ...」文本回填 `ref_info`（推断）。不要在模块内新写 `os.getenv` 或自建 Redis 客户端。

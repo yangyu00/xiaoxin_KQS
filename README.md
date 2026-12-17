@@ -12,7 +12,7 @@
 
 大模型调用统一收敛在 `app/infrastructure/llm/`：传输层重试与超时、内容级重试、全局 RPM/TPM 配额、响应缓存与并发幂等、熔断与备用端点、结构化输出校验、token 计量；所有 loguru 日志与节点事件通过 `contextvars` 串联同一个 `request_id`，并由 `X-Request-ID` 响应头回写。
 
-运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 62 个键（含 SELF_HOST）；`Settings.validate()` 校验 INT/ANS LLM、MinIO、GBase 三组必填项，并检查 `.env` 中 `${SELF_HOST}` 占位符是否已解析，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
+运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 76 个键（含 SELF_HOST，其中 73 项为必用键、3 项为可选 EXEC 备用端点）；`Settings.validate()` 校验 INT/ANS/EXEC LLM、MinIO、GBase 四组必填项，并检查 `.env` 中 `${SELF_HOST}` 占位符是否已解析，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
 
 时间口径依赖容器本地时区：`app/data_acquisition/party_interfaces/parameters.py` 的 `parse_time_range` / `compute_cycle` 与 `app/services/answer_generation.py` 使用无时区信息的 `datetime.now()`；`Dockerfile` 固定 `TZ=Asia/Shanghai`，`settings.py` 未提供 `TZ` 应用配置项，部署时需确认该时区与业务口径一致。
 
@@ -38,7 +38,7 @@ xiaoxin_kqs/
 │   └── manual/                  # 需外部服务的手动连通性 / 冒烟脚本
 ├── pyproject.toml
 ├── Dockerfile                   # 单阶段容器构建（不含 compose 编排）
-├── .env                         # 随包交付的配置，共 62 个键（含 SELF_HOST）
+├── .env                         # 随包交付的配置，共 76 个键（含 SELF_HOST）
 └── .env.example                 # 字段模板，用于换环境时对照
 ```
 
@@ -65,7 +65,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 23333
 
 服务为单进程 FastAPI 应用，由 `uvicorn app.main:app` 启动。`lifespan` 内依次执行
 `Settings.validate()` 与 `AppContext.startup()`：前者校验必填配置，后者建立 GBase
-连接池并按 `WARMUP_ON_STARTUP` 调用两个 LLM 客户端各一次。启动期仅访问 GBase（`GBASE_HOST` / `GBASE_PORT`）与两个 LLM 端点（`INT_LLM_BASE_URL` / `ANS_LLM_BASE_URL`）；
+连接池并按 `WARMUP_ON_STARTUP` 并发调用三个 LLM 客户端各一次。启动期仅访问 GBase（`GBASE_HOST` / `GBASE_PORT`）与三个 LLM 端点（`INT_LLM_BASE_URL` / `ANS_LLM_BASE_URL` / `EXEC_LLM_BASE_URL`）；
 Redis（`REDIS_HOST` / `REDIS_PORT`）、MinIO、`RAG_SERVICE_URL` 等其余外部端点在请求期按需访问，
 `AppContext.startup()` 不探测其可达性。配置缺项时 `validate()` 以 `RuntimeError` 阻断启动；
 GBase 建连或 LLM 预热失败会抛出异常，同样使启动失败。启动成功的判定信号：`GET /health` 返回
@@ -109,10 +109,11 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 
 ### 为什么需要它
 
-本机上游地址（Redis / MinIO / RAG / multi_api / xxa / doc2md 所在宿主机）由 `.env` 中
-10 处 `${SELF_HOST}` 引用（`REDIS_HOST`、`MINIO_HOST`、`RAG_SERVICE_URL`、
-`QUERY_KNOWLEDGE_BY_IDS_URL`、`MULTIAPI_SERVICE_URL`、`API_CODE_EXTEND_URL`、
+本机上游地址（Redis / MinIO / RAG / xxa / doc2md 所在宿主机）由 `.env.example` 中
+9 处 `${SELF_HOST}` 引用（`REDIS_HOST`、`MINIO_HOST`、`RAG_SERVICE_URL`、
+`QUERY_KNOWLEDGE_BY_IDS_URL`、`API_CODE_EXTEND_URL`、
 `HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`、`DOC2MD_URL`），
+原第 10 处 `MULTIAPI_SERVICE_URL` 随独立服务融合下线已删除；
 由 `run.sh` 注入部署机 IP。应用跑在 Docker bridge 容器里，容器内 `localhost` 指向容器自身，
 连不到宿主机服务，不能写成 `127.0.0.1`。
 
@@ -121,7 +122,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 
 ### 做法
 
-1. `.env` 以唯一开关 `SELF_HOST=` 提供部署机地址，10 处本机地址写为 `${SELF_HOST}`，
+1. `.env` 以唯一开关 `SELF_HOST=` 提供部署机地址，本机地址写为 `${SELF_HOST}`，
    配置文件不含本机 IP。
 2. `run.sh` 启动时自动探测部署机 IP 并以 `-e SELF_HOST=<ip>` 注入容器。探测顺序：
    显式 `SELF_HOST=<IP>` > `.env` 里填的值 > `ip -4 route get 1.1.1.1` 的 src >
@@ -167,7 +168,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
   `include_999`（默认 `True`）、`session_id`。响应为 `text/event-stream`，每条事件一行
   `data: {json}`；事件 `type` 包括 `messages`、`logs`、`answer_chunk`、`attachment_judge`、
   `redirection`、`formTable`，流以 `data: [DONE]` 结束。
-- `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output` / `request_id`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` / `request_id` 及 `NodeSpec.emit` 声明的状态字段（由 `app/workflow/tracking.py` 的 `make_node` 发射）；`app/services/multi_api.py` 另把上游 `tool_monitor` / `redirection` 数据转成 `logs` 事件（含 `type` / `current_node` / `content`）发射；`answer_chunk` 含 `type` / `current_node` / `content` / `request_id`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
+- `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output` / `request_id`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` / `request_id` 及 `NodeSpec.emit` 声明的状态字段（由 `app/workflow/tracking.py` 的 `make_node` 发射）；`app/agents/event_adapter.py` 是 `multi_api` 分支的唯一事件翻译点，把 agent 的 `tool_monitor` / `redirection` / `warning` / `error` 转成冻结的 `logs` / `answer_chunk` 事件（含 `type` / `current_node` / `content`）发射；`answer_chunk` 含 `type` / `current_node` / `content` / `request_id`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
 - 事件发射口径：`make_node` 恒定通过 `get_stream_writer()` 把 `messages` / `logs` 事件写入 LangGraph custom stream，不区分运行模式；`/ask` 与 `/getSimilarQA` 均固定以 `stream_mode="custom"` 消费。节点异常仍由 `logger` 记录业务日志。`messages` / `logs` / `answer_chunk` 事件均带 `request_id`，与响应头 `X-Request-ID`、所有 loguru 日志（patcher 自动注入）使用同一个值。
 - LLM 调用口径：客户端独立在 `app/infrastructure/llm/`（`LLMService`），业务层只调 `invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法。正常返回不向 custom stream 推送「大模型输入 / 输出」调试信息；成功调用记录一次「模型 / 端点 / 请求ID / 尝试次数 / 耗时 / token 用量」日志，调用异常、JSON 不可解析、结构校验失败、文本响应为空或流式生成中断时，把 `system_prompt`、`user_input`、原始返回、已生成内容、模型与端点、异常堆栈写入错误日志（不记录 api_key）。
   - **传输层**：按 `LLM_MAX_RETRIES` 指数退避 + 抖动重试，仅对连接失败 / 超时 / 429 / 5xx 生效，4xx 与未分类异常不重试；SDK 自带重试显式关闭，避免叠加放大。整体超时与流式单 chunk 读超时均可配置。
@@ -194,7 +195,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 
 | 键组 | 检查内容 | 缺失行为 |
 | --- | --- | --- |
-| `INT_LLM_*` / `ANS_LLM_*` | `BASE_URL` / `API_KEY` / `MODEL_NAME` 三者非空 | 阻断启动 |
+| `INT_LLM_*` / `ANS_LLM_*` / `EXEC_LLM_*` | `BASE_URL` / `API_KEY` / `MODEL_NAME` 三者非空 | 阻断启动 |
 | `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` | 两者非空 | 阻断启动 |
 | `GBASE_USER` / `GBASE_PASSWORD` | 两者非空 | 阻断启动 |
 
@@ -207,19 +208,19 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | --- | --- | --- |
 | 服务运行 | `API_HOST`(0.0.0.0)、`API_PORT`(23333)、`WARMUP_ON_STARTUP`(true) | 使用代码内默认值，不阻断启动 |
 | 意图 / 答案 LLM | `INT_LLM_TEMPERATURE`(0.1)、`ANS_LLM_TEMPERATURE`(0.1)；两组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 默认空串 | 两组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 由 `validate()` 检查，缺一即阻断启动；温度项使用默认值 |
-| 大模型调用策略（传输层） | `LLM_TIMEOUT`(60)、`LLM_STREAM_READ_TIMEOUT`(60)、`LLM_MAX_RETRIES`(2)、`LLM_RETRY_BACKOFF_BASE`(0.5)、`LLM_RETRY_BACKOFF_MAX`(8)、`LLM_RETRY_JITTER`(0.25)、`LLM_MAX_TOKENS`(0 = 不下发) | 使用代码内默认值，不阻断启动；INT / ANS 两类模型共用一份 `LLM_CALL` 策略 |
+| 大模型调用策略（传输层） | `LLM_TIMEOUT`(60)、`LLM_STREAM_READ_TIMEOUT`(60)、`LLM_MAX_RETRIES`(2)、`LLM_RETRY_BACKOFF_BASE`(0.5)、`LLM_RETRY_BACKOFF_MAX`(8)、`LLM_RETRY_JITTER`(0.25)、`LLM_MAX_TOKENS`(0 = 不下发) | 使用代码内默认值，不阻断启动；INT / ANS / EXEC 三类模型共用一份 `LLM_CALL` 策略 |
 | 全局配额 | `LLM_RPM`(0 = 不限)、`LLM_TPM`(0 = 不限) | 进程级共享令牌桶；主 / 备用端点共用，按真实 usage 结算 |
 | 响应缓存 | `LLM_CACHE_ENABLED`(true)、`LLM_CACHE_TTL`(300 秒)、`LLM_CACHE_MAX_ENTRIES`(512) | 非流式调用复用结果；并发相同 prompt 始终做 singleflight 去重；流式不缓存 |
 | 内容级重试 | `LLM_CONTENT_RETRIES`(1) | JSON 不可解析 / 空文本 / 结构校验失败后的二次调用次数，0 关闭 |
 | 熔断 | `LLM_CB_FAILURE_THRESHOLD`(5)、`LLM_CB_RECOVERY_TIMEOUT`(30 秒)、`LLM_CB_HALF_OPEN_MAX`(1) | 统计整次逻辑调用的成败；打开后切备用端点或快速失败 |
-| 备用端点（可选） | `INT_LLM_FALLBACK_BASE_URL` / `_API_KEY` / `_MODEL_NAME`、`ANS_LLM_FALLBACK_BASE_URL` / `_API_KEY` / `_MODEL_NAME`（默认空串） | 三项齐全才启用熔断切换；配置不全只打 warning，不阻断启动 |
+| 备用端点（可选） | `INT_LLM_FALLBACK_BASE_URL` / `_API_KEY` / `_MODEL_NAME`、`ANS_LLM_FALLBACK_BASE_URL` / `_API_KEY` / `_MODEL_NAME`、`EXEC_LLM_FALLBACK_BASE_URL` / `_API_KEY` / `_MODEL_NAME`（默认空串） | 三项齐全才启用熔断切换；配置不全只打 warning，不阻断启动 |
 | 结构化输出 | `LLM_STRUCTURED_PROMPT_HINT`(true) | 是否把 JSON Schema 作为输出约束注入 system prompt；关闭后本地校验仍生效 |
 | Redis | `REDIS_HOST`(localhost)、`REDIS_PORT`(6379)、`REDIS_DB`(0)、`REDIS_PASSWORD`(空串转 `None`)、`REDIS_MAX_CONNECTIONS`(10)、`REDIS_DEFAULT_EXPIRE`(1800) | 使用代码内默认值，不阻断启动 |
 | MinIO | `MINIO_HOST`(localhost)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false)；`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` 默认空串 | 密钥两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera)；`GBASE_USER` / `GBASE_PASSWORD` 默认空串 | 用户 / 密码两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
-| 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`MULTIAPI_SERVICE_URL`、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`（逐键默认值：`RAG_SERVICE_URL` / `QUERY_KNOWLEDGE_BY_IDS_URL` 为 `http://localhost:8001`，`ZC_USER_INFO_API_URL` 为 `http://localhost:8002`，`MULTIAPI_SERVICE_URL` / `API_CODE_EXTEND_URL` / `HISTORY_LOG_URL` / `KEYWORDS_URL` / `KNOWLEDGE_IDS_BY_KEYWORD_URL` 为 `http://localhost:8005`，`DOC2MD_URL` 为 `http://localhost:23345/api/v1/convert`）、`INFO_QUERY_TIMEOUT`(300)、`DOC2MD_URL`(http://localhost:23345/api/v1/convert)、`DOC2MD_TIMEOUT`(360) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供 |
+| 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`ZHICE_STAFF_NO`(00000000)、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`、`NK_BALANCE_*` / `NK_BAOYUEFEI_*`（逐键默认值：`RAG_SERVICE_URL` / `QUERY_KNOWLEDGE_BY_IDS_URL` 为 `http://localhost:8001`，`ZC_USER_INFO_API_URL` 为 `http://localhost:8002`，`API_CODE_EXTEND_URL` / `HISTORY_LOG_URL` / `KEYWORDS_URL` / `KNOWLEDGE_IDS_BY_KEYWORD_URL` 为 `http://localhost:8005`，`DOC2MD_URL` 为 `http://localhost:23345/api/v1/convert`）、`INFO_QUERY_TIMEOUT`(300)、`DOC2MD_URL`、`DOC2MD_TIMEOUT`(360) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供；`NK_*` 与 `EXEC_LLM_BASE_URL` 属外部固定上游，不写 `${SELF_HOST}` |
 上述上游地址与凭据属外部依赖，由部署环境提供；本文档不列取值。
-全部配置项共 62 个键（含 `SELF_HOST`），键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`SELF_HOST` 由 `run.sh` 注入部署机 IP，`.env` 中 10 处本机地址以 `${SELF_HOST}` 引用它。`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 除上表三组外，还会检查本机地址占位符是否已解析。
+全部配置项共 76 个键（含 `SELF_HOST`；73 项必用 + 3 项 EXEC 备用端点），键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`SELF_HOST` 由 `run.sh` 注入部署机 IP，`.env.example` 中 9 处本机地址以 `${SELF_HOST}` 引用它。`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 除上表四组外，还会检查本机地址占位符是否已解析，并在 `RUN_MODE != PROD` 时发 `RuntimeWarning`。
 
 **GraphState 键清单（34 个，`app/domain/state.py`）**：`initial_state()` 构造的初始状态为
 `history_id=None`、`file_id_list=None`、`user_id=None`、`create_time=None`、`session_id=None`、
@@ -261,14 +262,15 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | 接入层 | `app/api` | 参数校验、状态构造、SSE 响应 | workflow / domain |
 | 编排层 | `app/workflow` | 图装配、分支决策、节点横切逻辑 | services / core / domain |
 | 业务层 | `app/services` | 检索、匹配、查询、生成等具体算法 | infrastructure / core / domain |
+| Agent 能力域 | `app/agents` | `multi_api` 分支的 Executor Agent：提示词 / 中间件 / 工具 / 确定性分发 / 事件适配 / 取数门面 / 运行器 | core / domain / data_acquisition / infrastructure |
 | 数据获取层 | `app/data_acquisition` | 两类取数实现：向量检索（metadata） / 甲方接口（zc / nk / GBase） | core / domain / infrastructure |
 | 基础设施层 | `app/infrastructure` | Redis、MinIO、HTTP、文件与号码工具、`llm/` 大模型客户端 | core |
 | 领域层 | `app/domain` | `GraphState`（状态定义）；检索协议模型归 `vector_retrieval/models.py` | 无 |
-| 核心层 | `app/core` | 配置、依赖容器、日志、全链路 `request_id`、统一话术 | 无 |
+| 核心层 | `app/core` | 配置、依赖容器、日志、全链路 `request_id`、统一话术、agent 治理回调 | 无 |
 
-分层依赖方向：`api → workflow → services / data_acquisition → infrastructure / domain → core`，
+分层依赖方向：`api → workflow → services / agents / data_acquisition → infrastructure / domain → core`，
 下层不反向依赖上层。`AppContext` 是唯一的装配点：14 个业务服务、两类取数客户端、
-两个 LLM 主客户端（各可带一个备用客户端）、共享的 `LLMRateLimiter` / `ResponseCache`、HTTP 客户端与 GBase 连接池在 `AppContext.__post_init__` 中集中构造，由 FastAPI `lifespan`
+三个 LLM 主客户端（各可带一个备用客户端）、共享的 `LLMRateLimiter` / `ResponseCache` / `AgentGateway` / `ExecutorAgentRunner`、HTTP 客户端与 GBase 连接池在 `AppContext.__post_init__` 中集中构造，由 FastAPI `lifespan`
 创建并挂到 `app.state`，关闭时统一释放；Redis 使用 `app/infrastructure/redis_client.py` 的模块级共享实例，仅挂载到 `self.redis`。节点依赖由 `make_node(spec, ctx)`
 闭包注入，事件恒定写入 custom stream。`AppContext` 作为唯一装配根是例外：它从 `core` 反向引用各层实现（含 `infrastructure/llm`）来构造依赖，但自身不参与业务逻辑，运行时依赖方向仍是单向的。共享额度与缓存意味着切备用端点不会让配额翻倍，也不会重复缓存同一份结果。
 
@@ -286,7 +288,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | `circuit_breaker.py` | `CircuitBreaker`：连续失败熔断、冷却后半开试探；由 `client.py` 决定是否切备用端点 |
 | `structured.py` | pydantic / JSON Schema 本地校验、Schema 提示注入、缓存签名 |
 
-SDK 自带重试由 `max_retries=0` 显式关闭，避免与本模块重试叠加上游压力；`max_retries` 只计首次失败后的传输层重试，`content_retries` 独立计内容级重试，退避为指数增长叠加随机抖动。`timeout` 作为整体请求超时下发给端点，`LLM_STREAM_READ_TIMEOUT` 约束流式单个 chunk 的等待上限。INT / ANS 两个模型各装配一个 `LLMService` 实例，共用一份 `Settings.LLM_CALL` 策略与同一份共享 limiter / cache；启动预热也走 `invoke_text`，同样受策略与调用日志覆盖。流式失败日志中的「已生成内容」由客户端统一记录，`answer_generation` 的流式生成与失败上下文日志由客户端处理。`candidate_selection` 的局部 `Semaphore(8)` 作为单请求并发上限，与全局 RPM / TPM 配额形成两层防护。
+SDK 自带重试由 `max_retries=0` 显式关闭，避免与本模块重试叠加上游压力；`max_retries` 只计首次失败后的传输层重试，`content_retries` 独立计内容级重试，退避为指数增长叠加随机抖动。`timeout` 作为整体请求超时下发给端点，`LLM_STREAM_READ_TIMEOUT` 约束流式单个 chunk 的等待上限。INT / ANS / EXEC 三个模型各装配一个 `LLMService` 实例，共用一份 `Settings.LLM_CALL` 策略与同一份共享 limiter / cache；启动预热也走 `invoke_text`，同样受策略与调用日志覆盖。EXEC 的 agent 链路不把 `LLMService` 当 model 传（其 `invoke_*` 会吞掉 `tool_calls`），而是用 `exec_llm.llm` 保留原生 `bind_tools`，再由 `app/core/llm_governance.py` 的 `GovernanceCallbackHandler` 在 callback 生命周期里复用同一份 limiter / breaker / cache 并重放同口径成功失败日志；熔断切换放节点层。流式失败日志中的「已生成内容」由客户端统一记录，`answer_generation` 的流式生成与失败上下文日志由客户端处理。`candidate_selection` 的局部 `Semaphore(8)` 作为单请求并发上限，与全局 RPM / TPM 配额形成两层防护。
 
 ### 全链路请求标识
 
@@ -370,7 +372,7 @@ flowchart TD
 | `redirection` | 按 `redirection_uri` 发 `redirection` 事件（含 `access_key` / `cached_phone` / `session_id` / `redirection_uri`），并回写 `access_key` / `cached_phone`。 | `final_answer=OUT_OF_SCOPE` |
 | `answer_generation` | 已有 `final_answer` 时直接推送；否则按匹配条目的 SOP 原文与 `ref_info` 调 `LLMService.invoke_stream` 流式生成，逐块发 `answer_chunk`，`api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时另发 `formTable`；产出 `final_answer` / `access_key` / `attachment_exists`。 | `final_answer=OUT_OF_SCOPE` |
 | `attachment_judge` | 据 `attachment_exists` 与最终回答判断是否展示附件：确定性检测答案末尾窗口内的「见附件」族引用（含变体白名单、末尾约束、紧邻否定词排除），不调用 LLM；发 `attachment_judge` 事件（`access_key` / `show_attachment`）；产出 `show_attachment`。 | `show_attachment=False` |
-| `multi_api` | 把 `zc_query_parameter` / `nk_query_parameter` 交给外部多接口服务流式生成，可置 `needs_redirection` / `redirection_uri`；产出 `final_answer` / `needs_redirection` / `redirection_uri`。 | `final_answer=OUT_OF_SCOPE` |
+| `multi_api` | 在节点内直接跑 Executor Agent：由本轮 `retrieved_qa` / `matched_qa` 构造 `main_sop` / `sop_cache`，工具经 `AgentGateway` 复用 KQS 取数客户端，`EventAdapter` 翻译事件；可置 `needs_redirection` / `redirection_uri`；产出 `final_answer` / `needs_redirection` / `redirection_uri`。 | `final_answer=OUT_OF_SCOPE` |
 
 ### 节点横切逻辑
 
@@ -424,4 +426,69 @@ ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
 - `python tests/manual/rule_match_smoke.py`：stdout 出现 `匹配到的索引: [...]` 视为执行完成。
 - `tests/manual/look_data.py`：只定义 `retrieved_qa` / `candidate_qa` 样例数据，无 `main` 入口，不单独执行。
 
+## 多接口分支：Executor Agent（原 xiaoxin_KAS 融合）
+
+### 融合边界
+
+原 `xiaoxin_KAS` 是 `multi_api` 节点后续调用的独立 HTTP 服务（`:23335/multi_api`）。现已
+把它的 Executor Agent 能力并入本进程，**对外契约冻结**：`/ask` / `/getSimilarQA` / `/health`
+的请求字段、SSE 事件类型集合（`messages` / `logs` / `answer_chunk` / `attachment_judge` /
+`redirection` / `formTable`）、`[DONE]` 结束标记、`X-Request-ID`、`current_node=multi_api`
+均未变化，前端零改动。
+
+替换只在 `is_multi_api=True` 分支生效：`qa_match` 或 `stuff_matched_qa` 依据
+`app/data_acquisition/vector_retrieval/metadata.py` 的「多接口」键置位；`info_query`
+遇到 `接口-多接口` 短路为 `"多接口类型"`、不实调接口，因此**不会重复查智策/能开**。
+`GraphState`（34 键）、14 个 `NodeSpec`、9 条条件边、5 条静态边、`make_node` 全部零变更。
+
+### 节点内链路
+
+```
+multi_api 节点（NodeSpec 计时 / emit / on_error 照旧）
+ ├─ main_sop / sop_cache ← 本轮 retrieved_qa / matched_qa（省掉原 integrate_info 的重复请求）
+ ├─ create_agent(model=exec_llm.llm, tools=TOOLS, middleware=[ExecutorMiddleware])
+ │    ├─ get_knowledge     按 ID 取动态 SOP；action: call_tool 确定性执行
+ │    ├─ get_zhice_info    智策中枢（复用 ZCClient 的 Redis 缓存 + 入参归一化）
+ │    ├─ get_nengkai_info  能开余额 / 包月费（复用 NKClient + GBase subsid）
+ │    └─ invoke_agent      aafter_model 拦截 → redirection + jump_to: end
+ ├─ GovernanceCallbackHandler 复用同一份 limiter / breaker / cache / request_id 日志
+ └─ EventAdapter 把 (mode, chunk) 翻成冻结的 /ask 事件
+```
+
+| 文件 | 职责 |
+| --- | --- |
+| `app/agents/event_adapter.py` | **唯一**事件翻译点：`messages` / `warning` / `error` → `answer_chunk`；`logs` / `tool_monitor` / `redirection` → `logs`；`formTable` 直发；`redirection` 白名单「账单 / 流量 / 家庭宽带 / 余额溯源」映射 `redirection_uri` 后 break |
+| `app/agents/runner.py` | 构造 agent 输入、`astream(["messages","custom"])`；不引入第二张编译子图；备用端点 agent 启动预编译，熔断时节点层二选一 |
+| `app/agents/dispatch.py` | `action: call_tool` 的确定性执行，结果并入 `tool_result`；`tool_parameters` 支持单 dict 或 list（向后兼容扩展）；每次实调发 `tool_monitor` |
+| `app/agents/gateway.py` | 工具访问 KQS 既有 `RAGService` / `ZCClient` / `NKClient` 的门面，不新建 httpx 客户端与 GBase 连接池 |
+| `app/core/llm_governance.py` | EXEC 组治理回调：`on_llm_start` 熔断检查 + 配额预扣，`on_llm_end` 按真实 usage 结算 + 成功日志，`on_llm_error` 全额退还 + 失败上下文日志（不含 api_key） |
+| `app/domain/zhice_params.py` | 智策入参归一化 / 请求体构造 / 余额趋势图，零依赖纯函数 |
+| `app/agents/knowledge_rules.py` | 「接口关键匹配 / 接口停止匹配」条件规则解析，零依赖纯函数 |
+
+能开 HTTP 客户端合流到
+`app/data_acquisition/party_interfaces/nengkai/client.py`：共享 `AppContext.http`、
+凭据来自 `Settings`、token 按 `client_id` 缓存、余额与包月费对称重试 `MAX_ATTEMPTS` 次；
+原 `nengkai/balance.py` / `baoyuefei.py` 保留同名薄适配与展示转换函数，普通分支不受影响。
+
+### 行为差异（部署前需回归）
+
+1. `multi_api` 分支不再有 HTTP 一跳与 `:23335` 独立服务；`MULTIAPI_SERVICE_URL` 已删除。
+2. `get_knowledge` 返回的 `action: call_tool` 由代码确定性执行，模型不再自行决定接口调用；
+   `tool_result` 形状与 `tool_monitor` 事件形状保持不变。
+3. `main_sop` 直接取自本轮检索结果，少一次按 ID 取 SOP 请求；查其它 `access_key`
+   仍走 `QUERY_KNOWLEDGE_BY_IDS_URL`。
+4. EXEC 组模型调用与 INT / ANS 同源覆盖配额、熔断、缓存实例、token 结算与日志；
+   `LLM_MAX_RETRIES` 统一按 KQS 口径（=2），不再有 KAS 的 SDK 层 5 次重试。
+5. 运行模式：新增 `RUN_MODE`，`TEST` 会给 Executor 系统提示追加工具调用分析语句；
+   生产必须 `PROD`，`Settings.validate()` 在非 PROD 时发 `RuntimeWarning`。
+6. 依赖升至 LangChain / LangGraph 1.x（`create_agent` / `AgentMiddleware` 所需），
+   既有 14 节点图与 `LLMService` 需按部署环境回归；建议用锁文件固定小版本。
+
+### 凭据与时区
+
+两份原仓库的 `.env` 均含明文连接参数，融合后新增的 `EXEC_LLM_API_KEY` 与
+`NK_*_CLIENT_SECRET` 在随包 `.env` / `.env.example` 中为占位值 `replace-me`，
+部署时注入轮换后的真实值并清理 Git 历史。KAS 侧无时区的 `datetime.now()` 并入
+KQS 容器本地时区（`Dockerfile` 固定 `TZ=Asia/Shanghai`），与 `parameters.py` /
+`answer_generation.py` 口径一致；`settings.py` 仍不提供 TZ 应用配置项。
 

@@ -1,6 +1,12 @@
-"""能开业务：包月费查询（BLARQryBillCallInfo）+ GBase subsid 查询 + 结果重整工具。"""
+"""能开业务：包月费查询薄适配 + GBase subsid 查询 + 结果重整工具。
+
+HTTP / token / 重试已合流到 client.py 的共享 NengkaiClient；本文件保留
+get_subsid_by_tel / convert_units / rename_keys 与 get_baoyuefei_data 的
+调用契约，供 NKClient 与 answer_generation 复用，不再内嵌任何地址或凭据。
+"""
 from loguru import logger
-import aiohttp
+
+from .client import get_shared_client
 
 
 async def get_subsid_by_tel(tel, gbase_pool):
@@ -121,41 +127,12 @@ def rename_keys(data):
         return data
 
 
-# --- 异步获取 Token ---
-async def get_nengkai_token():
-    url = "http://134.80.173.214:80/openapi/restOauth2Server/access_token"
-    payload = "grant_type=client_credentials&client_id=202603171817571291000047&client_secret=aadf7ccc4ad2aff2d9f1dc7b102cabb5"
-    headers = {'Content-Type': 'application/x-www-form-urlencoded'}
-
-    async with aiohttp.ClientSession() as session:
-        async with session.post(url, headers=headers, data=payload) as response:
-            response_data = await response.json(content_type=None)
-            return response_data.get("access_token")
-
-
-# --- 异步获取包月费数据 ---
-async def get_nengkai_baoyuefei_data(tel, subsid, CYCLE, access_token):
-    url = f"http://134.80.173.214:80/openapi/AccountService?method=BLARQryBillCallInfo&access_token={access_token}"
-    payload = {"TELNUM": str(tel), "SUBSID": str(subsid), "CYCLE": str(CYCLE)}
-    headers = {'charset': 'UTF-8', 'Content-Type': 'application/json'}
-
-    async with aiohttp.ClientSession() as session:
-        async with session.post(url, headers=headers, json=payload) as response:
-            response_data = await response.json(content_type=None)
-            if response_data.get('res_desc') == "SUCCESS":
-                return response_data
-            else:
-                return None
-
-
-# --- 主异步函数 ---
+# --- 主异步函数（薄适配）---
 async def get_baoyuefei_data(tel, subsid, CYCLE):
-    access_token = await get_nengkai_token()
-    if not access_token:
-        return {"error": "Failed to get baoyuefei access token"}
-
-    nengkai_data = await get_nengkai_baoyuefei_data(tel, subsid, CYCLE, access_token)
-    if not nengkai_data:
+    try:
+        data = await get_shared_client().query_baoyuefei(str(tel), str(subsid), str(CYCLE))
+        result = data.get("result") or {}
+        return result.get("BUSIINFOS") or []
+    except Exception as exc:  # noqa: BLE001 - 与融合前一致，失败返回 error 字典
+        logger.error("能开包月费查询失败: {}", exc)
         return {"error": "Failed to get data from baoyuefei 能开 API"}
-
-    return nengkai_data['result']['BUSIINFOS']

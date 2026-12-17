@@ -7,10 +7,12 @@ from typing import Any
 from langgraph.config import get_stream_writer
 from loguru import logger
 
+from app.agents.event_adapter import EventAdapter
 from app.core.context import AppContext
 from app.core.messages import ATTACHMENT_FAILED, NO_MATCH, OUT_OF_SCOPE
 from app.core.tracing import request_id
 from app.domain.state import GraphState
+from app.infrastructure.llm.errors import CircuitOpenError
 from app.infrastructure.phone import extract_first_phone, is_valid_phone
 
 StatePatch = dict[str, Any]
@@ -356,18 +358,38 @@ async def attachment_judge(state: GraphState, ctx: AppContext) -> StatePatch:
 
 
 async def multi_api(state: GraphState, ctx: AppContext) -> StatePatch:
-    final_answer, needs_redirection, redirection_uri = await ctx.multi_api.generate_answer(
-        session_id=state.get("session_id"),
-        original_question=state["original_question"],
-        additional_info=state.get("additional_info"),
-        matched_qa_list=state.get("matched_qa") or [],
-        region_num=state.get("region_num"),
-        zc_query_parameter=state.get("zc_query_parameter") or {},
-        nk_query_parameter=state.get("nk_query_parameter") or {},
-        cached_phone=state.get("cached_phone"),
-    )
-    return {
-        "final_answer": final_answer,
-        "needs_redirection": needs_redirection,
-        "redirection_uri": redirection_uri,
-    }
+    """在节点内直接跑 Executor Agent（融合后无 HTTP 边界、无第二张编译子图）。
+
+    - main_sop / sop_cache 由本轮检索结果构造，缺失时按 KAS integrate_info
+      的早退语义返回 OUT_OF_SCOPE；
+    - 熔断切换在节点层完成（callback 无法替换 model），无备用则快速失败，
+      由 make_node 的 on_error 兜底；
+    - 所有事件经 EventAdapter 翻成冻结的 /ask 事件形状。
+    """
+    agent_input = ctx.exec_agent.build_agent_input(state)
+    if not agent_input["main_sop"]:
+        return {"final_answer": OUT_OF_SCOPE, "needs_redirection": False, "redirection_uri": ""}
+
+    use_fallback = False
+    try:
+        ctx.exec_llm.breaker.check()
+    except CircuitOpenError:
+        if ctx.exec_llm.fallback is not None:
+            logger.warning(
+                "LLM 主端点熔断，切换备用端点 | 请求ID={} | 主模型={} | 备用模型={}",
+                request_id(),
+                ctx.exec_llm._model,
+                ctx.exec_llm.fallback._model,
+            )
+            use_fallback = True
+        else:
+            raise
+
+    adapter = EventAdapter(get_stream_writer())
+    try:
+        async for mode, chunk in ctx.exec_agent.astream(agent_input, use_fallback=use_fallback):
+            if not adapter.consume(mode, chunk):
+                break
+    finally:
+        adapter.finish()
+    return adapter.patch()

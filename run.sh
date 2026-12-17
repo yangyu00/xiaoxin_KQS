@@ -59,7 +59,7 @@ usage() {
   NO_HEALTH=1 启动后跳过 /health 等待
 
 配置：项目根目录的 .env（随整个项目挂载，容器读 /app/.env）。
-     本机地址统一写 \${SELF_HOST}（共 10 处），不再写死 IP。
+     本机地址统一写 \${SELF_HOST}，不再写死 IP。
      ./run.sh 自动探测部署机 IP 并以 -e SELF_HOST 注入，换服务器零改动；
      多网卡/探测不准时用 SELF_HOST=<IP> ./run.sh 显式指定，
      也可直接给 .env 里的 SELF_HOST 填值。字段模板见 .env.example。

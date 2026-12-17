@@ -55,7 +55,7 @@ curl -s http://127.0.0.1:23333/health
 4. **时区固定**：`TZ=Asia/Shanghai` + 安装 `tzdata`。项目的 `parse_time_range` / `compute_cycle` / `answer_generation` 使用无时区的 `datetime.now()`，容器与宿主机时区不一致会改变业务时间口径。
 5. **构建期自检**：`compileall -q app` 做语法检查，随后清掉 `__pycache__`；不 import `app.main`，避免构建期触发日志落盘。
 6. **凭据不进镜像**：`.env` 随整个项目在运行时可写挂载；`load_dotenv(..., override=False)` 保证已注入的环境变量优先，也支持 `--env-file`。
-7. **本机地址不进配置**：`.env` 里 10 处本机地址统一为 `${SELF_HOST}`；`run.sh` 探测部署机 IP 后以 `-e SELF_HOST` 注入，换服务器无需改 `.env`。未注入时启动期报错。
+7. **本机地址不进配置**：`.env.example` 里 9 处本机地址统一为 `${SELF_HOST}`（原 `MULTIAPI_SERVICE_URL` 一处随独立服务融合下线已删除）；`run.sh` 探测部署机 IP 后以 `-e SELF_HOST` 注入，换服务器无需改 `.env`。未注入时启动期报错。
 
 ## 自行构建（有 Docker 的机器）
 
@@ -88,8 +88,8 @@ docker save -o xiaoxin-kqs-v2.tar xiaoxin-kqs:v2
 ## 运行期约定
 
 - `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`，镜像内置 HEALTHCHECK 轮询该端点。
-- 启动期 `AppContext.startup()` 会建 GBase 连接池并按 `WARMUP_ON_STARTUP` 预热两个 LLM 端点；`Settings.validate()` 缺配置会阻断启动。Redis / MinIO / RAG / 各 `*_URL` 在请求期按需访问。
-- LLM 策略键（`LLM_RPM`、`LLM_TPM`、`LLM_CACHE_*`、`LLM_CB_*`、`*_FALLBACK_*` 等）均有代码默认值，未显式配置也能启动；`LLM_RPM=0` / `LLM_TPM=0` 表示不限流，备用端点三项齐全才启用熔断切换。全部配置项共 62 个键（含 SELF_HOST），键名与本地占位值见 `.env.example`。
+- 启动期 `AppContext.startup()` 会建 GBase 连接池并按 `WARMUP_ON_STARTUP` 预热三个 LLM 端点（含 EXEC_LLM）；`Settings.validate()` 缺配置会阻断启动。Redis / MinIO / RAG / 各 `*_URL` 在请求期按需访问。
+- LLM 策略键（`LLM_RPM`、`LLM_TPM`、`LLM_CACHE_*`、`LLM_CB_*`、`*_FALLBACK_*` 等）均有代码默认值，未显式配置也能启动；`LLM_RPM=0` / `LLM_TPM=0` 表示不限流，备用端点三项齐全才启用熔断切换。全部配置项共 76 个键（含 SELF_HOST；73 项必用 + 3 项 EXEC 备用端点），键名与本地占位值见 `.env.example`。
 - 排障：响应头 `X-Request-ID`、SSE 事件与所有 loguru 日志携带同一个 `request_id`。
 - 容器进程 uid/gid 与执行 `run.sh` 的用户一致（`--user`），不会退回镜像里的 `app(1000)`；整个项目可写挂载到 `/app`，改源码或 `.env` 后 `./run.sh stop && ./run.sh` 重启即生效。
 - 若容器启动报缺少配置，检查项目根目录 `.env` 是否存在（`BASE_DIR` 由 `settings.py` 的 `parents[2]` 定位，工作目录必须是 `/app`；整个项目挂载后就是 `/app/.env`）。

@@ -5,6 +5,9 @@
 """
 from typing import Any, Dict, Optional
 
+import hashlib
+import json
+
 import httpx
 from loguru import logger
 
@@ -172,6 +175,51 @@ class ZCClient:
                 "data": None,
                 "error": f"用户信息查询异常: {str(e)}"
             }
+
+    async def query_normalized(
+        self, api_code: str, params: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Agent 工具入口：按 api_code 归一化入参后查询，复用 Redis 缓存。
+
+        与 ``query`` 返回同形态 ``{success, data, error}``；请求体构造由
+        app/domain/zhice_params.py 的纯函数负责（含按 api_code 的时间归一化）。
+        """
+        from app.domain.zhice_params import build_zhice_payload
+
+        payload = build_zhice_payload(api_code, params, staff_no=settings.ZHICE_STAFF_NO)
+        digest = hashlib.md5(
+            json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        cache_key = f"info_query:{digest}"
+
+        try:
+            cached_result = await self.cache.get(cache_key)
+            if cached_result is not None:
+                logger.info("缓存命中: {}", cache_key)
+                return cached_result
+        except Exception as exc:  # noqa: BLE001
+            logger.error("读取缓存失败，降级为直接调用接口: {}", exc)
+
+        try:
+            logger.info("调用智测中枢信息接口(归一化): {}", api_code)
+            response = await self.api_client.post(self.base_url, json=payload)
+            response.raise_for_status()
+            body = response.json()
+            if str(body.get("code")) == "-1":
+                raise RuntimeError(str(body.get("msg") or "智策上游返回失败"))
+            response_data = {
+                "success": True,
+                "data": body.get("result", {}),
+                "error": None,
+            }
+            try:
+                await self.cache.set(cache_key, response_data)
+            except Exception as cache_err:  # noqa: BLE001
+                logger.warning("保存缓存失败，但不影响主流程: {}", cache_err)
+            return response_data
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("调用接口 {} 失败", api_code)
+            return {"success": False, "data": None, "error": f"用户信息查询异常: {exc}"}
 
     async def close(self) -> None:
         await self.api_client.aclose()

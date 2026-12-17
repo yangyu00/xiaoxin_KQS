@@ -21,7 +21,7 @@ docker容器启动命令：docker run -dit --name xiaoxin_kqs -p 23333:23333 --u
         GBase（启动期建连接池）、Redis、MinIO、RAG_SERVICE_URL 与各 *_URL
         （请求期按需访问）。启动期 Settings.validate() 校验两组 LLM 三项、
         MINIO_ACCESS_KEY / MINIO_SECRET_KEY、GBASE_USER / GBASE_PASSWORD，
-        缺一即阻断启动；WARMUP_ON_STARTUP=true 时预热两个 LLM 端点各一次。
+        缺一即阻断启动（现含 EXEC_LLM 组）；WARMUP_ON_STARTUP=true 时并发预热三个 LLM 端点各一次。
 对外接口：
 POST /ask          流式问答（SSE，逐节点推送），请求体 QuestionRequest
 POST /getSimilarQA 相似问题检索，请求体 SearchRequest，返回 SearchResponseData
@@ -44,7 +44,7 @@ run.sh：本文配套的一键脚本，封装 build / run / health / logs / stop
         固定加 --user、--security-opt seccomp=unconfined，并挂载整个项目到 /app。
 how_to_run：本文件。
 DOCKER.md：镜像归档格式、离线 tar 与 Dockerfile 产物差异、自行构建命令、运行期约定。
-.env / .env.example：运行时配置（62 个键，含 SELF_HOST）与字段模板；.env 不进镜像，随整个项目挂载。
+.env / .env.example：运行时配置（76 个键，含 SELF_HOST）与字段模板；.env 不进镜像，随整个项目挂载。
           本机地址统一写 ${SELF_HOST}，由 run.sh 自动探测部署机 IP 注入，换服务器零改动。
 tests/：96 项单元测试（pytest -q）；tests/manual/ 下另有连通性 smoke 脚本。
 说明：范本项目里的 app.py（每天定时）、app_batch.py（指定时间段批量）、

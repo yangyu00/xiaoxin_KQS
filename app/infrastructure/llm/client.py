@@ -21,6 +21,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, TypeVar
 
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from loguru import logger
@@ -88,6 +89,7 @@ class LLMService:
         limiter: LLMRateLimiter | None = None,
         cache: ResponseCache | None = None,
         breaker: CircuitBreaker | None = None,
+        callbacks: list[BaseCallbackHandler] | None = None,
     ) -> None:
         # 仅保存排障所需的非敏感标识；api_key 不落盘、不写日志。
         self._model = model
@@ -113,6 +115,9 @@ class LLMService:
             client_kwargs["top_p"] = self._cfg.top_p
         if self._cfg.stop:
             client_kwargs["stop"] = list(self._cfg.stop)
+        # EXEC_LLM 的 agent 链路需要挂载治理回调；INT/ANS 不传，行为不变。
+        if callbacks:
+            client_kwargs["callbacks"] = list(callbacks)
         self.llm = ChatOpenAI(**client_kwargs)
 
         self._limiter = limiter if limiter is not None else LLMRateLimiter(

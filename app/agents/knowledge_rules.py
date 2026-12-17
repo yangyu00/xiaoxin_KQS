@@ -1,0 +1,113 @@
+"""知识元数据里的「接口关键匹配 / 接口停止匹配」规则解析。
+
+支持语法：
+- 普通文本：清洗标点并转大写后做子串匹配
+- /*正则*/：对原始用户问题做 re.search
+- (A,B)：括号内为 AND 组
+- 逗号 / 顿号：分隔多个 OR 项
+
+由 xiaoxin_KAS/app/core/knowledge_rules.py 迁入；本模块只用标准库，可独立单测。
+"""
+from __future__ import annotations
+
+import re
+
+Rule = dict[str, object]
+
+
+def parse_condition(condition_str: str) -> list[Rule]:
+    """把规则字符串解析成 [{type: text|regex|and, ...}] 列表。"""
+    if not condition_str:
+        return []
+
+    result: list[Rule] = []
+    i = 0
+    length = len(condition_str)
+    buffer = ""
+
+    def flush_text_buffer() -> None:
+        nonlocal buffer
+        text = buffer.strip()
+        if text:
+            result.append({"type": "text", "value": text})
+        buffer = ""
+
+    while i < length:
+        char = condition_str[i]
+        next_char = condition_str[i + 1] if i + 1 < length else ""
+
+        # 1. /*正则表达式*/
+        if char == "/" and next_char == "*":
+            flush_text_buffer()
+            end_idx = condition_str.find("*/", i + 2)
+            if end_idx != -1:
+                result.append({"type": "regex", "value": condition_str[i + 2 : end_idx]})
+                i = end_idx + 2
+                continue
+            buffer += char  # 未闭合，按普通文本处理，避免死循环
+            i += 1
+            continue
+
+        # 2. (...) 组合逻辑 -> AND 组
+        if char == "(":
+            flush_text_buffer()
+            depth = 1
+            j = i + 1
+            while j < length and depth > 0:
+                if condition_str[j] == "(":
+                    depth += 1
+                elif condition_str[j] == ")":
+                    depth -= 1
+                j += 1
+            inner = condition_str[i + 1 : j - 1] if depth == 0 else condition_str[i + 1 : j]
+            and_group = parse_condition(inner)
+            if and_group:
+                result.append({"type": "and", "keywords": and_group})
+            i = j
+            continue
+
+        # 3. 分隔符 -> OR
+        if char in (",", "，", "、"):
+            flush_text_buffer()
+            i += 1
+            continue
+
+        if char != ")":
+            buffer += char
+        i += 1
+
+    flush_text_buffer()
+    return result
+
+
+def clean_and_transform_text(text: str) -> str:
+    """保留中英文数字与空白，并转大写。"""
+    if not text:
+        return ""
+    return re.sub(r"[^\u4e00-\u9fa5a-zA-Z0-9\s]", "", text).upper()
+
+
+def match_single_item(item: Rule, text: str) -> bool:
+    if item.get("type") == "text":
+        return str(item.get("value") or "") in clean_and_transform_text(text)
+    if item.get("type") == "regex":
+        pattern = str(item.get("value") or "")
+        try:
+            return bool(re.search(pattern, text))
+        except re.error:
+            return False
+    return False
+
+
+def check_match(text: str, rules: list[Rule | None]) -> bool:
+    """任意一项命中即通过；AND 组要求组内全部命中。"""
+    for rule in rules:
+        if not rule:
+            continue
+        if rule.get("type") == "and":
+            keywords = rule.get("keywords") or []
+            if keywords and all(match_single_item(kw, text) for kw in keywords):
+                return True
+        elif match_single_item(rule, text):
+            return True
+    return False

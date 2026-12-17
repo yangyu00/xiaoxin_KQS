@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import re
+import warnings
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -23,11 +24,12 @@ _TRUTHY = {"1", "true", "yes", "on", "y"}
 # 直接注入字面量 ${SELF_HOST} 的场景。
 _PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _SELF_HOST_URL_FIELDS = (
-    "RAG_SERVICE_URL", "QUERY_KNOWLEDGE_BY_IDS_URL", "MULTIAPI_SERVICE_URL",
+    "RAG_SERVICE_URL", "QUERY_KNOWLEDGE_BY_IDS_URL",
     "API_CODE_EXTEND_URL", "HISTORY_LOG_URL", "KEYWORDS_URL",
     "KNOWLEDGE_IDS_BY_KEYWORD_URL", "DOC2MD_URL",
 )
 _SELF_HOST_HOST_FIELDS = ("REDIS", "MINIO")
+_RUN_MODES = ("DEV", "TEST", "PROD")
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +63,7 @@ class LLMSettings:
 
 @dataclass(frozen=True, slots=True)
 class LLMCallSettings:
-    """调用策略（非凭据）：超时、重试、配额、缓存、熔断，两类模型共用。"""
+    """调用策略（非凭据）：超时、重试、配额、缓存、熔断，三类模型共用。"""
 
     timeout: float
     stream_read_timeout: float
@@ -172,6 +174,19 @@ class Settings:
         )
 
     @cached_property
+    def EXEC_LLM(self) -> LLMSettings:
+        """Executor Agent 专用端点；与 INT/ANS 共用同一份 LLM_CALL 策略与治理实例。"""
+        return LLMSettings(
+            model_name=self._str("EXEC_LLM_MODEL_NAME", ""),
+            api_key=self._str("EXEC_LLM_API_KEY", ""),
+            base_url=self._str("EXEC_LLM_BASE_URL", ""),
+            temperature=self._float("EXEC_LLM_TEMPERATURE", 0.1),
+            fallback_model_name=self._str("EXEC_LLM_FALLBACK_MODEL_NAME", ""),
+            fallback_api_key=self._str("EXEC_LLM_FALLBACK_API_KEY", ""),
+            fallback_base_url=self._str("EXEC_LLM_FALLBACK_BASE_URL", ""),
+        )
+
+    @cached_property
     def LLM_CALL(self) -> LLMCallSettings:
         return LLMCallSettings(
             timeout=self._float("LLM_TIMEOUT", 60.0),
@@ -239,6 +254,41 @@ class Settings:
     def WARMUP_ON_STARTUP(self) -> bool:
         return self._bool("WARMUP_ON_STARTUP", True)
 
+    @cached_property
+    def RUN_MODE(self) -> str:
+        """TEST 会给 Executor 系统提示追加工具调用分析语句；生产必须为 PROD。"""
+        mode = self._str("RUN_MODE", "TEST").strip().upper()
+        return mode if mode in _RUN_MODES else "TEST"
+
+    # ---- 外部固定上游（不随部署机变化，不写 ${SELF_HOST}）----
+    @cached_property
+    def ZHICE_STAFF_NO(self) -> str:
+        return self._str("ZHICE_STAFF_NO", "00000000")
+
+    @cached_property
+    def NK_BALANCE_BASE_URL(self) -> str:
+        return self._str("NK_BALANCE_BASE_URL", "")
+
+    @cached_property
+    def NK_BALANCE_CLIENT_ID(self) -> str:
+        return self._str("NK_BALANCE_CLIENT_ID", "")
+
+    @cached_property
+    def NK_BALANCE_CLIENT_SECRET(self) -> str:
+        return self._str("NK_BALANCE_CLIENT_SECRET", "")
+
+    @cached_property
+    def NK_BAOYUEFEI_BASE_URL(self) -> str:
+        return self._str("NK_BAOYUEFEI_BASE_URL", "")
+
+    @cached_property
+    def NK_BAOYUEFEI_CLIENT_ID(self) -> str:
+        return self._str("NK_BAOYUEFEI_CLIENT_ID", "")
+
+    @cached_property
+    def NK_BAOYUEFEI_CLIENT_SECRET(self) -> str:
+        return self._str("NK_BAOYUEFEI_CLIENT_SECRET", "")
+
     # ---- 外部服务端点 ----
     @cached_property
     def RAG_SERVICE_URL(self) -> str:
@@ -255,10 +305,6 @@ class Settings:
     @cached_property
     def INFO_QUERY_TIMEOUT(self) -> int:
         return self._int("INFO_QUERY_TIMEOUT", 300)
-
-    @cached_property
-    def MULTIAPI_SERVICE_URL(self) -> str:
-        return self._str("MULTIAPI_SERVICE_URL", "http://localhost:8005")
 
     @cached_property
     def API_CODE_EXTEND_URL(self) -> str:
@@ -289,9 +335,19 @@ class Settings:
     def validate(self) -> list[str]:
         """返回启动前缺失的配置项，由 lifespan 决定是否阻断。"""
         problems: list[str] = []
-        for label, group in (("INT_LLM", self.INT_LLM), ("ANS_LLM", self.ANS_LLM)):
+        for label, group in (
+            ("INT_LLM", self.INT_LLM),
+            ("ANS_LLM", self.ANS_LLM),
+            ("EXEC_LLM", self.EXEC_LLM),
+        ):
             if not group.base_url or not group.api_key or not group.model_name:
                 problems.append(f"{label} 的 BASE_URL / API_KEY / MODEL_NAME 未配置完整")
+        if self.RUN_MODE != "PROD":
+            warnings.warn(
+                f"RUN_MODE={self.RUN_MODE}：生产环境请置 PROD，否则 Executor 系统提示会带调试语句",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         if not self.MINIO.access_key or not self.MINIO.secret_key:
             problems.append("MINIO_ACCESS_KEY / MINIO_SECRET_KEY 未配置")
         if not self.GBASE.password or not self.GBASE.user:

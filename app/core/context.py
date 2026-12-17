@@ -10,13 +10,18 @@ from dataclasses import dataclass, field
 import httpx
 from loguru import logger
 
+from app.agents.gateway import AgentGateway
+from app.agents.runner import ExecutorAgentRunner
+from app.core.llm_governance import GovernanceCallbackHandler
 from app.core.settings import LLMCallSettings, Settings, settings
 from app.data_acquisition.party_interfaces.gbase import GBasePool
 from app.data_acquisition.party_interfaces.info_query import InfoQueryService
+from app.data_acquisition.party_interfaces.nengkai.client import NengkaiClient, set_shared_client
 from app.data_acquisition.vector_retrieval.client import RAGService
 from app.data_acquisition.vector_retrieval.retrieved_add import RetrievedAddService
 from app.infrastructure.http import create_async_client
 from app.infrastructure.llm import (
+    CircuitBreaker,
     LLMCallConfig,
     LLMRateLimiter,
     LLMService,
@@ -28,7 +33,6 @@ from app.services.attachment_data_extraction import AttachmentDataExtractService
 from app.services.attachment_judge import AttachmentJudgeService
 from app.services.candidate_selection import CandidateSelectionService
 from app.services.get_similar_qa import GetSimilarQAService
-from app.services.multi_api import MultiAPIService
 from app.services.preprocess_query import PreprocessQueryService
 from app.services.qa_matching import QAMatchingService
 from app.services.redirection import RedirectionService
@@ -43,6 +47,8 @@ def _llm(
     *,
     limiter: LLMRateLimiter,
     cache: ResponseCache,
+    callbacks=None,
+    breaker=None,
 ) -> LLMService:
     return LLMService(
         base_url=group.base_url,
@@ -70,6 +76,8 @@ def _llm(
         ),
         limiter=limiter,
         cache=cache,
+        callbacks=callbacks,
+        breaker=breaker,
     )
 
 
@@ -81,6 +89,7 @@ class AppContext:
 
     intention_llm: LLMService = field(init=False)
     answer_llm: LLMService = field(init=False)
+    exec_llm: LLMService = field(init=False)
     llm_limiter: LLMRateLimiter = field(init=False)
     llm_cache: ResponseCache = field(init=False)
 
@@ -99,7 +108,8 @@ class AppContext:
     redirection: RedirectionService = field(init=False)
     answer_generation: AnswerGenerationService = field(init=False)
     attachment_judge: AttachmentJudgeService = field(init=False)
-    multi_api: MultiAPIService = field(init=False)
+    exec_agent: ExecutorAgentRunner = field(init=False)
+    agent_gateway: AgentGateway = field(init=False)
 
     redis: RedisClient = field(init=False)
     gbase: GBasePool = field(init=False)
@@ -122,9 +132,30 @@ class AppContext:
             self.settings.ANS_LLM, call_cfg,
             limiter=self.llm_limiter, cache=self.llm_cache,
         )
+        # EXEC_LLM 与主/备端点共享同一份额度与缓存，并用显式 breaker 把
+        # 治理回调与 LLMService 绑到同一个熔断实例上。
+        exec_group = self.settings.EXEC_LLM
+        exec_breaker = CircuitBreaker(
+            failure_threshold=call_cfg.cb_failure_threshold,
+            recovery_timeout=call_cfg.cb_recovery_timeout,
+            half_open_max=call_cfg.cb_half_open_max,
+        )
+        exec_callback = GovernanceCallbackHandler(
+            limiter=self.llm_limiter,
+            breaker=exec_breaker,
+            cache=self.llm_cache,
+            model=exec_group.model_name,
+            endpoint=exec_group.base_url,
+        )
+        llm_exec = _llm(
+            exec_group, call_cfg,
+            limiter=self.llm_limiter, cache=self.llm_cache,
+            breaker=exec_breaker, callbacks=[exec_callback],
+        )
         for label, primary, group in (
             ("INT_LLM", llm_int, self.settings.INT_LLM),
             ("ANS_LLM", llm_ans, self.settings.ANS_LLM),
+            ("EXEC_LLM", llm_exec, exec_group),
         ):
             if group.has_fallback:
                 primary.set_fallback(
@@ -144,6 +175,10 @@ class AppContext:
         self.gbase = GBasePool(self.settings.GBASE, db_name=self.settings.GBASE.db)
         self.intention_llm = llm_int
         self.answer_llm = llm_ans
+        self.exec_llm = llm_exec
+
+        # 能开客户端与 KQS 既有 nengkai/ 薄适配函数合流：共享 http，不新建连接池
+        set_shared_client(NengkaiClient(self.http, self.settings))
 
         self.skip_connection = SkipConnectionService()
         self.stuff_matched_qa = StuffMatchedQAService()
@@ -160,7 +195,14 @@ class AppContext:
         self.redirection = RedirectionService()
         self.answer_generation = AnswerGenerationService(llm_ans)
         self.attachment_judge = AttachmentJudgeService()
-        self.multi_api = MultiAPIService()
+
+        self.agent_gateway = AgentGateway(
+            settings=self.settings,
+            rag=self.rag,
+            zc=self.info_query.zc_client,
+            nk=self.info_query.nk_client,
+        )
+        self.exec_agent = ExecutorAgentRunner(llm_exec, self.agent_gateway, self.settings)
 
         self.redis = redis_client
 
@@ -169,20 +211,25 @@ class AppContext:
         logger.info("正在初始化 GBase 连接池…")
         await self.gbase.connect()
         if self.settings.WARMUP_ON_STARTUP:
-            # 两个客户端的预热互不依赖，并发执行以缩短启动耗时；
+            # 三个客户端的预热互不依赖，并发执行以缩短启动耗时；
             # 走公共 API，使预热同样受超时/重试/限流/缓存与调用日志覆盖。
-            int_cfg, ans_cfg = self.settings.INT_LLM, self.settings.ANS_LLM
+            int_cfg, ans_cfg, exec_cfg = (
+                self.settings.INT_LLM, self.settings.ANS_LLM, self.settings.EXEC_LLM
+            )
             try:
                 await asyncio.gather(
                     self.intention_llm.invoke_text("连通性预热", "你好"),
                     self.answer_llm.invoke_text("连通性预热", "你好"),
+                    self.exec_llm.invoke_text("连通性预热", "你好"),
                 )
             except Exception as exc:
                 logger.opt(exception=exc).error(
                     "LLM 客户端预热失败 | 输入=你好 | "
-                    "INT_LLM 模型={} 端点={} | ANS_LLM 模型={} 端点={} | {}: {}".format(
+                    "INT_LLM 模型={} 端点={} | ANS_LLM 模型={} 端点={} | "
+                    "EXEC_LLM 模型={} 端点={} | {}: {}".format(
                         int_cfg.model_name, int_cfg.base_url,
                         ans_cfg.model_name, ans_cfg.base_url,
+                        exec_cfg.model_name, exec_cfg.base_url,
                         type(exc).__name__, exc,
                     )
                 )
