@@ -114,6 +114,48 @@ def test_add_retrieved_full_path_records_hits_ids_dedup_and_added():
     assert any("另有 1 个关键词未命中" in r for r in reasons)
     assert any("因access_key重复排除补回候选q: 重复条目" in r for r in reasons)
     assert any("补回 2 条候选" in r for r in reasons)
+    # 成功补回也要能定位到具体条目，不能只有汇总句
+    assert any("补回候选 access_key=id-2, index=2, q: 补回条目2" in r for r in reasons)
+    assert any("补回候选 access_key=id-3, index=3, q: 补回条目3" in r for r in reasons)
+
+
+def test_add_retrieved_single_id_one_candidate_is_identifiable():
+    """复现「按 1 个知识ID查询，补回 1 条候选」：日志必须写明补回的是哪一条。"""
+    service = RetrievedAddService()
+    base = [_qa(1, "已有条目", access_key="id-1")]
+
+    async def _keywords(*, reasons=None, session=None):
+        return ["产品"] + [f"其他关键词{i}" for i in range(40)]
+
+    async def _ids(keyword, *, reasons=None, session=None):
+        return ["id-x"] if keyword == "产品" else []
+
+    data = [
+        {"id": "id-x", "text": "5元包电提醒+手机报数量超限", "metadata": {"content": "答案正文"}},
+    ]
+    with patch.object(ra_mod, "get_keywords", _keywords), \
+            patch.object(ra_mod, "get_ids", _ids), \
+            patch.object(ra_mod.httpx, "AsyncClient", lambda *a, **k: _Client(data)):
+        got, reasons = asyncio.run(
+            service.add_retrieved_with_reasons("产品[5元包电提醒+手机报]数量超限", list(base))
+        )
+
+    assert len(got) == 2
+    assert got[1] == {
+        "index": 2,
+        "access_key": "id-x",
+        "question": "5元包电提醒+手机报数量超限",
+        "answer": "答案正文",
+        "metadata": {},
+    }
+    assert any("命中关键词 ['产品']" in r for r in reasons)
+    assert any("另有 40 个关键词未命中" in r for r in reasons)
+    assert any("关键词「产品」查到 1 个知识ID" in r for r in reasons)
+    assert any("按 1 个知识ID查询，补回 1 条候选" in r for r in reasons)
+    assert any(
+        "补回候选 access_key=id-x, index=2, q: 5元包电提醒+手机报数量超限" in r
+        for r in reasons
+    )
 
 
 def test_add_retrieved_hit_keyword_with_no_ids_is_reported():

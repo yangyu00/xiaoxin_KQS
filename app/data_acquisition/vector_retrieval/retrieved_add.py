@@ -113,6 +113,13 @@ class RetrievedAddService:
                         "metadata": metadata
                     })
                     added += 1
+                    # 与「因access_key重复排除补回候选q」对称：成功补回也必须留痕，
+                    # 否则日志只有「补回 N 条候选」汇总，无法定位补回的是哪一条。
+                    # 交调用方（workflow/handlers.py）逐条写成 logs 事件。
+                    reasons.append(
+                        f"补回候选 access_key={access_key}, index={base_idx_len + 1}, "
+                        f"q: {item_data.get('text', '')}"
+                    )
 
             if added:
                 reasons.append(
