@@ -59,7 +59,7 @@ $main_sop
 
 ### 3. `get_zhice_info`
 *   **用途**：查询"智策"中枢接口，获取用户具体的业务数据。
-*   **参数**：`api_code`, `servnumber`, `operid`, `region`, `starttime`, `endtime`, `time_tj`, `time_jf`, `prodid`, `errinfo`, `inv_id`, `cycle`。请根据上下文和 SOP 要求填充。
+*   **参数**：`api_code`, `servnumber`, `operid`, `region`, `starttime`, `endtime`, `time_tj`, `time_jf`, `prodid`, `prodname`, `errinfo`, `inv_id`, `cycle`。请根据上下文、SOP 要求与下方「部分接口参数」填充。
 
 ### 4. `get_nengkai_info`
 *   **用途**：调用"能开"API 接口，查询用户的具体业务数据。

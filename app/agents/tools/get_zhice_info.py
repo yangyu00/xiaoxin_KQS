@@ -27,6 +27,7 @@ class ZhiceQueryArgs(BaseModel):
     time_tj: str | None = Field("", description="停机时间")
     time_jf: str | None = Field("", description="缴费时间")
     prodid: str | None = Field("", description="产品ID编码")
+    prodname: str | None = Field("", description="产品名称")
     errinfo: str | None = Field("", description="自定义错误信息")
     inv_id: str | None = Field("", description="资源序号")
     cycle: str | None = Field("", description="账期日期")
@@ -34,7 +35,7 @@ class ZhiceQueryArgs(BaseModel):
 
 _ZHICE_FIELDS = (
     "operid", "servnumber", "region", "starttime", "endtime", "time_tj",
-    "time_jf", "prodid", "errinfo", "inv_id", "cycle",
+    "time_jf", "prodid", "prodname", "errinfo", "inv_id", "cycle",
 )
 
 
@@ -47,7 +48,7 @@ async def get_zhice_info_impl(params: dict[str, Any], state: dict[str, Any]) -> 
     zc_params = state.get("zc_query_parameter") or {}
     merged: dict[str, Any] = {"api_code": api_code}
     for field in _ZHICE_FIELDS:
-        # 显式传参优先，state 参数兜底；prodid 兜底只在此处做一次
+        # 显式传参优先，zc_query_parameter 兜底；prodid / prodname 的兜底只在此处做一次
         merged[field] = params.get(field) or zc_params.get(field) or ""
 
     try:
@@ -83,6 +84,7 @@ async def get_zhice_info(
     time_tj: str,
     time_jf: str,
     prodid: str,
+    prodname: str,
     errinfo: str,
     inv_id: str,
     cycle: str,
@@ -99,6 +101,7 @@ async def get_zhice_info(
         "time_tj": time_tj,
         "time_jf": time_jf,
         "prodid": prodid,
+        "prodname": prodname,
         "errinfo": errinfo,
         "inv_id": inv_id,
         "cycle": cycle,

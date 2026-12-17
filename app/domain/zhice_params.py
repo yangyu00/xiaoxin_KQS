@@ -61,12 +61,12 @@ def build_zhice_payload(
 ) -> dict[str, Any]:
     """构造智策上游请求体。
 
-    prodid 的「LLM 传参优先、state 兜底」已在工具层做完，
+    prodid / prodname 的「显式传参优先、zc_query_parameter 兜底」已在工具层做完，
     这里只按传入的 params 取值，不再接第二份 fallback。
     """
     p = normalize_time_params(api_code, params)
     # time_tj 只用于推导 starttime/endtime，按上游契约不进 businessInfo；
-    # time_jf 是上游字段，需要原样透传。
+    # time_jf 是上游字段，需要原样透传；prodname 与 ZCClient.query 口径一致，全量下发。
     business_info = {
         "operid": p.get("operid") or "",
         "servnumber": p.get("servnumber") or "",
@@ -75,6 +75,7 @@ def build_zhice_payload(
         "endtime": p.get("endtime") or "",
         "time_jf": p.get("time_jf") or "",
         "prodid": p.get("prodid") or "",
+        "prodname": p.get("prodname") or "",
         "errinfo": p.get("errinfo") or "",
         "inv_id": p.get("inv_id") or "",
         "cycle": p.get("cycle") or "",

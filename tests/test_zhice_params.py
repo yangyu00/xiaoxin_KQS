@@ -70,6 +70,25 @@ class TestBuildPayload(unittest.TestCase):
         payload = build_zhice_payload("GENERIC", {})
         self.assertEqual(payload["businessInfo"]["prodid"], "")
 
+    def test_prodname_is_forwarded(self):
+        payload = build_zhice_payload(
+            "GENERIC", {"prodid": "from-llm", "prodname": "5元包电提醒+手机报"}
+        )
+        info = payload["businessInfo"]
+        self.assertEqual(info["prodname"], "5元包电提醒+手机报")
+        self.assertEqual(info["prodid"], "from-llm")
+        # time_tj 只用于推导时间窗，按上游契约不进 businessInfo
+        self.assertNotIn("time_tj", info)
+
+    def test_missing_prodname_is_empty_string(self):
+        payload = build_zhice_payload("GENERIC", {"prodname": None})
+        self.assertEqual(payload["businessInfo"]["prodname"], "")
+
+    def test_prodname_changes_payload_so_cache_key_changes(self):
+        a = build_zhice_payload("GENERIC", {"api_code": "X", "prodname": "套餐A"})
+        b = build_zhice_payload("GENERIC", {"api_code": "X", "prodname": "套餐B"})
+        self.assertNotEqual(a, b)
+
     def test_empty_values_are_normalized(self):
         payload = build_zhice_payload("GENERIC", {"region": None, "starttime": None})
         self.assertEqual(payload["businessInfo"]["region"], "999")
