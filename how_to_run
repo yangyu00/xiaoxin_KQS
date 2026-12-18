@@ -39,7 +39,6 @@ Dockerfile：python:3.11-slim 单阶段构建，非 root 用户 app，固定 Asi
 run.sh：本文配套的一键脚本，封装 build / run / health / logs / stop（镜像由使用者手动 docker load）；
         固定加 --user、--security-opt seccomp=unconfined，并挂载整个项目到 /app。
 how_to_run：本文件。
-DOCKER.md：镜像归档格式、离线 tar 与 Dockerfile 产物差异、自行构建命令、运行期约定。
 .env / .env.example：运行时配置（77 个键，含 SELF_HOST）与字段模板；.env 不进镜像，随整个项目挂载。
           本机地址统一写 ${SELF_HOST}，由 run.sh 自动探测部署机 IP 注入，换服务器零改动。
 tests/：206 项单元测试（pytest -q）；tests/manual/ 下另有连通性 smoke 脚本。

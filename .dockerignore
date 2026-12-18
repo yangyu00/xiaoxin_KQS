@@ -29,7 +29,6 @@ logs/
 # 测试与根级说明文档：镜像不需要
 # （Dockerfile 只 COPY pyproject.toml / README.md / app/，app 内模块 README 保留）
 tests/
-DOCKER.md
 
 # 交付 / 运行脚本与镜像包
 run.sh

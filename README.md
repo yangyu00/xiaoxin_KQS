@@ -92,7 +92,7 @@ docker run -dit --name xiaoxin_kqs -p 23333:23333 \
 ```
 
 一键运行用 `./run.sh`（镜像需提前手动 `docker load -i <归档>.tar` 导入，脚本直接用已有镜像启动）或 `./run.sh build`
-（自行构建并启动），详见 `how_to_run` 与 `DOCKER.md`。三条固定约束：
+（自行构建并启动），详见 `how_to_run`。脚本默认参数可由 `IMAGE_TAG` / `CONTAINER` / `PORT` / `NO_HEALTH` 环境变量覆盖（`NO_HEALTH=1` 启动后跳过 `/health` 等待）。三条固定约束：
 容器内进程 uid/gid 与执行脚本的用户一致、`--security-opt seccomp=unconfined`、
 整个项目目录直接挂载到 `/app`（可写）。
 
@@ -104,6 +104,8 @@ docker run -dit --name xiaoxin_kqs -p 23333:23333 \
 本机地址口径见「换服务器配置：SELF_HOST」：`.env` 内本机上游统一写 `${SELF_HOST}`，
 `./run.sh` 自动注入部署机 IP；手动 `docker run` 需照上面的命令自行加 `-e SELF_HOST=<部署机IP>`。
 容器暴露 `23333`（`API_PORT` 默认值），内置 `HEALTHCHECK` 轮询 `GET /health`。
+
+离线分发与自行构建：本仓库不含预置镜像归档；如需导出，执行 `docker save -o xiaoxin-kqs-v2.tar xiaoxin-kqs:v2`，或用 `docker save xiaoxin-kqs:v2 | gzip > xiaoxin-kqs-v2.tar.gz` 压缩外层（`docker load` 会自动识别 gzip 流）。内部 `<layer>/layer.tar` 必须是未压缩 tar，不能单独 gzip 它，否则 `diffID` 校验会失败。需要交叉构建时给 `docker build` 加 `--platform linux/amd64`；镜像标签可用 `IMAGE_TAG` 环境变量覆盖（`./run.sh build` 支持）或直接改 `-t` 参数。
 
 Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供。
 
@@ -171,11 +173,11 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
   `data: {json}`；事件 `type` 包括 `messages`、`logs`、`answer_chunk`、`attachment_judge`、
   `redirection`、`formTable`，流以 `data: [DONE]` 结束。节点间长时间无事件时按
   `HEARTBEAT_INTERVAL_SECONDS`（默认 15 秒）插一行 `: keep-alive` SSE 注释保持链路活跃，
-  注释行不是业务事件、不进 `data:` 通道。客户端断连或工作流异常时，生成器在
+  注释行不是业务事件、不进 `data:` 通道。若反向代理按 idle timeout 掐断 SSE，可依 `HEARTBEAT_INTERVAL_SECONDS` 调整心跳间隔。客户端断连或工作流异常时，生成器在
   `finally` 中取消在途取数、关闭工作流流并回收本请求登记的全部后台任务。
 - `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output` / `request_id`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` / `request_id` 及 `NodeSpec.emit` 声明的状态字段（由 `app/workflow/tracking.py` 的 `make_node` 发射）；`app/agents/event_adapter.py` 是 `multi_api` 分支的唯一事件翻译点，把 agent 的 `tool_monitor` / `redirection` / `warning` / `error` 转成冻结的 `logs` / `answer_chunk` 事件（含 `type` / `current_node` / `content`）发射；`answer_chunk` 含 `type` / `current_node` / `content` / `request_id`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
 - 事件发射口径：`make_node` 恒定通过 `get_stream_writer()` 把 `messages` / `logs` 事件写入 LangGraph custom stream，不区分运行模式；`/ask` 与 `/getSimilarQA` 均固定以 `stream_mode="custom"` 消费。节点异常仍由 `logger` 记录业务日志。`messages` / `logs` / `answer_chunk` 事件均带 `request_id`，与响应头 `X-Request-ID`、所有 loguru 日志（patcher 自动注入）使用同一个值。
-- LLM 调用口径：客户端独立在 `app/infrastructure/llm/`（`LLMService`），业务层只调 `invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法。正常返回不向 custom stream 推送「大模型输入 / 输出」调试信息；成功调用记录一次「模型 / 端点 / 请求ID / 尝试次数 / 耗时 / token 用量」日志，调用异常、JSON 不可解析、结构校验失败、文本响应为空或流式生成中断时，把 `system_prompt`、`user_input`、原始返回、已生成内容、模型与端点、异常堆栈写入错误日志（不记录 api_key）；长上下文由 `app/core/log_context.py` 统一保留首尾、截断中段（默认 2000 字符），避免故障期一次抖动产生多条超长 ERROR。文件 sink 默认 `INFO` 级，需要完整调试信息时由部署方显式开启。
+- LLM 调用口径：客户端独立在 `app/infrastructure/llm/`（`LLMService`），业务层只调 `invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法。正常返回不向 custom stream 推送「大模型输入 / 输出」调试信息；成功调用记录一次「模型 / 端点 / 请求ID / 尝试次数 / 耗时 / token 用量」日志，调用异常、JSON 不可解析、结构校验失败、文本响应为空或流式生成中断时，把 `system_prompt`、`user_input`、原始返回、已生成内容、模型与端点、异常堆栈写入错误日志（不记录 api_key）；长上下文由 `app/core/log_context.py` 统一保留首尾、截断中段（默认 2000 字符），避免故障期一次抖动产生多条超长 ERROR。文件 sink 默认 `INFO` 级，需要完整调试信息时由部署方通过 `configure_logging(file_level="DEBUG")` 显式开启。
   - **传输层**：按 `LLM_MAX_RETRIES` 指数退避 + 抖动重试，仅对连接失败 / 超时 / 429 / 5xx 生效，4xx 与未分类异常不重试；SDK 自带重试显式关闭，避免叠加放大。整体超时与流式单 chunk 读超时均可配置。
   - **内容层**：`LLM_CONTENT_RETRIES` 控制 JSON 不可解析 / 空文本 / 结构校验失败后的二次调用，把失败原因回注到 user_input；耗尽后仍走原有兜底（`fallback` / 空串）。
   - **配额与复用**：`LLM_RPM` / `LLM_TPM` 是进程级共享的双令牌桶，按真实 usage 结算；`LLM_RATE_LIMIT_MAX_WAIT`（默认 60 秒）限制单次调用为配额排队的最长时间，超限抛 `TimeoutError` 走原有兜底，不无限挂起；`LLM_CACHE_*` 控制响应缓存（LRU + TTL），并发的相同 prompt 由 singleflight 合并为一次上游请求；流式不缓存。
@@ -295,7 +297,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | `circuit_breaker.py` | `CircuitBreaker`：连续失败熔断、冷却后半开试探；由 `client.py` 决定是否切备用端点 |
 | `structured.py` | pydantic / JSON Schema 本地校验、Schema 提示注入、缓存签名 |
 
-SDK 自带重试由 `max_retries=0` 显式关闭，避免与本模块重试叠加上游压力；`max_retries` 只计首次失败后的传输层重试，`content_retries` 独立计内容级重试，退避为指数增长叠加随机抖动。`timeout` 作为整体请求超时下发给端点，`LLM_STREAM_READ_TIMEOUT` 约束流式单个 chunk 的等待上限。INT / ANS / EXEC 三个模型各装配一个 `LLMService` 实例，共用一份 `Settings.LLM_CALL` 策略与同一份共享 limiter / cache；启动预热也走 `invoke_text`，同样受策略与调用日志覆盖。EXEC 的 agent 链路不把 `LLMService` 当 model 传（其 `invoke_*` 会吞掉 `tool_calls`），而是用 `exec_llm.llm` 保留原生 `bind_tools`，再由 `app/core/llm_governance.py` 的 `GovernanceCallbackHandler` 在 callback 生命周期里复用同一份 limiter / breaker / cache 并重放同口径成功失败日志；熔断切换放节点层。流式失败日志中的「已生成内容」由客户端统一记录，`answer_generation` 的流式生成与失败上下文日志由客户端处理。`candidate_selection` 的局部 `Semaphore(8)` 作为单请求并发上限，与全局 RPM / TPM 配额形成两层防护。
+SDK 自带重试由 `max_retries=0` 显式关闭，避免与本模块重试叠加上游压力；`max_retries` 只计首次失败后的传输层重试，`content_retries` 独立计内容级重试，退避为指数增长叠加随机抖动。`timeout` 作为整体请求超时下发给端点，`LLM_STREAM_READ_TIMEOUT` 约束流式单个 chunk 的等待上限。INT / ANS / EXEC 三个模型各装配一个 `LLMService` 实例，共用一份 `Settings.LLM_CALL` 策略与同一份共享 limiter / cache；启动预热也走 `invoke_text`，同样受策略与调用日志覆盖。EXEC 的 agent 链路不把 `LLMService` 当 model 传（其 `invoke_*` 会吞掉 `tool_calls`），而是用 `exec_llm.llm` 保留原生 `bind_tools`，再由 `app/core/llm_governance.py` 的 `GovernanceCallbackHandler` 在 callback 生命周期里复用同一份 limiter / breaker / cache 并重放同口径成功失败日志；熔断切换放节点层。流式失败日志中的「已生成内容」由客户端统一记录，`answer_generation` 的流式生成与失败上下文日志由客户端处理。`candidate_selection` 的局部 `Semaphore(8)` 作为单请求并发上限，与全局 RPM / TPM 配额形成两层防护。`GovernanceCallbackHandler` 另提供 `prune()` / `stats()`，并在 `finally` 中无条件回收临时条目，取消 / 重试 / 流式中断不会留下悬挂条目。
 
 ### 全链路请求标识
 
@@ -413,6 +415,8 @@ NodeSpec(
 
 主链路的并发与调用数口径：RAG 两路检索并发执行；关键词命中后的各 `get_ids` 查询以 `Semaphore(8)` 限流并发、按原顺序汇总，保证补回顺序不变；`qa_match` 由「唯一匹配判断 + 兜底择优投机并行」改为两阶段判定，仅当未唯一确定时才发起第二次 LLM，减少 unique 路径的白发调用；`FileTools.load_files` 用每请求独立暂存目录 + `Semaphore(4)` 并发处理附件，并设整批总超时。规则 spec 查询与上述三处 TTL 缓存均带失效兜底，上游一次故障不会被缓存成长期空数据。
 
+GBase 池的 `probe()` 借还连接执行 `SELECT 1`，供 `/ready` 探活；`FileTools.load_files` 的整批总超时为 `BATCH_TIMEOUT_SECONDS=600` 秒。关键词 / 规则 / 接口说明的 TTL 缓存为进程内生效，多实例部署时各实例独立；强制刷新可重启实例或调用各模块 `clear_cache()`。
+
 
 ## 验证
 
@@ -423,7 +427,7 @@ ruff check . --select F                          # 错误级静态检查
 ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
 ```
 
-判定标准：`pytest -q` 以 `206 passed` 结束；`ruff check` 以 `All checks passed!` 结束；
+判定标准：`pytest -q` 以 `206 passed`、13 subtests passed 结束；`ruff check` 以 `All checks passed!` 结束；
 `compileall` 静默且退出码为 0 即通过。这三项不依赖外部服务；`tests/test_llm_infrastructure.py` 用假 LLM 覆盖配额、缓存、熔断、备用端点、结构化校验与内容级重试，`tests/test_resilience_refactor.py` 覆盖请求级任务回收、SSE 心跳、就绪探针、超时策略、限流最大等待、日志截断与治理状态清理，`tests/manual/` 下的脚本需在上游全部可达后手动执行。
 
 `tests/manual/` 脚本的执行命令与可判定成功信号（成功信号取自脚本 stdout 打印）：
