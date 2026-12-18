@@ -1,7 +1,6 @@
 """工具入参一致性守护：args_schema 字段与函数签名必须逐字段对齐。
 
 用 AST 静态检查，不需要安装 langchain / pydantic，避免「加字段只改一处」的漂移。
-由 xiaoxin_KAS/tests/test_tool_schema.py 迁入，TOOLS_DIR 改为 app/agents/tools。
 """
 import ast
 import unittest

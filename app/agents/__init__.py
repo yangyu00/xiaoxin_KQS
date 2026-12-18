@@ -1,4 +1,4 @@
-"""多接口分支的 Agent 能力域（原 xiaoxin_KAS 的 executor 能力迁入 KQS）。
+"""多接口分支的 Agent 能力域。
 
 分层：prompts / middleware / state 为 agent 定义，tools 与 dispatch 为执行，
 gateway 复用 KQS 取数客户端，runner 负责节点内流式编排，

@@ -1,4 +1,4 @@
-"""Agent 工具访问 KQS 既有客户端的门面，替代 KAS 的 infra/resources.py。
+"""Agent 工具访问 KQS 既有客户端的门面。
 
 不新建 httpx 客户端、不新建 GBase 连接池、不新建配置机制：全部复用
 AppContext 已装配的 RAGService / ZCClient / NKClient / Settings。

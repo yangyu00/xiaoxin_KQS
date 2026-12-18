@@ -1,4 +1,4 @@
-"""工具返回值的统一 JSON 序列化（由 xiaoxin_KAS 迁入）。"""
+"""工具返回值的统一 JSON 序列化。"""
 from __future__ import annotations
 
 import json

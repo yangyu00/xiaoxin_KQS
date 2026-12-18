@@ -1,4 +1,4 @@
-"""Executor Agent 的自定义状态（由 xiaoxin_KAS/app/domain/state.py 精简而来）。
+"""Executor Agent 的自定义状态。
 
 只保留 agent 子图需要的输入；gateway 由 runner 注入，不进 KQS 的 GraphState，
 也不进任何 emit 白名单。

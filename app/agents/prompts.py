@@ -1,9 +1,8 @@
 # ruff: noqa: E501  # 提示词文本为长行原文，按 KAS 口径保留
-"""Executor Agent 的提示词模板（由 xiaoxin_KAS/app/core/agent/prompts.py 迁入并调整）。
+"""Executor Agent 的提示词模板。
 
-调整点：知识返回的 action: call_tool 已由 app.agents.dispatch 确定性执行，
-因此删去「指令提取 / 批量执行」这两段对模型的约束，改为说明 tool_result
-由系统产出；其余角色、SOP 优先级、工具定义、重试与回复规范保持原样。
+知识返回的 action: call_tool 已由 app.agents.dispatch 确定性执行，
+tool_result 由系统产出；角色、SOP 优先级、工具定义、重试与回复规范照此口径。
 """
 from __future__ import annotations
 

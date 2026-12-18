@@ -17,7 +17,7 @@
 | --- | --- |
 | `client.py` | `RAGService.query`（清洗后问题 + 摘要两次检索）、`RAGService.spec_query`（按 ID 取回） |
 | `keywords_client.py` | `get_keywords()`、`get_ids(keyword)`；均可传可选 `reasons` 收集 HTTP 非 200 / 异常 / 空结果 / 非列表结构的原因 |
-| `retrieved_add.py` | `RetrievedAddService.add_retrieved_with_reasons`：命中关键词后按 ID 补回 QA 条目，并返回召回链路原因；`add_retrieved` 为保持旧签名的薄封装 |
+| `retrieved_add.py` | `RetrievedAddService.add_retrieved_with_reasons`：命中关键词后按 ID 补回 QA 条目，并返回召回链路原因；`add_retrieved` 为薄封装 |
 | `metadata.py` | metadata 统一解析：跳转 / 多接口 / 是否需要查业务数据 / 接口编码 |
 | `models.py` | `SearchResultItem`、`SearchResponseData`、`QueryByIdsRequest`（Pydantic v2） |
 

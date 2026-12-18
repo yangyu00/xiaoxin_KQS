@@ -6,7 +6,7 @@
 - (A,B)：括号内为 AND 组
 - 逗号 / 顿号：分隔多个 OR 项
 
-由 xiaoxin_KAS/app/core/knowledge_rules.py 迁入；本模块只用标准库，可独立单测。
+本模块只用标准库，可独立单测。
 """
 from __future__ import annotations
 

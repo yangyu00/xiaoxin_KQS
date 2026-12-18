@@ -1,4 +1,4 @@
-"""条件规则解析单测（零第三方依赖；由 xiaoxin_KAS 迁入，import 路径改为 app.agents）。"""
+"""条件规则解析单测（零第三方依赖）。"""
 import unittest
 
 from app.agents.knowledge_rules import (

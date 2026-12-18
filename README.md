@@ -14,7 +14,7 @@
 
 外部 HTTP 统一由 `app/infrastructure/http.py` 的共享连接池与 `TimeoutPolicies` 超时表管理，全部依赖经 `AppContext` 显式注入并在 `aclose()` 释放；请求级后台预取任务由 `app/core/tasks.py` 登记，在 HTTP 层 `finally` 统一取消回收，客户端断连不会留下悬挂协程。
 
-运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 77 个键（含 SELF_HOST，其中 74 项为必用键、3 项为可选 EXEC 备用端点）；`Settings.validate()` 校验 INT/ANS/EXEC LLM、MinIO、GBase 四组必填项，并检查 `.env` 中 `${SELF_HOST}` 占位符是否已解析，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
+运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 77 个键（含 SELF_HOST，其中 68 项为必用键、9 项为可选备用端点：INT/ANS/EXEC 各 3 项）；`Settings.validate()` 校验 INT/ANS/EXEC LLM、MinIO、GBase 三组必填项，并检查 `.env` 中 `${SELF_HOST}` 占位符是否已解析，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
 
 时间口径依赖容器本地时区：`app/data_acquisition/party_interfaces/parameters.py` 的 `parse_time_range` / `compute_cycle` 与 `app/services/answer_generation.py` 使用无时区信息的 `datetime.now()`；`Dockerfile` 固定 `TZ=Asia/Shanghai`，`settings.py` 未提供 `TZ` 应用配置项，部署时需确认该时区与业务口径一致。
 
@@ -92,7 +92,7 @@ docker run -dit --name xiaoxin_kqs -p 23333:23333 \
 ```
 
 一键运行用 `./run.sh`（镜像需提前手动 `docker load -i <归档>.tar` 导入，脚本直接用已有镜像启动）或 `./run.sh build`
-（自行构建并启动），详见 `how_to_run`。脚本默认参数可由 `IMAGE_TAG` / `CONTAINER` / `PORT` / `NO_HEALTH` 环境变量覆盖（`NO_HEALTH=1` 启动后跳过 `/health` 等待）。三条固定约束：
+（自行构建并启动），详见 `how_to_run.txt`。脚本默认参数可由 `IMAGE_TAG` / `CONTAINER` / `PORT` / `NO_HEALTH` 环境变量覆盖（`NO_HEALTH=1` 启动后跳过 `/health` 等待）。三条固定约束：
 容器内进程 uid/gid 与执行脚本的用户一致、`--security-opt seccomp=unconfined`、
 整个项目目录直接挂载到 `/app`（可写）。
 
@@ -229,7 +229,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera)；`GBASE_USER` / `GBASE_PASSWORD` 默认空串 | 用户 / 密码两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
 | 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`ZHICE_STAFF_NO`(00000000)、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`、`NK_BALANCE_*` / `NK_BAOYUEFEI_*`（逐键默认值：`RAG_SERVICE_URL` / `QUERY_KNOWLEDGE_BY_IDS_URL` 为 `http://localhost:8001`，`ZC_USER_INFO_API_URL` 为 `http://localhost:8002`，`API_CODE_EXTEND_URL` / `HISTORY_LOG_URL` / `KEYWORDS_URL` / `KNOWLEDGE_IDS_BY_KEYWORD_URL` 为 `http://localhost:8005`，`DOC2MD_URL` 为 `http://localhost:23345/api/v1/convert`）、`INFO_QUERY_TIMEOUT`(300)、`DOC2MD_URL`、`DOC2MD_TIMEOUT`(360) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供；`NK_*` 与 `EXEC_LLM_BASE_URL` 属外部固定上游，不写 `${SELF_HOST}` |
 上述上游地址与凭据属外部依赖，由部署环境提供；本文档不列取值。
-全部配置项共 77 个键（含 `SELF_HOST`；74 项必用 + 3 项 EXEC 备用端点），键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`SELF_HOST` 由 `run.sh` 注入部署机 IP，`.env.example` 中 9 处本机地址以 `${SELF_HOST}` 引用它。`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 除上表四组外，还会检查本机地址占位符是否已解析，并在 `RUN_MODE != PROD` 时发 `RuntimeWarning`。
+全部配置项共 77 个键（含 `SELF_HOST`；68 项必用 + 9 项备用端点：INT/ANS/EXEC 各 3 项），键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`SELF_HOST` 由 `run.sh` 注入部署机 IP，`.env.example` 中 9 处本机地址以 `${SELF_HOST}` 引用它。`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 除上表三组外，还会检查本机地址占位符是否已解析，并在 `RUN_MODE != PROD` 时发 `RuntimeWarning`。
 
 **GraphState 键清单（34 个，`app/domain/state.py`）**：`initial_state()` 构造的初始状态为
 `history_id=None`、`file_id_list=None`、`user_id=None`、`create_time=None`、`session_id=None`、
@@ -253,11 +253,12 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | 外部依赖键组 | 缺失行为 | 获取渠道 / 责任人（占位） |
 | --- | --- | --- |
 | `INT_LLM_*` / `ANS_LLM_*` 的 `BASE_URL` / `API_KEY` / `MODEL_NAME` | `Settings.validate()` 报缺项，`lifespan` 抛 `RuntimeError` 阻断启动 | （待部署方填写；仓库不提供取值） |
+| `EXEC_LLM_*` 的 `BASE_URL` / `API_KEY` / `MODEL_NAME` | `Settings.validate()` 报缺项，`lifespan` 抛 `RuntimeError` 阻断启动 | （待部署方填写；仓库不提供取值） |
 | `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`、`GBASE_USER` / `GBASE_PASSWORD` | 同上，阻断启动 | （待部署方填写；仓库不提供取值） |
 | `GBASE_HOST` / `GBASE_PORT`、`REDIS_HOST` / `REDIS_PORT`、`RAG_SERVICE_URL` 及 `settings.py` 中其余 `*_URL` 端点 | `Settings` 使用代码内默认值，不阻断启动 | （待部署方填写；仓库不提供取值） |
 | 能开 nk 各业务内嵌的 OpenAPI 地址与凭据（`app/data_acquisition/party_interfaces/nengkai/`） | 不经环境变量注入；缺失或不可达时该业务请求无法到达上游，`InfoQueryService._safe_query` 把异常转成「查询失败: ...」/「执行异常: ...」文本回填 `ref_info`（推断，属外部依赖） | （待部署方填写；仓库不提供取值） |
 
-`INT_LLM_FALLBACK_*` / `ANS_LLM_FALLBACK_*` 同属外部依赖但为可选项，留空即不启用熔断切换，不影响启动。
+`INT_LLM_FALLBACK_*` / `ANS_LLM_FALLBACK_*` / `EXEC_LLM_FALLBACK_*` 同属外部依赖但为可选项，留空即不启用熔断切换，不影响启动。
 
 补充：`tests/manual/llm_connectivity.py` 与 `sql_api_connectivity.py` 不读仓库根 `.env`，两脚本按 `Path(__file__).resolve().parent.parent / ".env"`（即 `tests/.env`）加载；所读 `INT_LLM_*` / `ZC_USER_INFO_API_URL` 的键名与缺失行为见上表，属外部依赖。`tests/.env` 由部署方提供，键名同主 `.env` 对应项；获取渠道 / 责任人：待部署方填写；缺失时两脚本读不到端点地址与凭据，连通性检查不通过（推断，属外部依赖）。
 
@@ -313,7 +314,6 @@ SDK 自带重试由 `max_retries=0` 显式关闭，避免与本模块重试叠�
 | `party_interfaces/` | 甲方查询接口：智策中枢 zc、能开 nk、GBase | `InfoQueryService`（编排）、`ZCClient`、`NKClient`、`QueryParameterBuilder`、`nengkai/`、`gbase.py` | [zc 参数与提取方式、nk 各业务入参](app/data_acquisition/party_interfaces/README.md) |
 
 - zc 采用「全量提取参数、一次性下发、接收方自动过滤」；nk 每个业务维护专属入参和处理逻辑。
-- B 侧不直接读 metadata 原文，只通过 A 侧的 `metadata.extract_full_code` 拿接口编码。
 - 边界、模块归属与新增接口 / 字段的约定见 [app/data_acquisition/README.md](app/data_acquisition/README.md)。
 
 ### 一次请求的链路
@@ -425,6 +425,7 @@ python -m compileall -q app tests                 # 全量语法检查
 pytest -q                                        # 206 个纯逻辑单元测试
 ruff check . --select F                          # 错误级静态检查
 ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
+curl -s http://127.0.0.1:23333/ready                # 就绪探针验收
 ```
 
 判定标准：`pytest -q` 以 `206 passed`、13 subtests passed 结束；`ruff check` 以 `All checks passed!` 结束；
@@ -440,7 +441,7 @@ ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
 - `tests/manual/look_data.py`：只定义 `retrieved_qa` / `candidate_qa` 样例数据，无 `main` 入口，不单独执行。
 - `python tests/manual/ask_agent_smoke.py --url http://127.0.0.1:23333/ask`：出现 `✅ 收到 [DONE]` 视为流完整结束且事件类型未越出契约（需上游可达）。
 
-## 多接口分支：Executor Agent（原 xiaoxin_KAS 融合）
+## 多接口分支：Executor Agent
 
 ### 融合边界
 
@@ -458,7 +459,7 @@ ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
 ### 节点内链路
 
 ```
-multi_api 节点（NodeSpec 计时 / emit / on_error 照旧）
+multi_api 节点
  ├─ main_sop / sop_cache ← 本轮 retrieved_qa / matched_qa（省掉原 integrate_info 的重复请求）
  ├─ create_agent(model=exec_llm.llm, tools=TOOLS, middleware=[ExecutorMiddleware])
  │    ├─ get_knowledge     按 ID 取动态 SOP；action: call_tool 确定性执行
@@ -473,7 +474,7 @@ multi_api 节点（NodeSpec 计时 / emit / on_error 照旧）
 | --- | --- |
 | `app/agents/event_adapter.py` | **唯一**事件翻译点：`messages` / `warning` / `error` → `answer_chunk`；`logs` / `tool_monitor` / `redirection` → `logs`；`formTable` 直发；`redirection` 白名单「账单 / 流量 / 家庭宽带 / 余额溯源」映射 `redirection_uri` 后 break |
 | `app/agents/runner.py` | 构造 agent 输入、`astream(["messages","custom"])`；不引入第二张编译子图；备用端点 agent 启动预编译，熔断时节点层二选一 |
-| `app/agents/dispatch.py` | `action: call_tool` 的确定性执行，结果并入 `tool_result`；`tool_parameters` 支持单 dict 或 list（向后兼容扩展）；每次实调发 `tool_monitor` |
+| `app/agents/dispatch.py` | `action: call_tool` 的确定性执行，结果并入 `tool_result`；`tool_parameters` 支持单 dict 或 list；每次实调发 `tool_monitor` |
 | `app/agents/gateway.py` | 工具访问 KQS 既有 `RAGService` / `ZCClient` / `NKClient` 的门面，不新建 httpx 客户端与 GBase 连接池 |
 | `app/core/llm_governance.py` | EXEC 组治理回调：`on_llm_start` 熔断检查 + 配额预扣，`on_llm_end` 按真实 usage 结算 + 成功日志，`on_llm_error` 全额退还 + 失败上下文日志（不含 api_key） |
 | `app/domain/zhice_params.py` | 智策入参归一化 / 请求体构造 / 余额趋势图，零依赖纯函数 |

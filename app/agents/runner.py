@@ -2,7 +2,6 @@
 
 不引入第二张编译子图：KQS 的 make_node 统一计时 / emit / 异常兜底，
 本运行器只负责「构造 agent 输入 + 产出 (mode, chunk)」。
-KAS MultiAPIWorkflow 的 SSE 字符串包装与 [DONE] 生成整段删除。
 """
 from __future__ import annotations
 

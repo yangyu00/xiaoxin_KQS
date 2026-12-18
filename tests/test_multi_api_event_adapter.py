@@ -87,7 +87,7 @@ class TestEventAdapter(unittest.TestCase):
     def test_form_table_emitted_at_finish_only_once(self):
         table = {"type": "formTable", "answerType": 3, "content": [{"a": 1}]}
         self.assertTrue(self.adapter.consume("custom", table))
-        self.assertEqual(self.writer.events, [])  # 融合前也是在流末尾发
+        self.assertEqual(self.writer.events, [])
         self.adapter.finish()
         self.assertEqual(self.writer.events, [table])
         self.assertIs(self.adapter.form_table, table)
@@ -108,7 +108,7 @@ class TestEventAdapter(unittest.TestCase):
                     "tool_name": "invoke_agent",
                     "input_args": {"agent_name": name},
                 })
-                self.assertFalse(ok)  # 命中即 break（融合前行为）
+                self.assertFalse(ok)  # 命中即 break
                 self.assertEqual(w.events[0]["type"], "logs")
                 self.assertEqual(a.redirection_uri, expected)
                 self.assertEqual(a.needs_redirection, bool(expected))

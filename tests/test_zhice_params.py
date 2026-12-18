@@ -1,4 +1,4 @@
-"""智策入参归一化单测（由 xiaoxin_KAS 迁入，import 改为 app.domain.zhice_params）。"""
+"""智策入参归一化单测。"""
 import unittest
 from datetime import datetime
 

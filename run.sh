@@ -61,7 +61,7 @@ usage() {
      也可直接给 .env 里的 SELF_HOST 填值。字段模板见 .env.example。
 
 镜像准备：自行执行 docker load -i <归档>.tar 或 ./run.sh build；
-         脚本启动时不再查找 / 导入任何 tar 包。旧参数 load 仅作兼容，等价于 start。
+         脚本启动时不再查找 / 导入任何 tar 包。参数 load 等价于 start。
 EOF
 }
 

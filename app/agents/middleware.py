@@ -1,6 +1,6 @@
 """Executor Agent 中间件：提示词注入、工具监控、重定向终止、空回复兜底。
 
-由 xiaoxin_KAS/app/core/agent/middleware.py 迁入；日志改走 loguru，
+日志走 loguru，
 由 app/core/logging.py 的 patcher 自动附带 request_id，与全链路一致。
 """
 from __future__ import annotations

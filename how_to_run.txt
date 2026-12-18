@@ -4,11 +4,10 @@
   本次部署以 codeload 实际下载、解压得到的包体文件清单为唯一事实源（路径 + 大小 +
   sha256 + mode）。仓库网页快照、codeload 首页 HTML、网页里展示的 README / 提交历史 /
   目录树、历史结论与本机残留目录一律只作待核对线索，不作文件存在性、内容、参数依据。
-  包体内三文件探测结果：Dockerfile 存在、run.sh 存在、how_to_run.txt 不存在（包体内
-  运行说明为 how_to_run，无 .txt 后缀，按严格文件名判定不计入本清单）。
-  三态处置：Dockerfile 沿用、run.sh 沿用、how_to_run.txt 新建。本文件为宿主机挂载侧
-  补丁，不回填归档的源码层；归档源码层内 Dockerfile / run.sh / how_to_run 仍为包体原哈希。
-  包体清单与网页快照的差异登记见《部署交付说明.md》「网页快照线索差异登记」。
+  包体内三文件探测结果：Dockerfile 存在、run.sh 存在、how_to_run.txt 存在（包体内
+  运行说明即 how_to_run.txt，带 .txt 后缀）。
+  三态处置：三文件均沿用。本文件为包体内运行说明，
+  不回填归档的源码层；归档源码层内 Dockerfile / run.sh / how_to_run.txt 仍为包体原哈希。
 
 1. 前置条件
   docker CLI 与 daemon 可用；导入或构建出镜像 xiaoxin-kqs:v2；项目根目录含
@@ -34,17 +33,17 @@
     ./run.sh              start，默认：直接用已导入镜像启动（镜像需提前手动 docker load）
     ./run.sh run          start 别名
     ./run.sh build        docker build -t <IMAGE_TAG> . 后启动（需能拉取 python:3.11-slim）
-    ./run.sh load         兼容参数，等价于 start
+    ./run.sh load         等价于 start
     ./run.sh health       查询一次 /health
     ./run.sh logs         docker logs -f <CONTAINER>
     ./run.sh stop         docker rm -f <CONTAINER>
     ./run.sh help         显示 usage()
   可覆盖环境变量：IMAGE_TAG（默认 xiaoxin-kqs:v2）、CONTAINER（默认 xiaoxin_kqs）、
   PORT（默认 23333）、NO_HEALTH=1（启动后跳过 /health 等待）、SELF_HOST（显式指定部署机 IP）。
-  五件套现状（均沿用原实现，未改一字）：
+  五件套现状：
     非 root：HOST_UID="$(id -u)" / HOST_GID="$(id -g)"，--user "${HOST_UID}:${HOST_GID}"，
              启动回显「运行身份：  uid:gid（与执行 ./run.sh 的用户一致）」；
-             镜像 config.User 为 0:0，会被运行时 --user 覆盖，属运行时参数不进 config。
+             镜像内 USER app，会被运行时 --user 覆盖，属运行时参数不进 config。
     seccomp：固定 --security-opt seccomp=unconfined，回显「安全选项：  seccomp=unconfined」。
     挂卷：PROJECT_DIR="$(pwd -P)"，-v "${PROJECT_DIR}:/app" 放公共段，
           回显「项目挂载：  <项目根> -> /app（可写；改源码 / .env 后重启容器生效）」；

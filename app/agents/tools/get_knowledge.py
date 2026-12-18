@@ -1,8 +1,8 @@
 """get_knowledge：按 ID 取动态 SOP，并确定性执行知识返回的 action: call_tool。
 
-融合前 action 靠提示词约束模型自行调用；现在由 app.agents.dispatch 的
-run_actions 顺序执行全部 action，结果并入 tool_result 字段返回，模型只需
-基于结果生成回复。tool_monitor 事件形状与 awrap_tool_call 一致。
+由 app.agents.dispatch 的 run_actions 顺序执行全部 action，结果并入
+tool_result 字段返回，模型只需基于结果生成回复。tool_monitor 事件形状与
+awrap_tool_call 一致。
 """
 from __future__ import annotations
 

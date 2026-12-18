@@ -1,6 +1,5 @@
 """get_knowledge 返回 action: call_tool 时的确定性分发（零第三方依赖）。
 
-融合前靠系统提示里的「指令提取 / 批量执行」让模型自行决定调用，属于模型自由度；
 本模块把 action 的执行收敛为代码路由：工具实现以 handler 注入，结果并入
 get_knowledge 返回的 tool_result 字段，并为每次实调发出与 awrap_tool_call
 同形状的 tool_monitor 事件。
