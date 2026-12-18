@@ -1,0 +1,122 @@
+小信知识问答系统（xiaoxin_KQS v2）· 运行说明（how_to_run.txt）
+
+0. 文档口径与唯一事实源
+  本次部署以 codeload 实际下载、解压得到的包体文件清单为唯一事实源（路径 + 大小 +
+  sha256 + mode）。仓库网页快照、codeload 首页 HTML、网页里展示的 README / 提交历史 /
+  目录树、历史结论与本机残留目录一律只作待核对线索，不作文件存在性、内容、参数依据。
+  包体内三文件探测结果：Dockerfile 存在、run.sh 存在、how_to_run.txt 不存在（包体内
+  运行说明为 how_to_run，无 .txt 后缀，按严格文件名判定不计入本清单）。
+  三态处置：Dockerfile 沿用、run.sh 沿用、how_to_run.txt 新建。本文件为宿主机挂载侧
+  补丁，不回填归档的源码层；归档源码层内 Dockerfile / run.sh / how_to_run 仍为包体原哈希。
+  包体清单与网页快照的差异登记见《部署交付说明.md》「网页快照线索差异登记」。
+
+1. 前置条件
+  docker CLI 与 daemon 可用；导入或构建出镜像 xiaoxin-kqs:v2；项目根目录含
+  pyproject.toml、README.md、app/ 与 .env（run.sh 的 require_project 会逐项检查）。
+  Python >= 3.11 仅在不使用容器、本地 uvicorn app.main:app 时需要；容器内运行时、
+  离线依赖与命令已由自包含归档提供，无需联网装依赖。
+  外部上游（三个 LLM 端点、GBase、Redis、MinIO、RAG 与各 *_URL）由部署方在容器外提供；
+  启动期只访问 GBase 与三个 LLM 端点，其余在请求期按需访问。
+
+2. 准备配置
+  .env 不进镜像，随整个项目目录挂载进入容器为 /app/.env；字段模板为 .env.example，
+  共 77 个键（含 SELF_HOST），键集合与随包 .env 一致。
+  本机地址统一写 ${SELF_HOST}，由 run.sh 自动探测部署机 IP 并以 -e 注入，换服务器零改动；
+  多网卡时用 SELF_HOST=<部署机IP> ./run.sh 指定，或给 .env 里 SELF_HOST 填值。
+  Settings.validate() 在启动期检查 INT_LLM_* / ANS_LLM_* / EXEC_LLM_* 三组 BASE_URL /
+  API_KEY / MODEL_NAME、MINIO_ACCESS_KEY / MINIO_SECRET_KEY、GBASE_USER / GBASE_PASSWORD，
+  缺一即阻断启动；并检查本机地址占位符是否已解析。凭据只在运行时注入，不写入镜像。
+  时间口径依赖容器本地时区，镜像内已固定 TZ=Asia/Shanghai（Dockerfile 的 ENV），
+  settings.py 不提供 TZ 应用配置项，run.sh 不注入 -e TZ。
+
+3. 用 run.sh 启动
+  与 usage() 一一对应，模式按本仓库实际能力裁剪，不新增调度 / 清理 / 测试目录模式：
+    ./run.sh              start，默认：直接用已导入镜像启动（镜像需提前手动 docker load）
+    ./run.sh run          start 别名
+    ./run.sh build        docker build -t <IMAGE_TAG> . 后启动（需能拉取 python:3.11-slim）
+    ./run.sh load         兼容参数，等价于 start
+    ./run.sh health       查询一次 /health
+    ./run.sh logs         docker logs -f <CONTAINER>
+    ./run.sh stop         docker rm -f <CONTAINER>
+    ./run.sh help         显示 usage()
+  可覆盖环境变量：IMAGE_TAG（默认 xiaoxin-kqs:v2）、CONTAINER（默认 xiaoxin_kqs）、
+  PORT（默认 23333）、NO_HEALTH=1（启动后跳过 /health 等待）、SELF_HOST（显式指定部署机 IP）。
+  五件套现状（均沿用原实现，未改一字）：
+    非 root：HOST_UID="$(id -u)" / HOST_GID="$(id -g)"，--user "${HOST_UID}:${HOST_GID}"，
+             启动回显「运行身份：  uid:gid（与执行 ./run.sh 的用户一致）」；
+             镜像 config.User 为 0:0，会被运行时 --user 覆盖，属运行时参数不进 config。
+    seccomp：固定 --security-opt seccomp=unconfined，回显「安全选项：  seccomp=unconfined」。
+    挂卷：PROJECT_DIR="$(pwd -P)"，-v "${PROJECT_DIR}:/app" 放公共段，
+          回显「项目挂载：  <项目根> -> /app（可写；改源码 / .env 后重启容器生效）」；
+          loguru 写 /app/logs/app.log，日志落在该挂载卷内，删容器不丢数据。
+    端口：PORT 遵循「命令行 > 默认」（-v 映射与进程监听同为 23333），
+          回显 -p ${PORT}:23333；Dockerfile 的 CMD 固定监听 23333、EXPOSE 23333。
+    -e TZ：不注入；镜像内 ENV TZ=Asia/Shanghai 固定，避免宿主机 TZ 漂移。
+  绕过 run.sh 的等价命令须带齐同样参数（--user / --security-opt / -v / -p / -e SELF_HOST /
+  --restart unless-stopped），见第 5 节。
+
+4. 容器命名 / 日志 / 清理
+  固定 --name xiaoxin_kqs（CONTAINER 可覆盖）；后台常驻 -dit + --restart unless-stopped，
+  不加 --rm。./run.sh start 会先 docker rm -f 同名容器再启动。
+  ./run.sh logs 跟随容器日志；./run.sh stop 停止并删除容器；日志由 loguru 写
+  /app/logs/app.log，随挂卷持久化；排障标识 X-Request-ID 与日志中 request_id 一致。
+
+5. 自行构建或导入镜像：两条路径各自适用场景
+  A 标准 Dockerfile（联网 + daemon 直接 build）：适用于能拉取 python:3.11-slim、
+    能访问语言包源的开发 / 构建环境。
+      docker build -t xiaoxin-kqs:v2 .
+      ./run.sh build
+    只 COPY pyproject.toml / README.md / app/，依赖层单独成层，不复制 .env。
+  B 自包含归档（本次主交付，Image Spec v1.2 / docker save 语义）：适用于离线、
+    无基础镜像缓存、语言包源不可达的部署环境；load 后无需拉基础镜像、无需联网装依赖。
+      docker load -i xiaoxin-kqs-v2.tar
+      docker images | grep xiaoxin-kqs
+      ./run.sh
+    归档三层：L1 精简运行时与命令层（含解释器、sh/dash、CA、时区、CA 证书、运维命令
+    与 DT_NEEDED 递归闭包系统库）、L2 离线依赖展开、L3 codeload 源码与构建文件到 /app。
+    容器以 /usr/local/bin/docker-entrypoint.sh 为 ENTRYPOINT（api / full 分支），
+    CMD 仍为 python -m uvicorn app.main:app --host 0.0.0.0 --port 23333。
+  绕过 run.sh 的等价命令（两条路径相同，参数须带齐）：
+      docker run -dit --name xiaoxin_kqs -p 23333:23333 \
+        --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined \
+        -v "$(pwd):/app" -e "SELF_HOST=$(hostname -I | cut -d' ' -f1)" \
+        --restart unless-stopped xiaoxin-kqs:v2
+
+6. 端口口径
+  容器内固定 23333（API_PORT 默认值，CMD 监听 0.0.0.0:23333，EXPOSE 23333，
+  HEALTHCHECK 轮询 http://127.0.0.1:23333/health）；宿主机端口由 PORT 覆盖，
+  映射 -p ${PORT}:23333。GET /health 是启动成功判定信号，只表示进程已起来、不探测外部依赖；
+  GET /ready 是就绪探针（GBase / Redis 短超时探活 + 治理状态），异常返回 503，
+  属聚合型健康端点，只作复核不判存活。
+
+7. 进程结构与启动后自检
+  单进程 FastAPI（uvicorn app.main:app），lifespan 内依次 Settings.validate() 与
+  AppContext.startup()；后者建 GBase 连接池并按 WARMUP_ON_STARTUP 预热三个 LLM 客户端。
+  docker exec <容器> sh -c 'ps -ef'            查看进程结构
+  docker exec <容器> ls -l /app/logs           查看日志产物
+  docker exec -it <容器> /bin/bash             进入容器交互排障
+  docker exec <容器> sh -c 'grep -n "" /app/README.md | head -20'   文档核对
+  docker inspect <容器>                        核对挂载与 --user 实际生效值
+  ./run.sh health 或 curl -s http://127.0.0.1:23333/health
+  上述 docker exec 用到的 sh / ps / ls / grep / head / bash 均在归档 L1 命令集内，
+  与《部署交付说明.md》的命令需求清单逐条对应。
+
+8. 常见问题 Q&A
+  Q：怎么确认非 root？
+  A：docker exec -it xiaoxin_kqs /bin/bash 后执行 id，uid/gid 应与执行 ./run.sh 的用户一致；
+     ./run.sh 启动回显亦打印「运行身份」。scratch 型运行时若无 shell，可用
+     docker inspect 看 Config.User 与 --user 覆盖结果（归档已提供 /bin/bash，无需替代）。
+  Q：--security-opt seccomp=unconfined 有什么影响？
+  A：放开系统调用过滤、隔离强度低于默认 profile，属本项目三条固定约束之一；
+     该参数不写进镜像 config，只在 docker run 命令行生效。
+  Q：换服务器要改哪些配置？
+  A：常规直接 ./run.sh，自动探测新机器 IP；多网卡用 SELF_HOST=<IP> ./run.sh；
+     上游服务需监听 0.0.0.0（或部署机 IP）。
+  Q：启动失败、/health 不通？
+  A：先看 ./run.sh logs 与 /app/logs/app.log；三组 LLM 三项、MINIO 两项、GBASE 两项
+     缺一即阻断启动；SELF_HOST 未注入时 validate() 明确报错；GBase 建连失败仍会阻断，
+     WARMUP_ON_STARTUP=false 只能跳过 LLM 预热。/ready 返回 503 表示上游不就绪，
+     不代表进程该被重启。
+  Q：需要联网装依赖吗？
+  A：用自包含归档不需要；用 ./run.sh build 走标准 Dockerfile 路径，需要能拉取
+     python:3.11-slim 与语言包源。
