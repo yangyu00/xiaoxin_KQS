@@ -81,9 +81,8 @@ async def preprocess_query(state: GraphState, ctx: AppContext) -> StatePatch:
     question = state["original_question"]
     additional_info = state.get("additional_info")
 
-    # 一次结构化 LLM 调用同时完成清洗 / 摘要 / 要素 / 编码 / 附件判断，
-    # 取代改造前 gather 并发的 clean_question(内含 2~3 次)、get_prodid、
-    # is_error_attachment（3~5 次调用）。正则类抽取不调用模型，直接叠加。
+    # 一次结构化 LLM 调用同时完成清洗 / 摘要 / 要素 / 编码 / 附件判断；
+    # 正则类抽取不调用模型，直接叠加。
     extracted = await service.extract_all(question, additional_info)
 
     # 附件是报错信息时，用抽取出的报错正文替换提问再清洗一轮（仍是一次调用）。
@@ -371,7 +370,7 @@ async def multi_api(state: GraphState, ctx: AppContext) -> StatePatch:
 
     # breaker.check() 只由治理回调在 on_llm_start 占用名额，并由 on_llm_end /
     # on_llm_error 的 record_* 成对释放；节点层只读预判决定「走主还是切备用」，
-    # 绝不在这里二次 check（曾导致半开名额被永久占用、熔断打开后无法自愈）。
+    # 绝不在这里二次 check。
     # 备用 agent 挂独立 breaker，其成败不会闭合主端点的熔断状态。
     use_fallback = not ctx.exec_llm.breaker.allows_probe() and ctx.exec_agent.has_fallback
     if use_fallback:

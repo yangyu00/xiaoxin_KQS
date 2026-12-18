@@ -82,7 +82,7 @@ Python 3.12.12 运行时一致）解析出全部传递依赖，并为每个包�
 | `requirements.lock.txt` | 源码重建镜像唯一安装源：73 个包，含运行时全部传递依赖 |
 | `requirements-dev.lock.txt` | 本地开发与 CI：上述 73 包 + `pytest` / `ruff` 等 5 个开发包（共 78 包）；以生产锁为约束生成，公共包版本完全一致 |
 
-三处都强制 `--require-hashes`：`Dockerfile` 的依赖层、本地安装命令、CI 的安装步骤。
+两处都强制 `--require-hashes`：`Dockerfile` 的依赖层、本地安装命令。
 pip 会拒绝任何未出现在锁中或 hash 不匹配的包，构建期不再从 `pyproject.toml`
 动态读取依赖清单，因此同一份提交在任何时间、任何机器上构建出的依赖组合一致。
 
@@ -92,7 +92,7 @@ pip 会拒绝任何未出现在锁中或 hash 不匹配的包，构建期不再�
 # 1. 修改 pyproject.toml 中对应依赖的上下界
 # 2. 重新解析并提交两份锁文件
 UV_DEFAULT_INDEX=https://mirrors.cloud.tencent.com/pypi/simple ./scripts/relock.sh
-# 3. 校验（脚本末尾已自动执行一次，CI 会再校验一次）
+# 3. 校验（脚本末尾已自动执行一次）
 python scripts/check_lock.py
 git add pyproject.toml requirements.lock.txt requirements-dev.lock.txt
 ```
@@ -245,7 +245,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 - `POST /getSimilarQA` 请求体为 `SearchRequest`（`query` 必填、`region_num` 可选），
   响应模型 `SearchResponseData`：`query` / `results` / `total` / `search_time_ms`。
 - `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`，是启动成功的判定信号，也是容器内 `HEALTHCHECK` 的轮询目标。
-- `GET /ready` 返回 `status`（`ready` / `degraded` / `not_ready`）、`checks`（`gbase` / `redis` 短超时探活）、`llm_rate_limit`、`agent_governance`、`llm_cache` 三类进程内状态；依赖不可达时返回 503 但**不表示进程该被重启**，编排系统可用它控制流量接入。
+- `GET /ready` 返回 `status`（`ready` / `degraded` / `not_ready`）、`service`（`knowledge-qa-system`）、`checks`（`gbase` / `redis` 短超时探活）、`llm_rate_limit`、`agent_governance`、`llm_cache` 三类进程内状态；`AppContext` 尚未初始化时返回 `not_ready` 并带 `reason`；依赖不可达时返回 503 但**不表示进程该被重启**，编排系统可用它控制流量接入。
 
 `/ask` 的对外字段为 `userId`（`Field(alias="userId")`），内部字段为 `user_id`；
 `QuestionRequest.model_config` 启用 `populate_by_name=True`。
@@ -285,7 +285,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | Redis | `REDIS_HOST`(localhost)、`REDIS_PORT`(6379)、`REDIS_DB`(0)、`REDIS_PASSWORD`(空串转 `None`)、`REDIS_MAX_CONNECTIONS`(10)、`REDIS_DEFAULT_EXPIRE`(1800) | 使用代码内默认值，不阻断启动 |
 | MinIO | `MINIO_HOST`(localhost；部署态写死实际 IP，不写 `${SELF_HOST}`)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false)；`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` 默认空串 | 密钥两项由 `validate()` 检查，缺失阻断启动；`MINIO_HOST` 的占位符 / 空值同样阻断启动；其余使用默认值 |
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera)；`GBASE_USER` / `GBASE_PASSWORD` 默认空串 | 用户 / 密码两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
-| 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`ZHICE_STAFF_NO`(00000000)、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`、`NK_BALANCE_*` / `NK_BAOYUEFEI_*`（逐键默认值：`RAG_SERVICE_URL` / `QUERY_KNOWLEDGE_BY_IDS_URL` 为 `http://localhost:8001`，`ZC_USER_INFO_API_URL` 为 `http://localhost:8002`，`API_CODE_EXTEND_URL` / `HISTORY_LOG_URL` / `KEYWORDS_URL` / `KNOWLEDGE_IDS_BY_KEYWORD_URL` 为 `http://localhost:8005`，`DOC2MD_URL` 为 `http://localhost:23345/api/v1/convert`）、`INFO_QUERY_TIMEOUT`(300)、`DOC2MD_URL`、`DOC2MD_TIMEOUT`(360) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供；`NK_*` 与 `EXEC_LLM_BASE_URL` 属外部固定上游，不写 `${SELF_HOST}` |
+| 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`ZHICE_STAFF_NO`(00000000)、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`、`NK_BALANCE_*` / `NK_BAOYUEFEI_*`（逐键默认值：`RAG_SERVICE_URL` / `QUERY_KNOWLEDGE_BY_IDS_URL` 为 `http://localhost:8001`，`ZC_USER_INFO_API_URL` 为 `http://localhost:8002`，`API_CODE_EXTEND_URL` / `HISTORY_LOG_URL` / `KEYWORDS_URL` / `KNOWLEDGE_IDS_BY_KEYWORD_URL` 为 `http://localhost:8005`，`DOC2MD_URL` 为 `http://localhost:23345/api/v1/convert`）、`INFO_QUERY_TIMEOUT`(300)、`DOC2MD_URL`、`DOC2MD_TIMEOUT`(360) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供；`NK_BALANCE_*` / `NK_BAOYUEFEI_*` 六键默认空串、缺失不阻断启动（属外部依赖，获取渠道 / 责任人：待部署方填写；仓库不提供取值）；`NK_*` 与 `EXEC_LLM_BASE_URL` 属外部固定上游，不写 `${SELF_HOST}` |
 上述上游地址与凭据属外部依赖，由部署环境提供；本文档不列取值。
 全部配置项共 77 个键（含 `SELF_HOST`；68 项必用 + 9 项备用端点：INT/ANS/EXEC 各 3 项），键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`SELF_HOST` 由 `run.sh` 注入部署机 IP，`.env.example` 中 8 处本机地址以 `${SELF_HOST}` 引用它（`MINIO_HOST` 为写死的固定地址，不参与插值）。`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 除上表三组外，还会检查本机地址占位符是否已解析、`MINIO_HOST` 是否为有效固定地址，并在 `RUN_MODE != PROD` 时发 `RuntimeWarning`。
 
@@ -314,7 +314,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | `EXEC_LLM_*` 的 `BASE_URL` / `API_KEY` / `MODEL_NAME` | `Settings.validate()` 报缺项，`lifespan` 抛 `RuntimeError` 阻断启动 | （待部署方填写；仓库不提供取值） |
 | `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`、`GBASE_USER` / `GBASE_PASSWORD` | 同上，阻断启动 | （待部署方填写；仓库不提供取值） |
 | `GBASE_HOST` / `GBASE_PORT`、`REDIS_HOST` / `REDIS_PORT`、`RAG_SERVICE_URL` 及 `settings.py` 中其余 `*_URL` 端点 | `Settings` 使用代码内默认值，不阻断启动 | （待部署方填写；仓库不提供取值） |
-| 能开 nk 各业务内嵌的 OpenAPI 地址与凭据（`app/data_acquisition/party_interfaces/nengkai/`） | 不经环境变量注入；缺失或不可达时该业务请求无法到达上游，`InfoQueryService._safe_query` 把异常转成「查询失败: ...」/「执行异常: ...」文本回填 `ref_info`（推断，属外部依赖） | （待部署方填写；仓库不提供取值） |
+| `NK_BALANCE_*` / `NK_BAOYUEFEI_*` 的 `BASE_URL` / `CLIENT_ID` / `CLIENT_SECRET`（`app/core/settings.py` 声明，`app/data_acquisition/party_interfaces/nengkai/client.py` 从 `Settings` 读取） | 缺失或不可达时该业务请求无法到达上游，`InfoQueryService._safe_query` 把异常转成「查询失败: ...」/「执行异常: ...」文本回填 `ref_info`（推断，属外部依赖） | （待部署方填写；仓库不提供取值） |
 
 `INT_LLM_FALLBACK_*` / `ANS_LLM_FALLBACK_*` / `EXEC_LLM_FALLBACK_*` 同属外部依赖但为可选项，留空即不启用熔断切换，不影响启动。
 
@@ -471,7 +471,7 @@ NodeSpec(
 
 `infrastructure/http.py` 提供进程内唯一共享连接池、按上游分类的 `TimeoutPolicies` 超时表与显式关闭入口；RAG、关键词召回、规则 spec 查询、智策中枢、接口扩展说明、历史会话日志、doc2md 附件转换与能开客户端全部经 `AppContext` 注入该池，单个服务不再自建客户端、也不得越权关闭全局池。`RedisClient` / `MinioTools` / `GBasePool` 同样由 `AppContext` 显式构造并纳入 `aclose()`；GBase 池设 `pool_recycle` 主动回收老化连接，关键词表、知识 ID 映射与接口编码扩展说明各带进程内 TTL 缓存（只缓存成功结果）。
 
-主链路的并发与调用数口径：RAG 两路检索并发执行；关键词命中后的各 `get_ids` 查询以 `Semaphore(8)` 限流并发、按原顺序汇总，保证补回顺序不变；`qa_match` 由「唯一匹配判断 + 兜底择优投机并行」改为两阶段判定，仅当未唯一确定时才发起第二次 LLM，减少 unique 路径的白发调用；`FileTools.load_files` 用每请求独立暂存目录 + `Semaphore(4)` 并发处理附件，并设整批总超时。规则 spec 查询与上述三处 TTL 缓存均带失效兜底，上游一次故障不会被缓存成长期空数据。
+主链路的并发与调用数口径：RAG 两路检索并发执行；关键词命中后的各 `get_ids` 查询以 `Semaphore(8)` 限流并发、按原顺序汇总，保证补回顺序不变；`qa_match` 采用两阶段判定，仅当未唯一确定时才发起第二次 LLM；`FileTools.load_files` 用每请求独立暂存目录 + `Semaphore(4)` 并发处理附件，并设整批总超时。规则 spec 查询与上述三处 TTL 缓存均带失效兜底，上游一次故障不会被缓存成长期空数据。
 
 GBase 池的 `probe()` 借还连接执行 `SELECT 1`，供 `/ready` 探活；`FileTools.load_files` 的整批总超时为 `BATCH_TIMEOUT_SECONDS=600` 秒。关键词 / 规则 / 接口说明的 TTL 缓存为进程内生效，多实例部署时各实例独立；强制刷新可重启实例或调用各模块 `clear_cache()`。
 

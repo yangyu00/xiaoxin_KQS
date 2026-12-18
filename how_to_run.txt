@@ -4,13 +4,13 @@
   本次部署以 codeload 实际下载、解压得到的包体文件清单为唯一事实源（路径 + 大小 +
   sha256 + mode）。仓库网页快照、codeload 首页 HTML、网页里展示的 README / 提交历史 /
   目录树、历史结论与本机残留目录一律只作待核对线索，不作文件存在性、内容、参数依据。
-  包体内三文件探测结果：Dockerfile 存在、run.sh 存在、how_to_run.txt 存在（运行说明即
-  how_to_run.txt，包体内无无后缀的 how_to_run）。
 
 1. 前置条件
   docker CLI 与 daemon 可用；docker load -i xiaoxin-kqs-v2.tar 导入主交付镜像
   xiaoxin-kqs:v2（联网开发态另有 xiaoxin-kqs:src，两个 tag 不互相覆盖）；项目根目录含
   pyproject.toml、README.md、app/ 与 .env（run.sh 的 require_project 会逐项检查）。
+  主交付归档 xiaoxin-kqs-v2.tar 属外部依赖：获取渠道 / 责任人：待部署方填写（仓库不含
+  该归档）；缺失时离线路径不可执行，联网重建路径用 ./run.sh build。
   Python >= 3.11 仅在不使用容器、本地 uvicorn app.main:app 时需要（pyproject.toml 下界）；
   两条容器路径统一用 3.12：主交付归档 L1 为 Python 3.12.12，源码重建 Dockerfile 为
   python:3.12-slim；容器内运行时、离线依赖与命令已由自包含归档提供，无需联网装依赖。
@@ -51,7 +51,7 @@
   SELF_HOST（显式指定部署机 IP）。
   启动前置：start/run/load/build 均先 docker image inspect 确认目标镜像存在；
            build 模式另校验 BUILD_IMAGE_TAG != IMAGE_TAG，防止覆盖主交付镜像。
-  五件套现状（参数行沿用原实现，未改一字）：
+  五件套现状：
     非 root：HOST_UID="$(id -u)" / HOST_GID="$(id -g)"，--user "${HOST_UID}:${HOST_GID}"，
              启动回显「运行身份：  uid:gid（与执行 ./run.sh 的用户一致）」；
              镜像 config.User 为 0:0，会被运行时 --user 覆盖，属运行时参数不进 config。
