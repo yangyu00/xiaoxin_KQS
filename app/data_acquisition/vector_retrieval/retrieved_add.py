@@ -26,9 +26,7 @@ class RetrievedAddService:
         keywords_url: str | None = None,
         knowledge_ids_url: str | None = None,
     ) -> None:
-        # 全部由 AppContext 注入共享连接池与显式地址；不读取全局 settings 单例。
-        # keywords_url / knowledge_ids_url 为 None 时沿用客户端的本地占位值，
-        # 以便契约测试的替身函数保持原有调用签名。
+        # 全部由 AppContext 注入共享连接池与显式地址。
         self._client = client
         self.QUERY_KNOWLEDGE_BY_IDS_URL = query_url
         self._keywords_url = keywords_url
@@ -45,7 +43,6 @@ class RetrievedAddService:
             )
             response.raise_for_status()
             return response.json().get("data", [])
-        # 未注入时保留原有上下文管理写法（同时兼容以 AsyncClient 替身的契约测试）
         async with httpx.AsyncClient() as client:
             response = await client.post(self.QUERY_KNOWLEDGE_BY_IDS_URL, **kwargs)
             response.raise_for_status()
@@ -58,7 +55,6 @@ class RetrievedAddService:
     ) -> tuple[list[dict[str, Any]], list[str]]:
         """关键词 / 知识 ID 补回，并返回整条召回链路的过程原因。"""
         reasons: list[str] = []
-        # 只在确实注入时传参，保持未注入时（契约测试替身）的原有调用签名
         inject = {"client": self._client} if self._client is not None else {}
         keyword_inject = (
             {**inject, "url": self._keywords_url}

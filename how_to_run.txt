@@ -4,13 +4,8 @@
   本次部署以 codeload 实际下载、解压得到的包体文件清单为唯一事实源（路径 + 大小 +
   sha256 + mode）。仓库网页快照、codeload 首页 HTML、网页里展示的 README / 提交历史 /
   目录树、历史结论与本机残留目录一律只作待核对线索，不作文件存在性、内容、参数依据。
-  包体内三文件探测结果：Dockerfile 存在、run.sh 存在、how_to_run.txt 不存在（包体内
-  运行说明为 how_to_run，无 .txt 后缀，按严格文件名判定不计入本清单）。
-  三态处置：Dockerfile 增量修改、run.sh 增量修改、how_to_run.txt 新建（本轮按授权消除
-  与镜像的 tag 冲突，详见《部署交付说明.md》第 11 节）。三者均为宿主机挂载侧补丁，
-  不回填归档的源码层；归档 L3 内 Dockerfile / run.sh / how_to_run 仍为包体原哈希，
-  主归档 xiaoxin-kqs-v2.tar 的 sha256 不变，差异白名单仍为空。
-  包体清单与网页快照的差异登记见《部署交付说明.md》「网页快照线索差异登记」。
+  包体内三文件探测结果：Dockerfile 存在、run.sh 存在、how_to_run.txt 存在（运行说明即
+  how_to_run.txt，包体内无无后缀的 how_to_run）。
 
 1. 前置条件
   docker CLI 与 daemon 可用；docker load -i xiaoxin-kqs-v2.tar 导入主交付镜像
@@ -59,8 +54,9 @@
     挂卷：PROJECT_DIR="$(pwd -P)"，-v "${PROJECT_DIR}:/app" 放公共段，
           回显「项目挂载：  <项目根> -> /app（可写；改源码 / .env 后重启容器生效）」；
           loguru 写 /app/logs/app.log，日志落在该挂载卷内，删容器不丢数据。
-    端口：PORT 遵循「命令行 > 默认」（-v 映射与进程监听同为 23333），
-          回显 -p ${PORT}:23333；Dockerfile 的 CMD 固定监听 23333、EXPOSE 23333。
+    端口：PORT 由环境变量覆盖（默认 23333），无命令行端口参数；
+          -v 映射与进程监听同为 23333，回显 -p ${PORT}:23333；
+          Dockerfile 的 CMD 固定监听 23333、EXPOSE 23333。
     镜像：默认 IMAGE_TAG=xiaoxin-kqs:v2 只由 docker load 得到；build 只产出
           xiaoxin-kqs:src，两条路径的启动参数完全相同，仅镜像 tag 不同。
     -e TZ：不注入；镜像内 ENV TZ=Asia/Shanghai 固定，避免宿主机 TZ 漂移。
@@ -78,7 +74,7 @@
     能访问语言包源的开发 / 构建环境；产出 xiaoxin-kqs:src，与主交付 tag 隔离。
       docker build -t xiaoxin-kqs:src .
       ./run.sh build
-    只 COPY pyproject.toml / README.md / app/，依赖层单独成层，不复制 .env。
+    只 COPY pyproject.toml / README.md / requirements.lock.txt 与 app/，依赖层单独成层，不复制 .env。
   B 自包含归档（本次主交付，Image Spec v1.2 / docker save 语义）：适用于离线、
     无基础镜像缓存、语言包源不可达的部署环境；load 后无需拉基础镜像、无需联网装依赖。
       docker load -i xiaoxin-kqs-v2.tar
@@ -112,8 +108,7 @@
   ./run.sh health 或 curl -s http://127.0.0.1:23333/health
   ./run.sh image    核对 Entrypoint 是 /bin/sh /usr/local/bin/docker-entrypoint.sh api
                     （自包含镜像），避免误把 xiaoxin-kqs:src 当成主交付镜像
-  上述 docker exec 用到的 sh / ps / ls / grep / head / bash 均在归档 L1 命令集内，
-  与《部署交付说明.md》的命令需求清单逐条对应。
+  上述 docker exec 用到的 sh / ps / ls / grep / head / bash 均在归档 L1 命令集内。
 
 8. 常见问题 Q&A
   Q：怎么确认非 root？

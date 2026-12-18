@@ -48,7 +48,6 @@ def test_rule_match_collects_all_exclusion_reasons_and_keeps_legacy_signature():
     assert all("因不符合" not in r for r in reasons)
     assert [item["index"] for item in filtered] == KEPT_INDICES
 
-    # 旧调用方（如 tests/manual/rule_match_smoke.py）的签名与行为不变
     legacy = asyncio.run(service.rule_match(QA_LIST, QUERY))
     assert [item["index"] for item in legacy] == KEPT_INDICES
 

@@ -18,7 +18,7 @@ from app.infrastructure.phone import build_phone_extraction_rule
 # 模式一：取「包[]」里 [] 中的内容（第一个出现的「包[]」）。
 # 模式二：取「奖品[]」里 [] 中的内容（第一个出现的「奖品[]」）。
 # 模式三：取「产品[]」里 [] 中的内容（第一个出现的「产品[]」）。
-# 放在最后，保持原有 包[] / 奖品[] 优先级不变；方括号内容不允许嵌套 []，
+# 方括号内容不允许嵌套 []，
 # 因此「产品[5元包电提醒+手机报]SIP业务限制类型为按数量限制，最小数量为[1]」
 # 只取紧跟「产品」的第一个方括号，不会误吃后面的数量 [1] / [0]。
 _PRODNAME_PATTERNS = (
@@ -27,7 +27,7 @@ _PRODNAME_PATTERNS = (
     re.compile(r'产品\[([^\[\]]*)\]'),
 )
 
-# 编码提取的「特殊模式」：第一个候选是干扰项，取第二个（与原 get_prodid 一致）。
+# 编码提取的「特殊模式」：第一个候选是干扰项，取第二个。
 _SPECIAL_PRODID_PATTERN = re.compile(
     r"无删除权限.*?禁止退订.*?6781001.*?优惠.*?自定义错误提示"
 )
@@ -50,8 +50,6 @@ _EXTRACT_SCHEMA: Dict[str, Any] = {
     },
 }
 
-# 合并了原 judge_prompt / _clean_task / _minimal_task / get_prodid /
-# is_error_attachment 五份提示词的规则要点。
 _EXTRACT_PROMPT = """
 # Role
 你是客服问答系统的问题预处理助手。一次输入同时完成五项任务，并只输出一个 JSON 对象：

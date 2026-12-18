@@ -86,7 +86,7 @@ def _llm(
 class AppContext:
     """一次应用生命周期内共享的全部依赖。"""
 
-    # 必填：唯一装配点由 lifespan 传入配置视图，不再回退到模块级 settings 单例
+    # 必填：唯一装配点由 lifespan 传入配置视图
     settings: Settings
 
     intention_llm: LLMService = field(init=False)
@@ -190,7 +190,7 @@ class AppContext:
         self.answer_llm = llm_ans
         self.exec_llm = llm_exec
 
-        # ── 业务服务：只接受显式注入，不再读全局 settings / 模块级单例 ──
+        # ── 业务服务：只接受显式注入 ──
         self.skip_connection = SkipConnectionService(
             client=self.http, history_log_url=cfg.HISTORY_LOG_URL
         )

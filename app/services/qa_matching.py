@@ -182,8 +182,6 @@ $common_knowledge_block
                 valid_candidates.append((idx, retrieved_qa[idx0]))
 
         # 两阶段判定：先做「唯一匹配」，只有未唯一确定时才发起择优调用。
-        # 改造前两者投机并行，unique 路径会白付一次 LLM 请求（取消也不保证
-        # 服务端未收到）；现在 unique 路径的调用数与延迟都降下来了。
         llm_result = await self.llm_client.invoke_json(
             system_prompt=system_prompt,
             user_input=context,

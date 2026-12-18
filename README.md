@@ -38,8 +38,13 @@ xiaoxin_kqs/
 │   └── resources/               # 通用知识等静态数据
 ├── tests/                       # 纯逻辑单元测试（无需外部服务）
 │   └── manual/                  # 需外部服务的手动连通性 / 冒烟脚本
+├── scripts/                     # check_lock.py 锁校验 / relock.sh 重新解析锁
 ├── pyproject.toml
+├── requirements.lock.txt        # 生产锁：73 个包的精确版本与 sha256
+├── requirements-dev.lock.txt    # 开发锁：78 个包（生产锁 + 开发包）
 ├── Dockerfile                   # 单阶段容器构建（不含 compose 编排）
+├── run.sh                       # 一键运行 / 导入 / 重建 / 探活编排脚本
+├── how_to_run.txt               # 运行说明
 ├── .env                         # 随包交付的配置，共 77 个键（含 SELF_HOST）
 └── .env.example                 # 字段模板，用于换环境时对照
 ```
@@ -94,8 +99,7 @@ git add pyproject.toml requirements.lock.txt requirements-dev.lock.txt
 
 `scripts/check_lock.py` 为纯标准库实现、离线可跑，校验四件事：声明的每个包在锁中
 存在且版本满足上下界、每个锁条目都带 sha256、两份锁的公共包版本一致、生产锁不混入
-dev 专用包。`.github/workflows/deps.yml` 在 push / PR 上执行该校验、按锁安装、跑
-`pytest -q` 并用锁构建一次镜像，任一环节失败即阻断合并。
+dev 专用包。
 
 基础镜像 `python:3.12-slim` 仍随官方 tag 更新；若要连基础镜像层也完全固定，可在
 `Dockerfile` 的 `FROM` 后追加已验证的 `@sha256:<digest>`，并按同样流程重新构建验收。
@@ -223,7 +227,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
   注释行不是业务事件、不进 `data:` 通道。若反向代理按 idle timeout 掐断 SSE，可依 `HEARTBEAT_INTERVAL_SECONDS` 调整心跳间隔。客户端断连或工作流异常时，生成器在
   `finally` 中取消在途取数、关闭工作流流并回收本请求登记的全部后台任务。
 - `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output` / `request_id`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` / `request_id` 及 `NodeSpec.emit` 声明的状态字段（由 `app/workflow/tracking.py` 的 `make_node` 发射）；`app/agents/event_adapter.py` 是 `multi_api` 分支的唯一事件翻译点，把 agent 的 `tool_monitor` / `redirection` / `warning` / `error` 转成冻结的 `logs` / `answer_chunk` 事件（含 `type` / `current_node` / `content`）发射；`answer_chunk` 含 `type` / `current_node` / `content` / `request_id`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
-- 事件发射口径：`make_node` 恒定通过 `get_stream_writer()` 把 `messages` / `logs` 事件写入 LangGraph custom stream，不区分运行模式；`/ask` 与 `/getSimilarQA` 均固定以 `stream_mode="custom"` 消费。节点异常仍由 `logger` 记录业务日志。`messages` / `logs` / `answer_chunk` 事件均带 `request_id`，与响应头 `X-Request-ID`、所有 loguru 日志（patcher 自动注入）使用同一个值。
+- 事件发射口径：`make_node` 通过 `get_stream_writer()` 把 `logs` 事件、以及 `description` 非空时的 `messages` 事件写入 LangGraph custom stream，不区分运行模式；`/ask` 与 `/getSimilarQA` 均固定以 `stream_mode="custom"` 消费。节点异常仍由 `logger` 记录业务日志。`messages` / `logs` / `answer_chunk` 事件均带 `request_id`，与响应头 `X-Request-ID`、所有 loguru 日志（patcher 自动注入）使用同一个值。
 - LLM 调用口径：客户端独立在 `app/infrastructure/llm/`（`LLMService`），业务层只调 `invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法。正常返回不向 custom stream 推送「大模型输入 / 输出」调试信息；成功调用记录一次「模型 / 端点 / 请求ID / 尝试次数 / 耗时 / token 用量」日志，调用异常、JSON 不可解析、结构校验失败、文本响应为空或流式生成中断时，把 `system_prompt`、`user_input`、原始返回、已生成内容、模型与端点、异常堆栈写入错误日志（不记录 api_key）；长上下文由 `app/core/log_context.py` 统一保留首尾、截断中段（默认 2000 字符），避免故障期一次抖动产生多条超长 ERROR。文件 sink 默认 `INFO` 级，需要完整调试信息时由部署方通过 `configure_logging(file_level="DEBUG")` 显式开启。
   - **传输层**：按 `LLM_MAX_RETRIES` 指数退避 + 抖动重试，仅对连接失败 / 超时 / 429 / 5xx 生效，4xx 与未分类异常不重试；SDK 自带重试显式关闭，避免叠加放大。整体超时与流式单 chunk 读超时均可配置。
   - **内容层**：`LLM_CONTENT_RETRIES` 控制 JSON 不可解析 / 空文本 / 结构校验失败后的二次调用，把失败原因回注到 user_input；耗尽后仍走原有兜底（`fallback` / 空串）。
@@ -444,8 +448,8 @@ NodeSpec(
 )
 ```
 
-`make_node` 统一负责：`messages` 事件（`node_state="processing"`）、计时、`node_durations`/`total_duration` 累计、
-`logs` 事件、异常兜底与错误日志；上述两类事件恒定写入 `get_stream_writer()`（custom stream），无运行模式分支。
+`make_node` 统一负责：`description` 非空时的 `messages` 事件（`node_state="processing"`）、计时、`node_durations`/`total_duration` 累计、
+`logs` 事件、异常兜底与错误日志；上述事件写入 `get_stream_writer()`（custom stream），无运行模式分支。
 
 ### 扩展点
 
@@ -494,8 +498,7 @@ curl -s http://127.0.0.1:23333/ready                # 就绪探针验收
 
 ### 融合边界
 
-原 `xiaoxin_KAS` 是 `multi_api` 节点后续调用的独立 HTTP 服务（`:23335/multi_api`）。现已
-把它的 Executor Agent 能力并入本进程，**对外契约冻结**：`/ask` / `/getSimilarQA` / `/health`
+本进程在 `multi_api` 节点内直接运行 Executor Agent，**对外契约冻结**：`/ask` / `/getSimilarQA` / `/health`
 的请求字段、SSE 事件类型集合（`messages` / `logs` / `answer_chunk` / `attachment_judge` /
 `redirection` / `formTable`）、`[DONE]` 结束标记、`X-Request-ID`、`current_node=multi_api`
 均未变化，前端零改动。`/ready` 是另加的只读运维探针，不参与上述业务契约。
@@ -536,23 +539,22 @@ multi_api 节点
 
 ### 行为差异（部署前需回归）
 
-1. `multi_api` 分支不再有 HTTP 一跳与 `:23335` 独立服务；`MULTIAPI_SERVICE_URL` 已删除。
+1. `multi_api` 分支在本进程内运行 Executor Agent，不经过独立 HTTP 服务。
 2. `get_knowledge` 返回的 `action: call_tool` 由代码确定性执行，模型不再自行决定接口调用；
    `tool_result` 形状与 `tool_monitor` 事件形状保持不变。
 3. `main_sop` 直接取自本轮检索结果，少一次按 ID 取 SOP 请求；查其它 `access_key`
    仍走 `QUERY_KNOWLEDGE_BY_IDS_URL`。
 4. EXEC 组模型调用与 INT / ANS 同源覆盖配额、熔断、缓存实例、token 结算与日志；
-   `LLM_MAX_RETRIES` 统一按 KQS 口径（=2），不再有 KAS 的 SDK 层 5 次重试。
+   `LLM_MAX_RETRIES` 统一按 KQS 口径（=2）。
 5. 运行模式：新增 `RUN_MODE`，`TEST` 会给 Executor 系统提示追加工具调用分析语句；
    生产必须 `PROD`，`Settings.validate()` 在非 PROD 时发 `RuntimeWarning`。
-6. 依赖升至 LangChain / LangGraph 1.x（`create_agent` / `AgentMiddleware` 所需），
-   既有 14 节点图与 `LLMService` 需按部署环境回归；建议用锁文件固定小版本。
+6. 依赖为 LangChain / LangGraph 1.x（`create_agent` / `AgentMiddleware` 所需），
+   实际版本由锁文件固定。
 
 ### 凭据与时区
 
-两份原仓库的 `.env` 均含明文连接参数，融合后新增的 `EXEC_LLM_API_KEY` 与
-`NK_*_CLIENT_SECRET` 在随包 `.env` / `.env.example` 中为占位值 `replace-me`，
-部署时注入轮换后的真实值并清理 Git 历史。KAS 侧无时区的 `datetime.now()` 并入
-KQS 容器本地时区（`Dockerfile` 固定 `TZ=Asia/Shanghai`），与 `parameters.py` /
+`EXEC_LLM_API_KEY` 与 `NK_*_CLIENT_SECRET` 在随包 `.env` / `.env.example` 中为占位值
+`replace-me`，部署时注入轮换后的真实值并清理 Git 历史。时间口径并入容器本地时区
+（`Dockerfile` 固定 `TZ=Asia/Shanghai`），与 `parameters.py` /
 `answer_generation.py` 口径一致；`settings.py` 仍不提供 TZ 应用配置项。
 

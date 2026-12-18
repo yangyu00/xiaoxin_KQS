@@ -1,4 +1,4 @@
-"""能开 OAuth + 业务接口客户端（由 xiaoxin_KAS/app/services/nengkai/client.py 迁入）。
+"""能开 OAuth + 业务接口客户端。
 
 与 KQS 既有的 nengkai/balance.py / baoyuefei.py 合流为同一套客户端栈：
 - 共享 AppContext.http，不新建 httpx 客户端；

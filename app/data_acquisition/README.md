@@ -34,8 +34,11 @@ app/data_acquisition/
     ├── gbase.py                    # GBase 连接池
     ├── api_code_extend.py          # api_code 扩展说明查询
     └── nengkai/
-        ├── balance.py              # 能开业务：余额
-        └── baoyuefei.py            # 能开业务：包月费（含 subsid 查询与结果重整工具）
+        ├── __init__.py
+        ├── client.py               # 能开 OAuth + 业务接口客户端：token 缓存、余额 / 包月费对称重试
+        ├── display.py              # 包月费数据转换：单位换算与字段汉化
+        ├── balance.py              # 能开业务：余额查询薄适配（qryAccBalance）
+        └── baoyuefei.py            # 能开业务：包月费查询薄适配 + GBase subsid 查询 + 结果重整工具
 ```
 
 ## 一次请求中的两类取数

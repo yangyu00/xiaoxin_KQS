@@ -30,8 +30,7 @@ class ZCClient:
         staff_no: str = DEFAULT_STAFF_NO,
         client: httpx.AsyncClient | None = None,
     ) -> None:
-        # 配置、缓存与连接池全部由 AppContext 注入，不再读取全局 settings 单例、
-        # 也不在服务内部自建 RedisClient（脱离 aclose() 生命周期）。
+        # 配置、缓存与连接池全部由 AppContext 注入；不在服务内部自建 RedisClient（脱离 aclose() 生命周期）。
         self.base_url = base_url
         self.timeout = timeout
         self._staff_no = staff_no

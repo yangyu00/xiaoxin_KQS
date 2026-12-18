@@ -18,6 +18,8 @@
 | `parameters.py` | `QueryParameterBuilder`：号码口径、时间解析、账期、zc/nk 参数字典、特殊 api_code 时间重整、接口分组 |
 | `zc.py` | `ZCClient`：智策中枢请求体组装、Redis 缓存、`YESY_ZJYEBD` 结果重整 |
 | `nk.py` | `NKClient`：按 `api_name` 分派到具体能开业务 |
+| `nengkai/client.py` | 能开 OAuth + 业务接口客户端：token 缓存、`query_balance` / `query_baoyuefei` 对称重试 |
+| `nengkai/display.py` | 包月费数据转换：`convert_units` / `rename_keys` / `extract_busiinfos` / `to_display` |
 | `nengkai/balance.py` | 能开业务「余额」：token、`qryAccBalance`、重试与返回判断 |
 | `nengkai/baoyuefei.py` | 能开业务「包月费」：GBase 查 subsid、`BLARQryBillCallInfo`、`convert_units` / `rename_keys` 结果重整 |
 | `gbase.py` | `GBasePool`（aiomysql 连接池） |

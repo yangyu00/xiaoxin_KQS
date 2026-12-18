@@ -36,7 +36,7 @@ class InfoQueryService:
             raise ValueError("InfoQueryService 需要由 AppContext 注入 RedisClient")
         self.gbase = gbase
         self.llm_client = llm_client
-        # 配置、缓存与连接池均由 AppContext 注入，不再读取全局 settings 单例
+        # 配置、缓存与连接池均由 AppContext 注入
         self.redis = redis
         self.parameters = QueryParameterBuilder()
         self.zc_client = ZCClient(

@@ -16,7 +16,7 @@ DEFAULT_BUCKET = "xagent"
 
 class MinioTools:
     def __init__(self, config: MinIOSettings, *, bucket: str = DEFAULT_BUCKET):
-        # 配置由 AppContext 注入，不再回退到模块级 settings 单例
+        # 配置由 AppContext 注入
         cfg = config
         self.bucket = bucket
         self.client = Minio(
