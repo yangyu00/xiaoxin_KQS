@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1
 # 小信知识问答系统 · v2（LLM 全量基础能力版）· 源码重建用 Dockerfile
-# 基础镜像依据 pyproject.toml 的 requires-python = ">=3.11"。
+# 基础镜像取 3.12：pyproject.toml 的 requires-python = ">=3.11" 无上界，3.12 满足；
+# 且与主交付归档 L1 的 Python 3.12.12 运行时、L2 的 python3.12/site-packages 同大版本，
+# 避免源码重建态（3.11）与离线归档态（3.12）两套解释器口径分裂。
 #
 # 【与主交付镜像的口径隔离】（本次修正，构建逻辑未改）
 # 本次部署主交付为自包含归档 xiaoxin-kqs-v2.tar，docker load 后得到 xiaoxin-kqs:v2：
@@ -8,15 +10,16 @@
 #   /usr/local/bin/docker-entrypoint.sh 作为 ENTRYPOINT（api / full 分支），
 #   config.User=0:0，PATH 含 /opt/yb/runtimes/python/3.12/bin，
 #   含 LD_LIBRARY_PATH 与 122 个 vendored 库、Python 3.12 运行时。
-# 本文件是「从源码在线重建」的开发态 Dockerfile（FROM python:3.11-slim + 在线 pip），
+# 本文件是「从源码在线重建」的开发态 Dockerfile（FROM python:3.12-slim + 在线 pip），
 # 重建出的镜像一律打 xiaoxin-kqs:src（见 run.sh 的 BUILD_IMAGE_TAG），
 # 绝不使用 xiaoxin-kqs:v2，避免 docker build -t 覆盖已 load 的主交付镜像 tag。
-# 重建镜像不含归档的 ENTRYPOINT、L1 命令集、L2 离线依赖与 Python 3.12 运行时，
+# 重建镜像同为 3.12，但不含归档的 ENTRYPOINT、L1 命令集、3.12.12 运行时与 L2 离线 wheel
+# （其解释器版本、依赖版本由在线 pip 自行解析，无 lock 文件，不保证与归档逐字相同），
 # 不适用于离线部署；离线部署只用 docker load -i xiaoxin-kqs-v2.tar。
 # 两条路径的 config 差异：本文件 USER app / 无 ENTRYPOINT / 无 LD_LIBRARY_PATH；
 # 主交付镜像 User=0:0 / 有 ENTRYPOINT / 有 LD_LIBRARY_PATH，靠 run.sh --user 覆盖为非 root。
 
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 LABEL org.opencontainers.image.title="xiaoxin-kqs" \
       org.opencontainers.image.version="2.0.0" \
@@ -47,7 +50,7 @@ RUN apt-get update \
 WORKDIR /app
 
 # 依赖层：只复制构建元数据，依赖不变时复用缓存，不必重跑 pip。
-# 依赖清单从 pyproject.toml 读取（Python 3.11 内置 tomllib），避免手写清单漂移；
+# 依赖清单从 pyproject.toml 读取（tomllib 自 Python 3.11 起内置，3.12 同样可用），避免手写清单漂移；
 # 注意这是在线 pip 路径：离线环境请改用主交付归档，其 L2 已离线展开 78 个 wheel。
 COPY pyproject.toml README.md ./
 RUN python -m pip install --upgrade pip \

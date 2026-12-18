@@ -16,8 +16,9 @@
   docker CLI 与 daemon 可用；docker load -i xiaoxin-kqs-v2.tar 导入主交付镜像
   xiaoxin-kqs:v2（联网开发态另有 xiaoxin-kqs:src，两个 tag 不互相覆盖）；项目根目录含
   pyproject.toml、README.md、app/ 与 .env（run.sh 的 require_project 会逐项检查）。
-  Python >= 3.11 仅在不使用容器、本地 uvicorn app.main:app 时需要；容器内运行时、
-  离线依赖与命令已由自包含归档提供，无需联网装依赖。
+  Python >= 3.11 仅在不使用容器、本地 uvicorn app.main:app 时需要（pyproject.toml 下界）；
+  两条容器路径统一用 3.12：主交付归档 L1 为 Python 3.12.12，源码重建 Dockerfile 为
+  python:3.12-slim；容器内运行时、离线依赖与命令已由自包含归档提供，无需联网装依赖。
   外部上游（三个 LLM 端点、GBase、Redis、MinIO、RAG 与各 *_URL）由部署方在容器外提供；
   启动期只访问 GBase 与三个 LLM 端点，其余在请求期按需访问。
 
@@ -38,7 +39,7 @@
     ./run.sh run          start 别名
     ./run.sh load         docker load -i <ARCHIVE> 导入主交付归档后启动（离线主路径）
     ./run.sh build        docker build -t <BUILD_IMAGE_TAG> . 后启动（默认 xiaoxin-kqs:src，
-                          需能拉取 python:3.11-slim；绝不覆盖 xiaoxin-kqs:v2）
+                          需能拉取 python:3.12-slim；绝不覆盖 xiaoxin-kqs:v2）
     ./run.sh image        打印当前镜像的 RepoTags / User / Entrypoint / Cmd，核对镜像来源
     ./run.sh health       查询一次 /health
     ./run.sh logs         docker logs -f <CONTAINER>
@@ -73,7 +74,7 @@
   /app/logs/app.log，随挂卷持久化；排障标识 X-Request-ID 与日志中 request_id 一致。
 
 5. 自行构建或导入镜像：两条路径各自适用场景
-  A 标准 Dockerfile（联网 + daemon 直接 build）：适用于能拉取 python:3.11-slim、
+  A 标准 Dockerfile（联网 + daemon 直接 build）：适用于能拉取 python:3.12-slim、
     能访问语言包源的开发 / 构建环境；产出 xiaoxin-kqs:src，与主交付 tag 隔离。
       docker build -t xiaoxin-kqs:src .
       ./run.sh build
@@ -132,7 +133,7 @@
      不代表进程该被重启。
   Q：需要联网装依赖吗？
   A：用自包含归档不需要；用 ./run.sh build 走标准 Dockerfile 路径，需要能拉取
-     python:3.11-slim 与语言包源。
+     python:3.12-slim 与语言包源。
   Q：执行 ./run.sh build 会不会把已导入的自包含镜像覆盖掉？
   A：不会。修正版 build 固定产出 xiaoxin-kqs:src 并用它启动，IMAGE_TAG 保持
      xiaoxin-kqs:v2；两者相同会被拒绝。误跑时用 ./run.sh image 看 Entrypoint 即可分辨。

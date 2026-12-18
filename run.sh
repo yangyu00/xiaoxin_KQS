@@ -52,7 +52,7 @@ usage() {
   start   默认。直接用镜像 <IMAGE_TAG> 启动容器（镜像需提前 docker load -i <ARCHIVE>）
   load    导入 <ARCHIVE>（默认 xiaoxin-kqs-v2.tar）后启动，离线主路径
   build   docker build -t <BUILD_IMAGE_TAG> . 后用它启动（默认 xiaoxin-kqs:src；
-          需能拉取 python:3.11-slim 与语言包源；绝不覆盖 <IMAGE_TAG>）
+          需能拉取 python:3.12-slim 与语言包源；绝不覆盖 <IMAGE_TAG>）
   image   打印 <IMAGE_TAG> 的 RepoTags / User / Entrypoint / Cmd，核对镜像来源
   health  查询一次 http://127.0.0.1:${PORT}/health
   logs    docker logs -f <CONTAINER>
