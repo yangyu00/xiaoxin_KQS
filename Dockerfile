@@ -17,7 +17,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     DEBIAN_FRONTEND=noninteractive \
     TZ=Asia/Shanghai
 
-# 项目时间口径依赖宿主机本地时区（README「时间口径」）：镜像内固定时区，
+# 项目时间口径依赖容器本地时区（README「时间口径」）：镜像内固定时区，
 # 避免不同宿主机 TZ 漂移导致 parse_time_range / compute_cycle 结果不一致。
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tzdata \
@@ -31,7 +31,6 @@ WORKDIR /app
 
 # 依赖层：只复制构建元数据，依赖不变时复用缓存，不必重跑 pip。
 # 依赖清单从 pyproject.toml 读取（Python 3.11 内置 tomllib），避免手写清单漂移；
-# 自动包含 v2 新增的 jsonschema>=4.20。
 COPY pyproject.toml README.md ./
 RUN python -m pip install --upgrade pip \
  && python -c "import subprocess,sys,tomllib; d=tomllib.load(open('pyproject.toml','rb')); subprocess.check_call([sys.executable,'-m','pip','install','--no-cache-dir',*d['project']['dependencies']])"

@@ -61,8 +61,8 @@ class TestEventAdapter(unittest.TestCase):
 
     def test_custom_messages_warning_error(self):
         self.adapter.consume("custom", {"type": "messages", "content": "A"})
-        # 与融合前一致：warning / error 只发内容，不累加进 final_answer；
-        # 此处 custom messages 累加，error 也累加（原实现 error_msg 走 chunk 返回）
+        # warning / error 只发内容，不累加进 final_answer；
+        # 此处 custom messages 累加，error 也累加
         self.adapter.consume("custom", {"type": "warning", "content": "W"})
         self.adapter.consume("custom", {"type": "error", "content": "E"})
         self.assertEqual([e["content"] for e in self.writer.events], ["A", "W", "E"])

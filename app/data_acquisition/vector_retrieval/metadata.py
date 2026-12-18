@@ -30,7 +30,7 @@ def extract_full_code(metadata: Dict[str, Any]) -> Optional[str]:
     """从 metadata 中提取 '接口-XXXX' 或 '能开-XXXX' 格式的完整标识。
 
     - 「查询sql/接口」以前缀 ``接口-`` / ``能开-`` 开头：原样返回，如 ``接口-ABDDYC``。
-    - 存在「多接口」键（值非 None）：返回 ``接口-多接口``，走外部多接口服务。
+    - 存在「多接口」键（值非 None）：返回 ``接口-多接口``。
     - 其余返回 None，表示无需查询业务接口。
     """
     query_interface = metadata.get("查询sql/接口", "")

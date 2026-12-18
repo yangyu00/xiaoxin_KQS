@@ -31,7 +31,7 @@
 | --- | --- |
 | `接口-XXXX`（非多接口） | `pure_code = 编码去掉 "接口-"`，调 `ZCClient.query`，并按 `pure_code` 做特殊时间重整 |
 | `能开-XXXX` | `pure_code = 编码去掉 "能开-"`，调 `NKClient.query(api_name=pure_code, params=nk_query_parameter)` |
-| `接口-多接口` | 本侧只回填占位字符串 `"多接口类型"`，`after_info_query` 后由 `multi_api` 节点带参数字典调用外部多接口服务 |
+| `接口-多接口` | 本侧只回填占位字符串 `"多接口类型"`，`after_info_query` 后由 `multi_api` 节点内的 Executor Agent 带参数字典取数 |
 | 其它 / 无 | 回填 `"未知接口类型"` 或 `"该问题无需查询用户信息"`，不发起接口调用 |
 
 `InfoQueryService.enrich_qa_with_info` 把所有分组放进 `asyncio.gather` 并发执行，`_safe_query` 把异常 / `success=False` 统一转成 `"查询失败: ..."` / `"执行异常: ..."` 文本，再写回 `matched_qa[].ref_info` 与 `api_code`。仅当 `session_id` 与号码都存在时，把号码写入 Redis 历史映射。
@@ -131,7 +131,7 @@
 
 | api_name | 专属入参 | 前置依赖 | 请求 | 返回与后处理 |
 | --- | --- | --- | --- | --- |
-| `balance` | `TELNUM` | 取 token（`restOauth2Server/access_token`，client_credentials） | `method=qryAccBalance&format=json`，payload `{"TELNUM": str(tel), "VERSION": "1.0.0"}`，`charset=gbk`，最多重试 14 次（每次 5s） | `res_code='0'` 且 `res_desc='Success'` 时返回 `result`；`res_code='966085'` 且描述含「销户」时原样返回响应；否则返回 `{"error": ...}`。无特殊结果重整 |
+| `balance` | `TELNUM` | 取 token（`restOauth2Server/access_token`，client_credentials） | `method=qryAccBalance&format=json`，payload `{"TELNUM": str(tel), "VERSION": "1.0.0"}`，`charset=gbk`，`NengkaiClient.query_balance` 最多 3 次尝试（`MAX_ATTEMPTS=3`，请求超时 5.0 秒，指数退避） | `res_code='0'` 且 `res_desc='Success'` 时返回 `result`；`res_code='966085'` 且描述含「销户」时原样返回响应；否则返回 `{"error": ...}`。无特殊结果重整 |
 | `baoyuefei` | `TELNUM`、`CYCLE` | ① GBase 查 `subsid`（见下）；② 取 token（另一套地址与凭据） | `method=BLARQryBillCallInfo`，payload `{"TELNUM": str(tel), "SUBSID": str(subsid), "CYCLE": str(CYCLE)}`，`charset=UTF-8` | `res_desc == "SUCCESS"` 时返回 `result.BUSIINFOS`；否则 `{"error": ...}`。`answer_generation` 对 `ref_info` 做 `convert_units`（attrType `2` 秒→`101` 分钟、量 /60；`5` MB→`102` GB、量 /1024，含 `shareinfoList[].usedRes`）+ `rename_keys`（字段中文化、量的单位 / 用户类型 / 是否包含叠加套餐映射）后注入 LLM 提示词，并发 `formTable`（`answerType=3`） |
 
 **subsid 缺失处理**：`baoyuefei` 先调 `get_subsid_by_tel(tel, gbase_pool)`；查不到时直接返回 `{"success": False, "data": None, "error": "未能根据手机号 ... 查询到有效的 subsid"}`，不会发起能开请求。

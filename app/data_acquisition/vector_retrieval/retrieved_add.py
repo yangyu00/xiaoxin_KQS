@@ -91,7 +91,7 @@ class RetrievedAddService:
             )
 
         # 各关键词的知识 ID 查询互不依赖：并发执行（限流），结果按顺序汇总，
-        # 保证补回顺序与原串行实现一致。
+        # 保证补回顺序。
         semaphore = asyncio.Semaphore(MAX_CONCURRENT_KEYWORD_LOOKUPS)
 
         async def _lookup(keyword: str):

@@ -38,7 +38,7 @@
 | --- | --- | --- | --- |
 | `content` | 字符串，答案正文 | `client.py`（query / spec_query）、`retrieved_add.py` | 作为 QA 的 `answer`，随后从 metadata 中 pop 去除冗余；`query` 路径下答案取顶层 `content`，故 metadata 中的 `content` 被丢弃 |
 | `查询sql/接口` | `接口-XXZNT_ZLWT_SWWT`、`接口-YESY_JFBKJCX`、`接口-XXZNT_ZLWT_JZBKCX`、`能开-baoyuefei` 等 | `metadata.needs_info_query`（`qa_matching.py` / `stuff_matched_qa.py`）、`metadata.extract_full_code`（B 侧 `info_query`） | 非空即置 `needs_info_query=True` → 进入 `info_query` 节点；前缀 `接口-` 走智策中枢 zc，`能开-` 走能开 nk；解析出的 `api_code` 回填到 `matched_qa`，供 `answer_generation` 打日志、查 `api_code_extend`、决定是否发 `formTable` |
-| `多接口` | 任意非 `None` 值（代码只判断键是否存在） | `metadata.extract_multi_api` / `extract_full_code` | 置 `is_multi_api=True`；分组结果记为 `接口-多接口`，本侧只回填占位字符串 `"多接口类型"`，`after_info_query` 后转 `multi_api` 节点，由外部多接口服务用 zc/nk 参数字典实际取数 |
+| `多接口` | 任意非 `None` 值（代码只判断键是否存在） | `metadata.extract_multi_api` / `extract_full_code` | 置 `is_multi_api=True`；分组结果记为 `接口-多接口`，本侧只回填占位字符串 `"多接口类型"`，`after_info_query` 后转 `multi_api` 节点，由节点内 Executor Agent 用 zc/nk 参数字典实际取数 |
 | `跳转` | 如 `"流量"`（样例 `access_key=202606051838550257`） | `metadata.extract_redirection` | 置 `needs_redirection=True` 且 `redirection_uri` = 该值 → `redirection` 节点发 `redirection` 事件（`access_key` / `cached_phone` / `session_id` / `redirection_uri`） |
 | `关键匹配` | 规则字符串：`/*正则*/`、`(...)` AND 组、逗号 / 顿号分隔的 OR 项 | `app/services/rule_match.py` | 非空时用户问题必须命中任一规则才保留该 QA；文本会去标点、转大写后比对 |
 | `停止匹配` | 同上 | `app/services/rule_match.py` | 命中即直接丢弃该 QA（优先于关键匹配） |

@@ -115,7 +115,6 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 9 处 `${SELF_HOST}` 引用（`REDIS_HOST`、`MINIO_HOST`、`RAG_SERVICE_URL`、
 `QUERY_KNOWLEDGE_BY_IDS_URL`、`API_CODE_EXTEND_URL`、
 `HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`、`DOC2MD_URL`），
-原第 10 处 `MULTIAPI_SERVICE_URL` 随独立服务融合下线已删除；
 由 `run.sh` 注入部署机 IP。应用跑在 Docker bridge 容器里，容器内 `localhost` 指向容器自身，
 连不到宿主机服务，不能写成 `127.0.0.1`。
 
@@ -214,7 +213,8 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | 键组 | 键名（默认值） | 缺失行为 |
 | --- | --- | --- |
 | 服务运行 | `API_HOST`(0.0.0.0)、`API_PORT`(23333)、`WARMUP_ON_STARTUP`(true) | 使用代码内默认值，不阻断启动 |
-| 意图 / 答案 LLM | `INT_LLM_TEMPERATURE`(0.1)、`ANS_LLM_TEMPERATURE`(0.1)；两组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 默认空串 | 两组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 由 `validate()` 检查，缺一即阻断启动；温度项使用默认值 |
+| 运行模式 | `RUN_MODE`(TEST；取值 DEV / TEST / PROD) | 使用代码内默认值，不阻断启动；`Settings.validate()` 在非 PROD 时发 `RuntimeWarning` |
+| 意图 / 答案 / Executor LLM | `INT_LLM_TEMPERATURE`(0.1)、`ANS_LLM_TEMPERATURE`(0.1)、`EXEC_LLM_TEMPERATURE`(0.1)；三组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 默认空串 | 三组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 由 `validate()` 检查，缺一即阻断启动；温度项使用默认值 |
 | 大模型调用策略（传输层） | `LLM_TIMEOUT`(60)、`LLM_STREAM_READ_TIMEOUT`(60)、`LLM_MAX_RETRIES`(2)、`LLM_RETRY_BACKOFF_BASE`(0.5)、`LLM_RETRY_BACKOFF_MAX`(8)、`LLM_RETRY_JITTER`(0.25)、`LLM_MAX_TOKENS`(0 = 不下发) | 使用代码内默认值，不阻断启动；INT / ANS / EXEC 三类模型共用一份 `LLM_CALL` 策略 |
 | 全局配额 | `LLM_RPM`(0 = 不限)、`LLM_TPM`(0 = 不限)、`LLM_RATE_LIMIT_MAX_WAIT`(60 秒) | 进程级共享令牌桶；主 / 备用端点共用，按真实 usage 结算；排队超过最大等待时间即抛错走兜底 |
 | 响应缓存 | `LLM_CACHE_ENABLED`(true)、`LLM_CACHE_TTL`(300 秒)、`LLM_CACHE_MAX_ENTRIES`(512) | 非流式调用复用结果；并发相同 prompt 始终做 singleflight 去重；流式不缓存 |
@@ -418,12 +418,12 @@ NodeSpec(
 
 ```bash
 python -m compileall -q app tests                 # 全量语法检查
-pytest -q                                        # 200 个纯逻辑单元测试
+pytest -q                                        # 206 个纯逻辑单元测试
 ruff check . --select F                          # 错误级静态检查
 ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
 ```
 
-判定标准：`pytest -q` 以 `200 passed` 结束；`ruff check` 以 `All checks passed!` 结束；
+判定标准：`pytest -q` 以 `206 passed` 结束；`ruff check` 以 `All checks passed!` 结束；
 `compileall` 静默且退出码为 0 即通过。这三项不依赖外部服务；`tests/test_llm_infrastructure.py` 用假 LLM 覆盖配额、缓存、熔断、备用端点、结构化校验与内容级重试，`tests/test_resilience_refactor.py` 覆盖请求级任务回收、SSE 心跳、就绪探针、超时策略、限流最大等待、日志截断与治理状态清理，`tests/manual/` 下的脚本需在上游全部可达后手动执行。
 
 `tests/manual/` 脚本的执行命令与可判定成功信号（成功信号取自脚本 stdout 打印）：
@@ -434,6 +434,7 @@ ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
 - `python tests/manual/get_similar_qa_smoke.py`：出现 `✅ 响应状态码: 200` 视为连通。
 - `python tests/manual/rule_match_smoke.py`：stdout 出现 `匹配到的索引: [...]` 视为执行完成。
 - `tests/manual/look_data.py`：只定义 `retrieved_qa` / `candidate_qa` 样例数据，无 `main` 入口，不单独执行。
+- `python tests/manual/ask_agent_smoke.py --url http://127.0.0.1:23333/ask`：出现 `✅ 收到 [DONE]` 视为流完整结束且事件类型未越出契约（需上游可达）。
 
 ## 多接口分支：Executor Agent（原 xiaoxin_KAS 融合）
 

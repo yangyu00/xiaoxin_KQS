@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
 # 小信知识问答系统（xiaoxin_KQS v2）一键运行
 #
-# 写法模仿 yangyu00/issue_focus_extraction 的 ReadMe.md：
-#   docker build -t xiaoxin:v1 .
-#   docker run -dit --name xiaoxin_kqs -p 8887-8889:8887-8889 xiaoxin_kqs:v1
-#
-# 本项目的三条运行约束（相对范本的调整）：
+# 本项目的三条运行约束：
 #   1. 容器内进程 uid/gid = 执行本脚本的宿主机用户（--user "$(id -u):$(id -g)"）
 #   2. --security-opt seccomp=unconfined
 #   3. 整个项目目录直接 bind mount 到 /app（不再单独挂 .env）
@@ -220,7 +216,6 @@ case "$MODE" in
         need_docker; require_project; do_build; start_container; wait_health; print_tips
         ;;
     load)
-        # 兼容旧命令：镜像由使用者手动导入，这里不再查找 / 导入 tar 包
         echo "==> load 参数仅作兼容：镜像请手动 docker load -i <归档>.tar，脚本直接用 ${IMAGE_TAG} 启动"
         need_docker; require_project; start_container; wait_health; print_tips
         ;;

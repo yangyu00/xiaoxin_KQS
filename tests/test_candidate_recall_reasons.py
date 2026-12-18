@@ -77,7 +77,6 @@ def test_add_retrieved_keywords_empty_and_no_hit():
     assert got == base
     assert any("未命中关键词表中的任一关键词" in r for r in reasons)
 
-    # 旧签名仍返回列表
     with patch.object(ra_mod, "get_keywords", _empty):
         legacy = asyncio.run(service.add_retrieved("停机", list(base)))
     assert legacy == base
@@ -318,7 +317,6 @@ def test_select_candidates_records_drops_truncation_and_reasons():
     assert any("截断排除的候选 2 项" in r and "6" in r and "7" in r for r in reasons)
     assert any("保留 5 条" in r and "r1" in r for r in reasons)
 
-    # 旧签名仍返回列表
     legacy = asyncio.run(service.select_candidates("q", "q", "q", qa_list))
     assert len(legacy) == 5
 

@@ -44,7 +44,7 @@
 | `python -m compileall -q app tests` | 静默通过 |
 | `ruff check . --select F` | All checks passed! |
 | `ruff check app/core app/domain app/workflow app/api app/main.py --select E,F` | All checks passed! |
-| `pytest -q` | **200 passed**, 13 subtests passed |
+| `pytest -q` | **206 passed**, 13 subtests passed |
 
 以上均不依赖外部服务；`tests/manual/` 下的连通性脚本仍需上游全部可达后手动执行。
 

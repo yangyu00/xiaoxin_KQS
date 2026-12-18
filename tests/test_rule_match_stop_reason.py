@@ -45,7 +45,6 @@ def test_rule_match_collects_all_exclusion_reasons_and_keeps_legacy_signature():
     filtered, reasons = asyncio.run(service.rule_match_with_reasons(QA_LIST, QUERY))
 
     assert reasons == ALL_REASONS
-    # 语义已纠正：不再出现「因不符合停止匹配规则」这类与代码相悖的措辞
     assert all("因不符合" not in r for r in reasons)
     assert [item["index"] for item in filtered] == KEPT_INDICES
 

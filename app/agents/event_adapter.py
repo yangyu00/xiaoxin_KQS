@@ -1,7 +1,6 @@
 """multi_api 分支的唯一事件翻译点，冻结 /ask 的 SSE 契约。
 
-融合前该职责散在 app/services/multi_api.py 的 generate_answer 里（HTTP 边界 +
-协议翻译）。融合后 agent 在节点内产出 (mode, chunk)，全部交由本适配器翻成
+agent 在节点内产出 (mode, chunk)，全部交由本适配器翻成
 /ask 既有事件形状，不得新增事件类型、不得改写 current_node。
 
 本模块零第三方依赖，便于契约测试独立运行。
@@ -14,7 +13,6 @@ from typing import Any
 from app.core.tracing import request_id
 
 CURRENT_NODE = "multi_api"
-# 与原 MultiAPIService 的 redirection 白名单完全一致（含顺序）
 REDIRECTION_KEYWORDS = ("账单", "流量", "家庭宽带", "余额溯源")
 
 Writer = Callable[[dict[str, Any]], None]
@@ -72,7 +70,7 @@ class EventAdapter:
         content = chunk.get("content")
 
         if event_type in ("messages", "warning", "error"):
-            # 与融合前一致：messages 累加进 final_answer，warning / error 只发内容；
+            # messages 累加进 final_answer，warning / error 只发内容；
             # error 同时由 make_node 的 logger 记录业务日志。
             text = "" if content is None else str(content)
             if event_type != "warning":

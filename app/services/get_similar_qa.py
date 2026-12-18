@@ -30,7 +30,7 @@ class GetSimilarQAService:
             if retrieved_item:
                 item_id = retrieved_item['access_key']
             else:
-                # 原实现在此静默跳过；保留跳过行为，把原因交出去，
+                # 保留跳过行为，把原因交出去，
                 # 便于解释 /getSimilarQA 的 total 为何少于候选数。
                 skip_reasons.append(
                     f"相似QA组装：因 candidate_index={candidate_index} "

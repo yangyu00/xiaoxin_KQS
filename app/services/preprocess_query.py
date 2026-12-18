@@ -254,7 +254,7 @@ class PreprocessQueryService:
             "error_message": "" if skip_question_rewrite else error_message,
         }
 
-    # ---- 兼容入口：复用同一次抽取的结果，不再各自发起 LLM 调用 ----
+    # ---- 复用同一次抽取的结果，不各自发起 LLM 调用 ----
 
     async def clean_question(
         self,

@@ -212,7 +212,7 @@ async def candidate_select(state: GraphState, ctx: AppContext) -> StatePatch:
             "output": reason,
             "request_id": request_id(),
         })
-    # 过程日志：与重构前的「过滤结果」事件保持同一形状，交由 custom stream 输出。
+    # 过程日志：「过滤结果」事件按同一形状交由 custom stream 输出。
     # 判断依据不入 GraphState（避免污染状态与下游节点），因此在这里单独发射。
     writer({
         "type": "logs",

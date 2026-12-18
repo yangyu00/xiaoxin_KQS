@@ -44,7 +44,7 @@ app/data_acquisition/
 2. **A 侧**：`rag_query` 用清洗后问题与摘要两次检索（top_k 7 / 3，score_threshold 0.3，`region_nums` 含 999）；`candidate_select` 先用关键词 / 知识 ID 补回条目，再按 `metadata` 的「关键匹配」「停止匹配」「过滤规则」过滤并择优。
 3. 匹配完成后，`metadata` 中的「查询sql/接口」「多接口」「跳转」决定分支（见 `vector_retrieval/README.md`）。
 4. **B 侧**：`info_query` 把 metadata 解析出的接口编码分派给 zc / nk（或多接口服务），并发取数后把结果写入 `matched_qa[].ref_info`，并产出 `zc_query_parameter` / `nk_query_parameter`。
-5. `answer_generation` 把 SOP 原文（`answer`）与 `ref_info` 交给 LLM 生成回复；`multi_api` 节点消费 B 侧参数字典调用外部多接口服务。
+5. `answer_generation` 把 SOP 原文（`answer`）与 `ref_info` 交给 LLM 生成回复；`multi_api` 节点消费 B 侧参数字典，在节点内运行 Executor Agent。
 
 关键点：**B 侧不直接读 metadata 原文**，只通过 `vector_retrieval.metadata.extract_full_code` 拿到 `接口-XXX` / `能开-XXX` 编码；A 侧不调用任何甲方业务接口。
 

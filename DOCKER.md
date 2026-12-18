@@ -52,10 +52,10 @@ curl -s http://127.0.0.1:23333/health
 1. **依赖层缓存**：先只 `COPY pyproject.toml README.md`，用 Python 3.11 内置 `tomllib` 读取 `[project].dependencies` 交给 pip，再 `COPY app/`。业务代码改动不会触发依赖重装；新增依赖无需改 Dockerfile。
 2. **单份源码**：设 `PYTHONPATH=/app`，`app/` 直接可 import，不做 `pip install .` 二次安装；`CMD` 用 `python -m uvicorn` 而非 console script，避免 PATH 差异。
 3. **非 root**：镜像内创建系统用户 `app` 并 `USER app`；`/app/logs` 归其所有，因为 `configure_logging()` 默认写 `logs/app.log`。**但** `run.sh` 启动时用 `--user` 覆盖为运行者 uid/gid，且整个项目挂载到 `/app`，此时 `/app/logs` 属主由宿主机目录决定（启动前已 `mkdir -p` 保证可写）。
-4. **时区固定**：`TZ=Asia/Shanghai` + 安装 `tzdata`。项目的 `parse_time_range` / `compute_cycle` / `answer_generation` 使用无时区的 `datetime.now()`，容器与宿主机时区不一致会改变业务时间口径。
+4. **时区固定**：`TZ=Asia/Shanghai` + 安装 `tzdata`。项目的 `parse_time_range` / `compute_cycle` / `answer_generation` 使用无时区的 `datetime.now()`，按容器本地时区解释。
 5. **构建期自检**：`compileall -q app` 做语法检查，随后清掉 `__pycache__`；不 import `app.main`，避免构建期触发日志落盘。
 6. **凭据不进镜像**：`.env` 随整个项目在运行时可写挂载；`load_dotenv(..., override=False)` 保证已注入的环境变量优先，也支持 `--env-file`。
-7. **本机地址不进配置**：`.env.example` 里 9 处本机地址统一为 `${SELF_HOST}`（原 `MULTIAPI_SERVICE_URL` 一处随独立服务融合下线已删除）；`run.sh` 探测部署机 IP 后以 `-e SELF_HOST` 注入，换服务器无需改 `.env`。未注入时启动期报错。
+7. **本机地址不进配置**：`.env.example` 里 9 处本机地址统一为 `${SELF_HOST}`；`run.sh` 探测部署机 IP 后以 `-e SELF_HOST` 注入，换服务器无需改 `.env`。未注入时启动期报错。
 
 ## 自行构建（有 Docker 的机器）
 

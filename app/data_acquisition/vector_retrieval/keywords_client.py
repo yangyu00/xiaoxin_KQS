@@ -54,7 +54,7 @@ async def _fetch_status_data(
         )
         return response.status_code, response.json()
 
-    # 兼容路径：无注入时按原有 aiohttp 会话语义执行（保持可被 patch 的契约）
+    # 无注入时按 aiohttp 会话语义执行（保持可被 patch 的契约）
     session = aiohttp.ClientSession()
     try:
         async with session.get(url, params=params) as response:
