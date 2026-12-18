@@ -3,19 +3,21 @@
 # 基础镜像取 3.12：pyproject.toml 的 requires-python = ">=3.11" 无上界，3.12 满足；
 # 且与主交付归档 L1 的 Python 3.12.12 运行时、L2 的 python3.12/site-packages 同大版本，
 # 避免源码重建态（3.11）与离线归档态（3.12）两套解释器口径分裂。
+# requirements.lock.txt 由 ./scripts/relock.sh 按 --python-version 3.12 解析，
+# 与本镜像解释器口径一致（3.11 解析会多带 async-timeout 这个 3.12 不需要的 backport）。
 #
-# 【与主交付镜像的口径隔离】（本次修正，构建逻辑未改）
+# 【与主交付镜像的口径隔离】（依赖层由在线 pip 动态解析改为按锁联网安装）
 # 本次部署主交付为自包含归档 xiaoxin-kqs-v2.tar，docker load 后得到 xiaoxin-kqs:v2：
 #   三层 L1 精简运行时 / L2 离线依赖展开 / L3 codeload 源码；自带
 #   /usr/local/bin/docker-entrypoint.sh 作为 ENTRYPOINT（api / full 分支），
 #   config.User=0:0，PATH 含 /opt/yb/runtimes/python/3.12/bin，
 #   含 LD_LIBRARY_PATH 与 122 个 vendored 库、Python 3.12 运行时。
-# 本文件是「从源码在线重建」的开发态 Dockerfile（FROM python:3.12-slim + 在线 pip），
+# 本文件是「从源码在线重建」的开发态 Dockerfile（FROM python:3.12-slim + 按锁联网安装），
 # 重建出的镜像一律打 xiaoxin-kqs:src（见 run.sh 的 BUILD_IMAGE_TAG），
 # 绝不使用 xiaoxin-kqs:v2，避免 docker build -t 覆盖已 load 的主交付镜像 tag。
 # 重建镜像同为 3.12，但不含归档的 ENTRYPOINT、L1 命令集、3.12.12 运行时与 L2 离线 wheel
-# （其解释器版本、依赖版本由在线 pip 自行解析，无 lock 文件，不保证与归档逐字相同），
-# 不适用于离线部署；离线部署只用 docker load -i xiaoxin-kqs-v2.tar。
+# （依赖版本由 requirements.lock.txt 固定、安装时需联网从 index 下载，不保证与归档 L2
+# 的 78 个 wheel 逐字相同），不适用于离线部署；离线部署只用 docker load -i xiaoxin-kqs-v2.tar。
 # 两条路径的 config 差异：本文件 USER app / 无 ENTRYPOINT / 无 LD_LIBRARY_PATH；
 # 主交付镜像 User=0:0 / 有 ENTRYPOINT / 有 LD_LIBRARY_PATH，靠 run.sh --user 覆盖为非 root。
 
@@ -49,12 +51,15 @@ RUN apt-get update \
 # 主交付镜像 config.WorkingDir 同为 /app，L3 层内路径前缀 app/ 即 /app 的内容。
 WORKDIR /app
 
-# 依赖层：只复制构建元数据，依赖不变时复用缓存，不必重跑 pip。
-# 依赖清单从 pyproject.toml 读取（tomllib 自 Python 3.11 起内置，3.12 同样可用），避免手写清单漂移；
-# 注意这是在线 pip 路径：离线环境请改用主交付归档，其 L2 已离线展开 78 个 wheel。
-COPY pyproject.toml README.md ./
-RUN python -m pip install --upgrade pip \
- && python -c "import subprocess,sys,tomllib; d=tomllib.load(open('pyproject.toml','rb')); subprocess.check_call([sys.executable,'-m','pip','install','--no-cache-dir',*d['project']['dependencies']])"
+# 依赖层：只复制构建元数据与锁文件，依赖不变时复用缓存，不必重跑 pip。
+# requirements.lock.txt 由 ./scripts/relock.sh 生成（--python-version 3.12），
+# 固定全部传递依赖的精确版本与 sha256 hash；--require-hashes 让 pip 拒绝任何
+# 未锁定 / 被篡改的包。pyproject.toml 仅作为声明源与元数据，构建期不再从它
+# 动态解析依赖（tomllib 动态读清单的在线 pip 路径已废弃）。
+# 注意这是「联网按锁安装」路径：FROM 在线拉取、pip 按锁从 index 下载 wheel；
+# 离线环境请改用主交付归档，其 L2 已离线展开 78 个 wheel。
+COPY pyproject.toml README.md requirements.lock.txt ./
+RUN python -m pip install --no-cache-dir --require-hashes -r requirements.lock.txt
 
 # 应用源码：镜像内仅此一份，配合 PYTHONPATH=/app 直接 import，不做二次安装。
 COPY app/ ./app/
@@ -90,11 +95,12 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "23333"]
 
 # 源码重建（联网，仅开发态；不覆盖主交付 tag）：
+#   ./scripts/relock.sh       # 仅当 pyproject.toml 依赖声明有改动时执行
 #   docker build -t xiaoxin-kqs:src .
-#   ./run.sh build          # 等价于上面一行 + 用 xiaoxin-kqs:src 启动
+#   ./run.sh build            # 等价于上面一行 + 用 xiaoxin-kqs:src 启动
 # 主交付镜像（离线，本次部署默认路径）：
 #   docker load -i xiaoxin-kqs-v2.tar
-#   ./run.sh                # 或 ./run.sh load，使用 xiaoxin-kqs:v2，不要执行 build
+#   ./run.sh                  # 或 ./run.sh load，使用 xiaoxin-kqs:v2，不要执行 build
 # run.sh 的启动参数两条路径相同（--user / --security-opt / -v / -p / -e SELF_HOST /
 # --restart unless-stopped），仅镜像 tag 不同：
 #   docker run -dit --name xiaoxin_kqs -p 23333:23333 \

@@ -5,33 +5,35 @@ description = "智能知识问答系统（FastAPI + LangGraph）"
 requires-python = ">=3.11"
 readme = "README.md"
 
+# 每个依赖都有上下界：上界锁住兼容的大版本，精确版本由 requirements.lock.txt 固定。
+# 修改本表后必须执行 ./scripts/relock.sh 重生成锁文件，CI 会校验两者一致。
 dependencies = [
-    "fastapi>=0.110",
-    "uvicorn>=0.29",
-    "pydantic>=2.6",
-    "python-dotenv>=1.0",
-    "loguru>=0.7",
+    "fastapi>=0.110,<1",
+    "uvicorn>=0.29,<1",
+    "pydantic>=2.6,<3",
+    "python-dotenv>=1.0,<2",
+    "loguru>=0.7,<1",
     # create_agent / AgentMiddleware / InjectedState 属于 LangChain 1.x API
     "langchain>=1.0,<2",
     "langchain-core>=1.0,<2",
     "langchain-openai>=1.0,<2",
     "langgraph>=1.0,<2",
-    "openai>=1.30",
-    "httpx>=0.27",
-    "aiohttp>=3.9",
-    "requests>=2.31",
-    "redis>=5.0",
-    "aiomysql>=0.2",
-    "minio>=7.2",
-    "anyio>=4.0",
-    "jsonschema>=4.20",
+    "openai>=1.30,<4",
+    "httpx>=0.27,<1",
+    "aiohttp>=3.9,<4",
+    "requests>=2.31,<3",
+    "redis>=5.0,<9",
+    "aiomysql>=0.2,<1",
+    "minio>=7.2,<8",
+    "anyio>=4.0,<5",
+    "jsonschema>=4.20,<5",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "ruff>=0.5"]
+dev = ["pytest>=8.0,<10", "ruff>=0.5,<1"]
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=68,<100"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]

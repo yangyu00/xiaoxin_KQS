@@ -48,11 +48,12 @@ xiaoxin_kqs/
 
 ## 快速开始
 
-运行环境：Python >= 3.11（`pyproject.toml` 的 `requires-python`），依赖由
-`pip install -e ".[dev]"` 安装。
+运行环境：`pyproject.toml` 的 `requires-python = ">=3.11"` 无上界；实际镜像、
+锁文件与主交付归档统一按 **Python 3.12** 口径（详见「依赖与锁文件」）。依赖的精确版本
+由锁文件固定，不再从 `pyproject.toml` 动态解析。
 
 ```bash
-pip install -e ".[dev]"
+pip install --require-hashes -r requirements-dev.lock.txt
 uvicorn app.main:app --host 0.0.0.0 --port 23333
 ```
 
@@ -62,6 +63,48 @@ uvicorn app.main:app --host 0.0.0.0 --port 23333
 
 > 服务依赖外部 LLM、Redis、GBase、MinIO 与 RAG 服务。启动时会校验必填配置，
 > 缺失会以明确的错误信息阻断，而不是在运行中途抛出 `KeyError`。
+
+### 依赖与锁文件
+
+`pyproject.toml` 的 `dependencies` 声明**兼容范围**（每项都有上下界），
+`requirements.lock.txt` / `requirements-dev.lock.txt` 固定**实际安装的精确版本**：
+由 `uv` 按 `--python-version 3.12`（与 `Dockerfile` 的 `python:3.12-slim`、主交付归档的
+Python 3.12.12 运行时一致）解析出全部传递依赖，并为每个包写入所有发布件的 sha256 hash。
+按 3.11 解析会多带 `async-timeout` 这个 3.12 不需要的 backport 包，故口径不可混用。
+
+| 文件 | 用途 |
+| --- | --- |
+| `requirements.lock.txt` | 源码重建镜像唯一安装源：73 个包，含运行时全部传递依赖 |
+| `requirements-dev.lock.txt` | 本地开发与 CI：上述 73 包 + `pytest` / `ruff` 等 5 个开发包（共 78 包）；以生产锁为约束生成，公共包版本完全一致 |
+
+三处都强制 `--require-hashes`：`Dockerfile` 的依赖层、本地安装命令、CI 的安装步骤。
+pip 会拒绝任何未出现在锁中或 hash 不匹配的包，构建期不再从 `pyproject.toml`
+动态读取依赖清单，因此同一份提交在任何时间、任何机器上构建出的依赖组合一致。
+
+升级依赖的标准流程：
+
+```bash
+# 1. 修改 pyproject.toml 中对应依赖的上下界
+# 2. 重新解析并提交两份锁文件
+UV_DEFAULT_INDEX=https://mirrors.cloud.tencent.com/pypi/simple ./scripts/relock.sh
+# 3. 校验（脚本末尾已自动执行一次，CI 会再校验一次）
+python scripts/check_lock.py
+git add pyproject.toml requirements.lock.txt requirements-dev.lock.txt
+```
+
+`scripts/check_lock.py` 为纯标准库实现、离线可跑，校验四件事：声明的每个包在锁中
+存在且版本满足上下界、每个锁条目都带 sha256、两份锁的公共包版本一致、生产锁不混入
+dev 专用包。`.github/workflows/deps.yml` 在 push / PR 上执行该校验、按锁安装、跑
+`pytest -q` 并用锁构建一次镜像，任一环节失败即阻断合并。
+
+基础镜像 `python:3.12-slim` 仍随官方 tag 更新；若要连基础镜像层也完全固定，可在
+`Dockerfile` 的 `FROM` 后追加已验证的 `@sha256:<digest>`，并按同样流程重新构建验收。
+
+> 两条交付路径的口径隔离：随包 `Dockerfile` 是「从源码联网按锁重建」的开发态，
+> 产物打 `xiaoxin-kqs:src`，不含主交付归档的 ENTRYPOINT / L1 命令集 / 3.12.12 运行时 /
+> L2 离线 wheel，不适用于离线部署。离线部署只用 `docker load -i xiaoxin-kqs-v2.tar`
+> 得到的 `xiaoxin-kqs:v2`。**不要用 `docker build -t xiaoxin-kqs:v2`**，会覆盖已 load 的
+> 主交付镜像 tag。
 
 ### 启动前置与顺序
 
@@ -76,20 +119,24 @@ GBase 建连或 LLM 预热失败会抛出异常，同样使启动失败。启动
 
 ### Docker 常驻
 
-随包 `Dockerfile` 为单阶段构建（基础镜像 `python:3.11-slim`，依据 `pyproject.toml` 的
-`requires-python >= 3.11`），仅把 `pyproject.toml`、`README.md` 与 `app/` 打进镜像，
-**不复制 `.env`**。
+随包 `Dockerfile` 为单阶段构建（基础镜像 `python:3.12-slim`，`requires-python >= 3.11`
+无上界、3.12 满足；与主交付归档的 3.12 运行时同大版本），仅把 `pyproject.toml`、
+`README.md`、`requirements.lock.txt` 与 `app/` 打进镜像，依赖层以
+`pip install --require-hashes -r requirements.lock.txt` 联网安装锁定版本，**不复制 `.env`**。
 
 ```bash
-docker build -t xiaoxin-kqs:v2 .
+docker build -t xiaoxin-kqs:src .          # 源码重建态，勿用 xiaoxin-kqs:v2
 docker run -dit --name xiaoxin_kqs -p 23333:23333 \
   --user "$(id -u):$(id -g)" \
   --security-opt seccomp=unconfined \
   -v "$(pwd):/app" \
   -e "SELF_HOST=$(hostname -I | cut -d' ' -f1)" \
   --restart unless-stopped \
-  xiaoxin-kqs:v2
+  xiaoxin-kqs:src
 ```
+
+上面是联网重建路径；离线部署改用主交付归档 `docker load -i xiaoxin-kqs-v2.tar` +
+`./run.sh`（使用 `xiaoxin-kqs:v2`），启动参数两条路径相同，仅镜像 tag 不同。
 
 一键运行用 `./run.sh`（镜像需提前手动 `docker load -i <归档>.tar` 导入，脚本直接用已有镜像启动）或 `./run.sh build`
 （自行构建并启动），详见 `how_to_run.txt`。脚本默认参数可由 `IMAGE_TAG` / `CONTAINER` / `PORT` / `NO_HEALTH` 环境变量覆盖（`NO_HEALTH=1` 启动后跳过 `/health` 等待）。三条固定约束：
@@ -422,6 +469,7 @@ GBase 池的 `probe()` 借还连接执行 `SELECT 1`，供 `/ready` 探活；`Fi
 
 ```bash
 python -m compileall -q app tests                 # 全量语法检查
+python scripts/check_lock.py                      # 依赖声明与锁一致性
 pytest -q                                        # 206 个纯逻辑单元测试
 ruff check . --select F                          # 错误级静态检查
 ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
@@ -429,7 +477,8 @@ curl -s http://127.0.0.1:23333/ready                # 就绪探针验收
 ```
 
 判定标准：`pytest -q` 以 `206 passed`、13 subtests passed 结束；`ruff check` 以 `All checks passed!` 结束；
-`compileall` 静默且退出码为 0 即通过。这三项不依赖外部服务；`tests/test_llm_infrastructure.py` 用假 LLM 覆盖配额、缓存、熔断、备用端点、结构化校验与内容级重试，`tests/test_resilience_refactor.py` 覆盖请求级任务回收、SSE 心跳、就绪探针、超时策略、限流最大等待、日志截断与治理状态清理，`tests/manual/` 下的脚本需在上游全部可达后手动执行。
+`python scripts/check_lock.py` 输出「锁文件校验通过」；`compileall` 静默且退出码为 0 即通过。
+这些检查不依赖外部服务（锁校验纯离线，安装环节按锁中的 sha256 校验）；`tests/test_llm_infrastructure.py` 用假 LLM 覆盖配额、缓存、熔断、备用端点、结构化校验与内容级重试，`tests/test_resilience_refactor.py` 覆盖请求级任务回收、SSE 心跳、就绪探针、超时策略、限流最大等待、日志截断与治理状态清理，`tests/manual/` 下的脚本需在上游全部可达后手动执行。
 
 `tests/manual/` 脚本的执行命令与可判定成功信号（成功信号取自脚本 stdout 打印）：
 
