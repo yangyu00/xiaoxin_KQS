@@ -9,6 +9,7 @@ from app.infrastructure.llm.config import LLMCallConfig
 from app.infrastructure.llm.errors import (
     CircuitOpenError,
     LLMContentError,
+    LLMContentExhaustedError,
     LLMValidationError,
     is_retryable,
 )
@@ -24,6 +25,7 @@ __all__ = [
     "CircuitState",
     "CircuitOpenError",
     "LLMContentError",
+    "LLMContentExhaustedError",
     "LLMValidationError",
     "is_retryable",
     "schema_hint",

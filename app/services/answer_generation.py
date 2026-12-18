@@ -6,16 +6,27 @@ import httpx
 from langgraph.config import get_stream_writer
 
 from app.core.tracing import request_id
-from app.data_acquisition.party_interfaces.api_code_extend import get_api_code_extend
+from app.data_acquisition.party_interfaces.api_code_extend import (
+    DEFAULT_API_CODE_EXTEND_URL,
+    get_api_code_extend,
+)
 from app.data_acquisition.party_interfaces.nengkai.baoyuefei import rename_keys, convert_units
 
 
 class AnswerGenerationService:
     """专门处理最终答案生成的服务，支持流式输出。"""
 
-    def __init__(self, llm_client, client: "httpx.AsyncClient | None" = None):
+    def __init__(
+        self,
+        llm_client,
+        client: "httpx.AsyncClient | None" = None,
+        *,
+        api_code_extend_url: str = DEFAULT_API_CODE_EXTEND_URL,
+    ):
+        # 配置值由 AppContext 注入，模块内不读取全局 settings 单例
         self.llm_client = llm_client
         self._client = client
+        self._api_code_extend_url = api_code_extend_url
 
     def _get_system_prompt(self, has_additional_info: bool = False, attachment_exists: bool = False) -> str:
         system_prompt = """
@@ -86,7 +97,9 @@ class AnswerGenerationService:
         api_code = first_match.get("api_code", "未调用接口")
         api_code = "未调用接口" if not api_code else api_code
         cached_phone = "无缓存电话" if not cached_phone else cached_phone
-        api_code_extend = await get_api_code_extend(api_code, client=self._client)
+        api_code_extend = await get_api_code_extend(
+            api_code, client=self._client, url=self._api_code_extend_url
+        )
 
         writer = get_stream_writer()
         processing_event = {

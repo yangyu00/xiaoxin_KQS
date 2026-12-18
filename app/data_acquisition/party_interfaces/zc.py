@@ -11,22 +11,31 @@ import json
 import httpx
 from loguru import logger
 
-from app.core.settings import settings
 from app.infrastructure.http import TimeoutPolicies, get_shared_client
 from app.infrastructure.redis_client import RedisClient
+
+# 仅用于独立调用的本地占位值；生产值由 AppContext 经 InfoQueryService 注入。
+DEFAULT_ZC_URL = "http://localhost:8002"
+DEFAULT_ZC_TIMEOUT = 300
+DEFAULT_STAFF_NO = "00000000"
 
 
 class ZCClient:
     def __init__(
         self,
-        base_url: str | None = None,
-        timeout: int | None = None,
-        cache=None,
+        *,
+        cache: RedisClient,
+        base_url: str = DEFAULT_ZC_URL,
+        timeout: int = DEFAULT_ZC_TIMEOUT,
+        staff_no: str = DEFAULT_STAFF_NO,
         client: httpx.AsyncClient | None = None,
     ) -> None:
-        self.base_url = base_url or settings.ZC_USER_INFO_API_URL
-        self.timeout = timeout if timeout is not None else settings.INFO_QUERY_TIMEOUT
-        self.cache = cache if cache is not None else RedisClient(settings.REDIS)
+        # 配置、缓存与连接池全部由 AppContext 注入，不再读取全局 settings 单例、
+        # 也不在服务内部自建 RedisClient（脱离 aclose() 生命周期）。
+        self.base_url = base_url
+        self.timeout = timeout
+        self._staff_no = staff_no
+        self.cache = cache
         self.api_client = client or get_shared_client()
         # 共享连接池由 AppContext 统一关闭
         self._owns_client = False
@@ -199,7 +208,7 @@ class ZCClient:
         """
         from app.domain.zhice_params import build_zhice_payload
 
-        payload = build_zhice_payload(api_code, params, staff_no=settings.ZHICE_STAFF_NO)
+        payload = build_zhice_payload(api_code, params, staff_no=self._staff_no)
         digest = hashlib.md5(
             json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
         ).hexdigest()

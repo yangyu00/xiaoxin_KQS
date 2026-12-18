@@ -42,18 +42,19 @@ class Endpoint:
 
 
 class NengkaiClient:
-    def __init__(self, client: httpx.AsyncClient, settings: Settings) -> None:
+    def __init__(self, client: httpx.AsyncClient, cfg: Settings) -> None:
+        """``cfg`` 为 AppContext 注入的配置视图，不是模块级 settings 单例。"""
         self._client = client
         self._balance = Endpoint(
-            settings.NK_BALANCE_BASE_URL,
-            settings.NK_BALANCE_CLIENT_ID,
-            settings.NK_BALANCE_CLIENT_SECRET,
+            cfg.NK_BALANCE_BASE_URL,
+            cfg.NK_BALANCE_CLIENT_ID,
+            cfg.NK_BALANCE_CLIENT_SECRET,
             *BALANCE_API,
         )
         self._baoyuefei = Endpoint(
-            settings.NK_BAOYUEFEI_BASE_URL,
-            settings.NK_BAOYUEFEI_CLIENT_ID,
-            settings.NK_BAOYUEFEI_CLIENT_SECRET,
+            cfg.NK_BAOYUEFEI_BASE_URL,
+            cfg.NK_BAOYUEFEI_CLIENT_ID,
+            cfg.NK_BAOYUEFEI_CLIENT_SECRET,
             *BAOYUEFEI_API,
         )
         # client_id -> (access_token, 过期时刻 monotonic)

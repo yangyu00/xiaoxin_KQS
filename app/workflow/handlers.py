@@ -82,35 +82,33 @@ async def preprocess_query(state: GraphState, ctx: AppContext) -> StatePatch:
     question = state["original_question"]
     additional_info = state.get("additional_info")
 
-    # 三个 LLM 任务互不依赖，一次性并发执行：
-    #   clean_question（内部已并行 _clean_task / _minimal_task）、get_prodid、
-    #   is_error_attachment（无附件时函数内部直接短路，不产生 LLM 调用）。
-    # extract_err_info / extract_inv_id / extract_prodname 是纯正则，无需并发。
-    result, prod_result, verdict = await asyncio.gather(
-        service.clean_question(question, additional_info, False),
-        service.get_prodid(question, additional_info),
-        service.is_error_attachment(additional_info),
-    )
-    original_question = result.get("original_question", "")
-    minimal_question = result.get("minimal_question", "")
-    cleaned_question = result.get("cleaned_question", "")
-    extracted_info = dict(result.get("extracted_info", {}))
+    # 一次结构化 LLM 调用同时完成清洗 / 摘要 / 要素 / 编码 / 附件判断，
+    # 取代改造前 gather 并发的 clean_question(内含 2~3 次)、get_prodid、
+    # is_error_attachment（3~5 次调用）。正则类抽取不调用模型，直接叠加。
+    extracted = await service.extract_all(question, additional_info)
+
+    # 附件是报错信息时，用抽取出的报错正文替换提问再清洗一轮（仍是一次调用）。
+    # skip_question_rewrite 保证第二轮不再改写提问、不再重复判断附件。
+    if (
+        additional_info
+        and extracted["is_error_attachment"]
+        and extracted["error_message"]
+    ):
+        logger.info("识别到报错附件，使用报错正文替换原始问题")
+        extracted = await service.extract_all(
+            extracted["error_message"],
+            additional_info,
+            skip_question_rewrite=True,
+        )
+
+    original_question = extracted["original_question"]
+    minimal_question = extracted["minimal_question"]
+    cleaned_question = extracted["cleaned_question"]
+    extracted_info = dict(extracted["extracted_info"])
 
     extracted_info["errinfo"] = await service.extract_err_info(question, additional_info)
     extracted_info["inv_id"] = await service.extract_inv_id(question, additional_info)
     extracted_info["prodname"] = await service.extract_prodname(question, additional_info)
-    extracted_info["prodid"] = prod_result["prodid"]
-
-    # 附件是报错信息时，用抽取出的报错正文替换提问。
-    # 依赖 is_error_attachment 的结果，必须等上面的 gather 完成后再执行。
-    if additional_info and verdict["is_error"]:
-        logger.info("识别到报错附件，使用报错正文替换原始问题")
-        result = await service.clean_question(
-            verdict["error_message"], additional_info, True
-        )
-        original_question = result.get("original_question", "")
-        minimal_question = result.get("minimal_question", "")
-        cleaned_question = result.get("cleaned_question", "")
 
     # 号码口径：模型结果优先、文本正则兜底、Redis 历史仅在本轮无号码时回退
     session_id = state.get("session_id")

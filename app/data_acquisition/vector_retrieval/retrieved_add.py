@@ -6,11 +6,13 @@ from typing import Any
 
 import httpx
 
-from app.core.settings import settings
 from app.infrastructure.http import TimeoutPolicies
 
 from .keywords_client import get_ids, get_keywords
 from .models import QueryByIdsRequest
+
+# 仅用于独立调用 / 契约测试的本地占位值；生产地址由 AppContext 注入。
+DEFAULT_QUERY_BY_IDS_URL = "http://localhost:8001"
 
 MAX_CONCURRENT_KEYWORD_LOOKUPS = 8
 
@@ -20,13 +22,17 @@ class RetrievedAddService:
         self,
         client: httpx.AsyncClient | None = None,
         *,
-        query_url: str | None = None,
+        query_url: str = DEFAULT_QUERY_BY_IDS_URL,
+        keywords_url: str | None = None,
+        knowledge_ids_url: str | None = None,
     ) -> None:
-        # 由 AppContext 注入共享连接池与显式地址；缺省回退仅用于独立/测试调用。
+        # 全部由 AppContext 注入共享连接池与显式地址；不读取全局 settings 单例。
+        # keywords_url / knowledge_ids_url 为 None 时沿用客户端的本地占位值，
+        # 以便契约测试的替身函数保持原有调用签名。
         self._client = client
-        self.QUERY_KNOWLEDGE_BY_IDS_URL = (
-            query_url or settings.QUERY_KNOWLEDGE_BY_IDS_URL
-        )
+        self.QUERY_KNOWLEDGE_BY_IDS_URL = query_url
+        self._keywords_url = keywords_url
+        self._knowledge_ids_url = knowledge_ids_url
 
     async def _query_by_ids(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
         kwargs = {
@@ -52,10 +58,18 @@ class RetrievedAddService:
     ) -> tuple[list[dict[str, Any]], list[str]]:
         """关键词 / 知识 ID 补回，并返回整条召回链路的过程原因。"""
         reasons: list[str] = []
-        # 只在确实注入共享池时传 client，保持未注入时原有调用签名
+        # 只在确实注入时传参，保持未注入时（契约测试替身）的原有调用签名
         inject = {"client": self._client} if self._client is not None else {}
+        keyword_inject = (
+            {**inject, "url": self._keywords_url}
+            if self._keywords_url is not None else inject
+        )
+        ids_inject = (
+            {**inject, "url": self._knowledge_ids_url}
+            if self._knowledge_ids_url is not None else inject
+        )
 
-        all_keywords = await get_keywords(reasons=reasons, **inject)
+        all_keywords = await get_keywords(reasons=reasons, **keyword_inject)
         if not all_keywords:
             if not reasons:
                 reasons.append("关键词召回：关键词表为空，未补充候选")
@@ -82,7 +96,7 @@ class RetrievedAddService:
 
         async def _lookup(keyword: str):
             async with semaphore:
-                return await get_ids(keyword, reasons=reasons, **inject)
+                return await get_ids(keyword, reasons=reasons, **ids_inject)
 
         looked_up = await asyncio.gather(
             *(_lookup(k) for k in keywords_list), return_exceptions=True

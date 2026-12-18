@@ -12,9 +12,10 @@ from typing import Any
 import httpx
 from loguru import logger
 
-from app.core.settings import settings
 from app.infrastructure.http import TimeoutPolicies, get_shared_client
 
+# 仅用于独立调用 / 测试的本地占位值；生产地址由 AppContext 注入。
+DEFAULT_API_CODE_EXTEND_URL = "http://localhost:8005"
 CACHE_TTL_SECONDS = 300.0
 CACHE_MAX_ENTRIES = 256
 
@@ -30,29 +31,37 @@ def clear_cache() -> None:
 async def get_api_code_extend(
     option_key: str,
     client: httpx.AsyncClient | None = None,
+    *,
+    url: str = DEFAULT_API_CODE_EXTEND_URL,
 ) -> str:
-    """返回 optionKey 对应的 result 值；失败 / 无数据 / 非 200 返回空串。"""
+    """返回 optionKey 对应的 result 值；失败 / 无数据 / 非 200 返回空串。
+
+    ``url`` 由调用方注入；缓存键带上 url，避免换环境后沿用旧地址的结果。
+    """
+    cache_key = f"{url}|{option_key}"
     now = time.monotonic()
-    cached = _cache.get(option_key)
+    cached = _cache.get(cache_key)
     if cached and cached[0] > now:
         return cached[1]
 
     async with _cache_lock:
-        cached = _cache.get(option_key)
+        cached = _cache.get(cache_key)
         if cached and cached[0] > now:
             return cached[1]
-        value = await _fetch(option_key, client)
+        value = await _fetch(option_key, client, url)
         if len(_cache) >= CACHE_MAX_ENTRIES:
             _cache.pop(next(iter(_cache)))
-        _cache[option_key] = (time.monotonic() + CACHE_TTL_SECONDS, value)
+        _cache[cache_key] = (time.monotonic() + CACHE_TTL_SECONDS, value)
         return value
 
 
-async def _fetch(option_key: str, client: httpx.AsyncClient | None) -> str:
+async def _fetch(
+    option_key: str, client: httpx.AsyncClient | None, url: str
+) -> str:
     http_client = client or get_shared_client()
     try:
         response = await http_client.get(
-            settings.API_CODE_EXTEND_URL,
+            url,
             params={"optionKey": option_key},
             timeout=TimeoutPolicies.AUX.timeout(),
         )

@@ -8,10 +8,12 @@ import asyncio
 import httpx
 from loguru import logger
 
-from app.core.settings import settings
 from app.infrastructure.http import TimeoutPolicies, create_async_client, get_shared_client
 
 from .models import QueryByIdsRequest, SearchResponseData
+
+# 仅用于独立调用 / RuleMatchService 缺省服务的本地占位值；生产地址由 AppContext 注入。
+DEFAULT_RAG_URL = "http://localhost:8001"
 
 
 class RAGService:
@@ -19,14 +21,12 @@ class RAGService:
         self,
         client: httpx.AsyncClient | None = None,
         *,
-        query_base_url: str | None = None,
-        spec_query_base_url: str | None = None,
+        query_base_url: str = DEFAULT_RAG_URL,
+        spec_query_base_url: str = DEFAULT_RAG_URL,
         own_client: bool = False,
     ) -> None:
-        self.query_base_url = query_base_url or settings.RAG_SERVICE_URL
-        self.spec_query_base_url = (
-            spec_query_base_url or settings.QUERY_KNOWLEDGE_BY_IDS_URL
-        )
+        self.query_base_url = query_base_url
+        self.spec_query_base_url = spec_query_base_url
         if client is not None:
             self.client = client
             self._owns_client = False

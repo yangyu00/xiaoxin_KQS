@@ -6,22 +6,26 @@ from typing import Any
 import httpx
 from loguru import logger
 
-from app.core.settings import settings
 from app.infrastructure.http import TimeoutPolicies, get_shared_client
+
+# 仅用于独立调用 / 契约测试的本地占位值；生产地址一律由 AppContext 注入。
+DEFAULT_HISTORY_LOG_URL = "http://localhost:8005"
 
 
 async def get_history_log(
     talkId: str,
     client: httpx.AsyncClient | None = None,
+    *,
+    url: str = DEFAULT_HISTORY_LOG_URL,
 ) -> str:
-    """按 talkId 从 HISTORY_LOG_URL 获取历史日志：取响应 result.logs。
+    """按 talkId 从历史日志接口获取日志：取响应 result.logs。
 
-    失败、无数据或非 200 返回空字符串（不返回 None）。
+    ``url`` 由调用方（SkipConnectionService）注入；失败、无数据或非 200 返回空字符串。
     """
     http_client = client or get_shared_client()
     try:
         response = await http_client.get(
-            settings.HISTORY_LOG_URL,
+            url,
             params={"talkId": talkId},
             timeout=TimeoutPolicies.AUX.timeout(),
         )

@@ -13,7 +13,7 @@ from loguru import logger
 from app.agents.gateway import AgentGateway
 from app.agents.runner import ExecutorAgentRunner
 from app.core.llm_governance import GovernanceCallbackHandler
-from app.core.settings import LLMCallSettings, Settings, settings
+from app.core.settings import LLMCallSettings, Settings
 from app.data_acquisition.party_interfaces.gbase import GBasePool
 from app.data_acquisition.party_interfaces.info_query import InfoQueryService
 from app.data_acquisition.party_interfaces.nengkai.client import NengkaiClient
@@ -86,7 +86,8 @@ def _llm(
 class AppContext:
     """一次应用生命周期内共享的全部依赖。"""
 
-    settings: Settings = field(default_factory=lambda: settings)
+    # 必填：唯一装配点由 lifespan 传入配置视图，不再回退到模块级 settings 单例
+    settings: Settings
 
     intention_llm: LLMService = field(init=False)
     answer_llm: LLMService = field(init=False)
@@ -190,10 +191,15 @@ class AppContext:
         self.exec_llm = llm_exec
 
         # ── 业务服务：只接受显式注入，不再读全局 settings / 模块级单例 ──
-        self.skip_connection = SkipConnectionService(client=self.http)
+        self.skip_connection = SkipConnectionService(
+            client=self.http, history_log_url=cfg.HISTORY_LOG_URL
+        )
         self.stuff_matched_qa = StuffMatchedQAService()
         self.attachment_data_extraction = AttachmentDataExtractService(
-            minio=self.minio, http=self.http
+            minio=self.minio,
+            http=self.http,
+            doc2md_url=cfg.DOC2MD_URL,
+            doc2md_timeout=cfg.DOC2MD_TIMEOUT,
         )
         self.preprocess_query = PreprocessQueryService(llm_int)
         self.rag = RAGService(
@@ -205,7 +211,10 @@ class AppContext:
         self.rule_match = RuleMatchService(rag=self.rag)
         self.is_spec_answer = self.rule_match
         self.retrieved_add = RetrievedAddService(
-            client=self.http, query_url=cfg.QUERY_KNOWLEDGE_BY_IDS_URL
+            client=self.http,
+            query_url=cfg.QUERY_KNOWLEDGE_BY_IDS_URL,
+            keywords_url=cfg.KEYWORDS_URL,
+            knowledge_ids_url=cfg.KNOWLEDGE_IDS_BY_KEYWORD_URL,
         )
         self.candidate_selection = CandidateSelectionService(llm_int)
         self.get_similar_qa = GetSimilarQAService()
@@ -217,10 +226,15 @@ class AppContext:
             nengkai=self.nengkai,
             http=self.http,
             zc_base_url=cfg.ZC_USER_INFO_API_URL,
+            staff_no=cfg.ZHICE_STAFF_NO,
             timeout=cfg.INFO_QUERY_TIMEOUT,
         )
         self.redirection = RedirectionService()
-        self.answer_generation = AnswerGenerationService(llm_ans, client=self.http)
+        self.answer_generation = AnswerGenerationService(
+            llm_ans,
+            client=self.http,
+            api_code_extend_url=cfg.API_CODE_EXTEND_URL,
+        )
         self.attachment_judge = AttachmentJudgeService()
 
         self.agent_gateway = AgentGateway(

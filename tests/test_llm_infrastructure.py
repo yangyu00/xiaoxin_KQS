@@ -220,6 +220,39 @@ def test_content_retry_exhausted_returns_fallback():
     assert len(fake.calls) == 2
 
 
+def test_content_exhausted_fallback_is_not_cached_and_opens_circuit():
+    """脏输出的兜底值不能进缓存，也不能被计成端点成功。"""
+    fake = FakeLLM(contents=["bad", "bad"])
+    svc = make_service(
+        fake, content_retries=0, cb_failure_threshold=2, cache_enabled=True, cache_ttl=300
+    )
+    for _ in range(2):
+        assert run(svc.invoke_json("sys", "usr", fallback={"fb": 1})) == {"fb": 1}
+    assert len(fake.calls) == 2  # 第二次未命中缓存，确实重发了请求
+    assert svc.cache.stats() == {
+        "entries": 0, "inflight": 0, "hits": 0, "dedup_hits": 0
+    }
+    assert svc.breaker.state is CircuitState.OPEN
+
+
+def test_content_exhaustion_can_switch_to_fallback_endpoint():
+    primary = make_service(
+        FakeLLM(contents=["bad"]), content_retries=0, cb_failure_threshold=1
+    )
+    fallback_fake = FakeLLM(contents=['{"ok": 1}'])
+    with patch.object(client_mod, "ChatOpenAI", return_value=fallback_fake):
+        fallback = LLMService(
+            base_url=BASE_URL, model="fallback-model", api_key=API_KEY,
+            config=LLMCallConfig(max_retries=0, content_retries=0),
+        )
+    primary.set_fallback(fallback)
+
+    assert run(primary.invoke_json("sys", "usr", fallback={"fb": 0})) == {"fb": 0}
+    assert primary.breaker.state is CircuitState.OPEN
+    assert run(primary.invoke_json("sys", "usr", fallback={"fb": 0})) == {"ok": 1}
+    assert len(fallback_fake.calls) == 1
+
+
 def test_empty_text_is_retried_then_recovered():
     fake = FakeLLM(contents=["   ", "摘要文本"])
     svc = make_service(fake, content_retries=1)

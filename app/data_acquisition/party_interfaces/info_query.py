@@ -11,13 +11,12 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 from loguru import logger
 
-from app.core.settings import settings
 from app.infrastructure.redis_client import RedisClient
 
 from .nengkai.client import NengkaiClient
 from .nk import NKClient
 from .parameters import QueryParameterBuilder
-from .zc import ZCClient
+from .zc import DEFAULT_STAFF_NO, DEFAULT_ZC_TIMEOUT, DEFAULT_ZC_URL, ZCClient
 
 
 class InfoQueryService:
@@ -28,17 +27,22 @@ class InfoQueryService:
         redis: RedisClient | None = None,
         nengkai: NengkaiClient | None = None,
         http: httpx.AsyncClient | None = None,
-        zc_base_url: str | None = None,
-        timeout: int | None = None,
+        zc_base_url: str = DEFAULT_ZC_URL,
+        staff_no: str = DEFAULT_STAFF_NO,
+        timeout: int = DEFAULT_ZC_TIMEOUT,
     ):
         super().__init__()
+        if redis is None:
+            raise ValueError("InfoQueryService 需要由 AppContext 注入 RedisClient")
         self.gbase = gbase
         self.llm_client = llm_client
-        self.redis = redis if redis is not None else RedisClient(settings.REDIS)
+        # 配置、缓存与连接池均由 AppContext 注入，不再读取全局 settings 单例
+        self.redis = redis
         self.parameters = QueryParameterBuilder()
         self.zc_client = ZCClient(
-            base_url=zc_base_url or settings.ZC_USER_INFO_API_URL,
-            timeout=timeout if timeout is not None else settings.INFO_QUERY_TIMEOUT,
+            base_url=zc_base_url,
+            timeout=timeout,
+            staff_no=staff_no,
             cache=self.redis,
             client=http,
         )

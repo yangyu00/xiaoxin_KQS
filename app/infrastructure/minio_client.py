@@ -9,14 +9,15 @@ import anyio
 from loguru import logger
 from minio import Minio
 
-from app.core.settings import MinIOSettings, settings
+from app.core.settings import MinIOSettings
 
 DEFAULT_BUCKET = "xagent"
 
 
 class MinioTools:
-    def __init__(self, config: MinIOSettings | None = None, *, bucket: str = DEFAULT_BUCKET):
-        cfg = config or settings.MINIO
+    def __init__(self, config: MinIOSettings, *, bucket: str = DEFAULT_BUCKET):
+        # 配置由 AppContext 注入，不再回退到模块级 settings 单例
+        cfg = config
         self.bucket = bucket
         self.client = Minio(
             endpoint=f"{cfg.host}:{cfg.port}",

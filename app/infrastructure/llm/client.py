@@ -6,7 +6,8 @@
 
 失败行为：
 - 传输异常：按策略重试，耗尽后写完整错误日志并上抛，由工作流节点兜底；
-- JSON 不可解析 / 空文本 / 结构校验失败：内容级重试，耗尽后返回 fallback；
+- JSON 不可解析 / 空文本 / 结构校验失败：内容级重试，耗尽后返回 fallback，
+  该结果不写入缓存、不计入熔断成功（计入失败，使连续脏输出能触发切备用）；
 - 流式中断：写日志后重抛；已向前端推送过内容时**不重试**，避免重复输出；
 - 熔断打开：有备用端点则切备用，否则快速失败。
 
@@ -35,6 +36,7 @@ from app.infrastructure.llm.config import LLMCallConfig
 from app.infrastructure.llm.errors import (
     CircuitOpenError,
     LLMContentError,
+    LLMContentExhaustedError,
     LLMValidationError,
     is_retryable,
 )
@@ -420,7 +422,10 @@ class LLMService:
                         last_reason,
                     )
                     continue
-                return exhausted
+                # 交给 _execute 统一收口：不缓存、计熔断失败、再转成公共 API 的兜底值。
+                raise LLMContentExhaustedError(
+                    f"内容级重试耗尽：{last_reason}", exhausted
+                )
             self._log_success(
                 call_type=call_type,
                 attempt=transport_attempts,
@@ -428,7 +433,7 @@ class LLMService:
                 usage=usage,
             )
             return value
-        return exhausted  # pragma: no cover - 循环必定 return
+        raise AssertionError("unreachable")  # pragma: no cover - 循环必定 return / raise
 
     # ---- 熔断 / 缓存 / 幂等 编排 ----
 
@@ -502,10 +507,15 @@ class LLMService:
 
         try:
             result = await self._cache.get_or_run(key, produce)
+        except LLMContentExhaustedError as exc:
+            # producer 抛异常时 get_or_run 不会 put()，并发等待者收到同一异常，
+            # 因此「脏输出 → 空兜底」不会被缓存进 TTL，也不会骗过熔断器。
+            # 计一次失败：连续脏输出达到阈值后即可切备用端点，而非永久返回空兜底。
+            self._breaker.record_failure()
+            return exc.exhausted
         except BaseException:
             self._breaker.record_failure()
             raise
-        # 调用成功（含内容不合格但已兜底返回）视为端点可用，不计入熔断失败
         self._breaker.record_success()
         return result
 

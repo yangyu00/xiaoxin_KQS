@@ -14,14 +14,17 @@ import aiohttp
 import httpx
 from loguru import logger
 
-from app.core.settings import settings
 from app.infrastructure.http import TimeoutPolicies
+
+# 仅用于独立调用 / 契约测试的本地占位值；生产地址由 AppContext 注入。
+DEFAULT_KEYWORDS_URL = "http://localhost:8005"
+DEFAULT_KNOWLEDGE_IDS_URL = "http://localhost:8005"
 
 # 关键词表 / 知识ID映射是低频变动数据；只缓存「成功且非空」的结果，
 # 避免把上游一次故障缓存成一整个 TTL 的空表。
 CACHE_TTL_SECONDS = 300.0
 CACHE_MAX_ENTRIES = 256
-_keywords_cache: tuple[float, list[str]] | None = None
+_keywords_cache: tuple[float, list[str], str] | None = None
 _ids_cache: dict[str, tuple[float, list[str]]] = {}
 _cache_lock = asyncio.Lock()
 
@@ -63,15 +66,16 @@ async def _fetch_status_data(
 async def get_keywords(
     client: httpx.AsyncClient | None = None,
     *,
+    url: str = DEFAULT_KEYWORDS_URL,
     reasons: list[str] | None = None,
 ) -> list[str]:
     global _keywords_cache
     cached = _keywords_cache
-    if cached and cached[0] > time.monotonic():
+    if cached and cached[0] > time.monotonic() and cached[2] == url:
         return cached[1]
 
     try:
-        status, data = await _fetch_status_data(settings.KEYWORDS_URL, None, client)
+        status, data = await _fetch_status_data(url, None, client)
         if status == 200:
             result_value = data.get("result", []) if isinstance(data, dict) else []
             if result_value is not None:
@@ -81,7 +85,7 @@ async def get_keywords(
                 else:
                     async with _cache_lock:
                         _keywords_cache = (
-                            time.monotonic() + CACHE_TTL_SECONDS, list(values)
+                            time.monotonic() + CACHE_TTL_SECONDS, list(values), url
                         )
                 return values
             logger.warning("keywords 返回成功但 result 为空: {}", data)
@@ -100,16 +104,18 @@ async def get_ids(
     keyword: str,
     client: httpx.AsyncClient | None = None,
     *,
+    url: str = DEFAULT_KNOWLEDGE_IDS_URL,
     reasons: list[str] | None = None,
 ) -> list[str]:
-    """按 keyword 从 KNOWLEDGE_IDS_BY_KEYWORD_URL 获取 result 字段。"""
-    cached = _ids_cache.get(keyword)
+    """按 keyword 从知识 ID 接口获取 result 字段。"""
+    cache_key = f"{url}|{keyword}"
+    cached = _ids_cache.get(cache_key)
     if cached and cached[0] > time.monotonic():
         return cached[1]
 
     try:
         status, data = await _fetch_status_data(
-            settings.KNOWLEDGE_IDS_BY_KEYWORD_URL,
+            url,
             {"keyword": keyword},
             client,
         )
@@ -143,7 +149,7 @@ async def get_ids(
             async with _cache_lock:
                 if len(_ids_cache) >= CACHE_MAX_ENTRIES:
                     _ids_cache.pop(next(iter(_ids_cache)))
-                _ids_cache[keyword] = (
+                _ids_cache[cache_key] = (
                     time.monotonic() + CACHE_TTL_SECONDS, list(result_value)
                 )
         return result_value

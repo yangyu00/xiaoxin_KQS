@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 from openai import APIConnectionError, APIStatusError, APITimeoutError, RateLimitError
 
@@ -22,6 +24,19 @@ class LLMValidationError(ValueError):
 
 class LLMContentError(ValueError):
     """返回内容不可解析或为空；属于内容问题，可走内容级重试。"""
+
+
+class LLMContentExhaustedError(LLMContentError):
+    """内容级重试耗尽：端点可用，但输出始终不合格。
+
+    携带调用方约定的兜底值，由 ``LLMService._execute`` 转成正常返回值。
+    该路径不得写入响应缓存，也不得计入熔断成功，否则一次脏输出会在 TTL 内
+    反复命中空兜底，并把备用端点切换永久挡在阈值之外。
+    """
+
+    def __init__(self, reason: str, exhausted: Any) -> None:
+        super().__init__(reason)
+        self.exhausted = exhausted
 
 
 def is_retryable(exc: BaseException) -> bool:

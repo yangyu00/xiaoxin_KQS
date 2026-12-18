@@ -6,12 +6,19 @@ from typing import Any, Dict
 import httpx
 from langgraph.config import get_stream_writer
 
-from app.infrastructure.history_log import get_history_log
+from app.infrastructure.history_log import DEFAULT_HISTORY_LOG_URL, get_history_log
 
 
 class SkipConnectionService:
-    def __init__(self, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self,
+        client: httpx.AsyncClient | None = None,
+        *,
+        history_log_url: str = DEFAULT_HISTORY_LOG_URL,
+    ) -> None:
+        # 配置值由 AppContext 注入，模块内不读取全局 settings 单例
         self._client = client
+        self._history_log_url = history_log_url
     # 1. 定义保护字段：这些字段即使在历史日志中存在，也绝不允许覆盖当前 State
     PROTECTED_KEYS = {
         "final_answer",
@@ -52,7 +59,9 @@ class SkipConnectionService:
 
         talkId, _ = history_id.split("-", maxsplit=1)
         # 3. 获取原始日志字符串
-        raw_logs = await get_history_log(talkId, client=self._client)
+        raw_logs = await get_history_log(
+            talkId, client=self._client, url=self._history_log_url
+        )
         if not raw_logs:
             return {}
 

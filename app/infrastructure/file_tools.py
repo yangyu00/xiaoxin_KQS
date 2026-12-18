@@ -17,10 +17,13 @@ from typing import Any
 import httpx
 from loguru import logger
 
-from app.core.settings import settings
 from app.core.tracing import request_id
 from app.infrastructure.http import TimeoutPolicies, get_shared_client
 from app.infrastructure.minio_client import MinioTools
+
+# 仅用于独立调用 / 测试的本地占位值；生产值由 AppContext 注入。
+DEFAULT_DOC2MD_URL = "http://localhost:23345/api/v1/convert"
+DEFAULT_DOC2MD_TIMEOUT = 360.0
 
 # xls / xlsx 不在 doc2md-api 的支持集合内（其内置扩展名不含表格二进制格式），
 # 按当前口径跳过，避免 415 中断整批附件。
@@ -35,7 +38,11 @@ class FileTools:
 
     @staticmethod
     async def convert_to_markdown(
-        file_path: str, *, client: httpx.AsyncClient | None = None
+        file_path: str,
+        *,
+        client: httpx.AsyncClient | None = None,
+        doc2md_url: str = DEFAULT_DOC2MD_URL,
+        doc2md_timeout: float = DEFAULT_DOC2MD_TIMEOUT,
     ) -> str | None:
         """调用 doc2md-api 把单个文件转成 Markdown 正文。
 
@@ -48,10 +55,10 @@ class FileTools:
 
         http_client = client or get_shared_client()
         response = await http_client.post(
-            settings.DOC2MD_URL,
+            doc2md_url,
             files={"file": (filename, file_content)},
             params={"format": "json"},
-            timeout=TimeoutPolicies.DOC2MD.timeout(total=settings.DOC2MD_TIMEOUT),
+            timeout=TimeoutPolicies.DOC2MD.timeout(total=doc2md_timeout),
         )
         if response.status_code == 415:
             logger.warning("doc2md-api 不支持该文件类型，已跳过: {}", filename)
@@ -71,13 +78,21 @@ class FileTools:
         *,
         minio: MinioTools | None = None,
         client: httpx.AsyncClient | None = None,
+        doc2md_url: str = DEFAULT_DOC2MD_URL,
+        doc2md_timeout: float = DEFAULT_DOC2MD_TIMEOUT,
     ) -> dict[str, Any]:
-        """批量读取附件；返回形态保持 ``{"status": bool, "msg": str}``。"""
+        """批量读取附件；返回形态保持 ``{"status": bool, "msg": str}``。
+
+        MinIO 客户端与 doc2md 配置均由 AppContext 注入；未注入 MinIO 时明确降级，
+        不在工具层自建客户端或读取配置单例。
+        """
         if not file_id_list:
             return {"status": False, "msg": "附件内容读取失败"}
+        if minio is None:
+            return {"status": False, "msg": "附件下载失败"}
 
         http_client = client or get_shared_client()
-        minio_tools = minio or MinioTools()
+        minio_tools = minio
         semaphore = asyncio.Semaphore(MAX_CONCURRENT_ATTACHMENTS)
         results: list[Any] = []
 
@@ -100,7 +115,10 @@ class FileTools:
                     return "excel文件暂时无法解析"
 
                 markdown = await FileTools.convert_to_markdown(
-                    file_path, client=http_client
+                    file_path,
+                    client=http_client,
+                    doc2md_url=doc2md_url,
+                    doc2md_timeout=doc2md_timeout,
                 )
                 if markdown is None:
                     logger.warning("附件内容提取失败或返回空正文: {}", filename)
