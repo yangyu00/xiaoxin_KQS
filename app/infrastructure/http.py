@@ -37,7 +37,7 @@ class TimeoutPolicy:
 
 
 class TimeoutPolicies:
-    """按上游类别划分的超时表；数值与改造前各调用点保持一致口径。"""
+    """按上游类别划分的超时表。"""
 
     DEFAULT = TimeoutPolicy("default", read=100.0, write=100.0)
     RAG = TimeoutPolicy("rag", read=300.0, write=30.0)

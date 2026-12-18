@@ -1,12 +1,11 @@
 """能开 OAuth + 业务接口客户端。
 
-与 KQS 既有的 nengkai/balance.py / baoyuefei.py 合流为同一套客户端栈：
-- 共享 AppContext.http，不新建 httpx 客户端；
-- 凭据与地址全部来自 app/core/settings.py，不再硬编码；
+- 共享 AppContext.http；
+- 凭据与地址来自 app/core/settings.py；
 - token 按 client_id 缓存、两类业务对称重试 MAX_ATTEMPTS 次。
 
 AppContext 在 lifespan 里构造一份并显式注入 NKClient / 薄适配函数，
-不再使用模块级全局单例，配置与生命周期都收敛到 AppContext。
+配置与生命周期都收敛到 AppContext。
 """
 from __future__ import annotations
 

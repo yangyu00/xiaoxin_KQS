@@ -246,7 +246,7 @@ class CandidateSelectionService:
             minimal_question: str,
             qa_list: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
-        """LLM 择优；保持原有签名与返回类型，兼容既有调用方。"""
+        """LLM 择优。"""
         filtered, _ = await self.select_candidates_with_reasons(
             original_question, cleaned_question, minimal_question, qa_list
         )

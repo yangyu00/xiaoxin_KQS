@@ -11,7 +11,7 @@ class GetSimilarQAService:
         """组装相似 QA 事件，并返回组装过程中被跳过候选的原因。
 
         返回值交给调用方（workflow/handlers.py）统一输出过程日志；
-        事件本身仍由本服务写入 custom stream，保持原有行为。
+        事件本身由本服务写入 custom stream。
         """
         writer = get_stream_writer()
         skip_reasons: List[str] = []

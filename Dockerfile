@@ -4,22 +4,8 @@
 # 且与主交付归档 L1 的 Python 3.12.12 运行时、L2 的 python3.12/site-packages 同大版本，
 # 避免源码重建态（3.11）与离线归档态（3.12）两套解释器口径分裂。
 # requirements.lock.txt 由 ./scripts/relock.sh 按 --python-version 3.12 解析，
-# 与本镜像解释器口径一致（3.11 解析会多带 async-timeout 这个 3.12 不需要的 backport）。
+# 与本镜像解释器口径一致。
 #
-# 【与主交付镜像的口径隔离】（依赖层由在线 pip 动态解析改为按锁联网安装）
-# 本次部署主交付为自包含归档 xiaoxin-kqs-v2.tar，docker load 后得到 xiaoxin-kqs:v2：
-#   三层 L1 精简运行时 / L2 离线依赖展开 / L3 codeload 源码；自带
-#   /usr/local/bin/docker-entrypoint.sh 作为 ENTRYPOINT（api / full 分支），
-#   config.User=0:0，PATH 含 /opt/yb/runtimes/python/3.12/bin，
-#   含 LD_LIBRARY_PATH 与 122 个 vendored 库、Python 3.12 运行时。
-# 本文件是「从源码在线重建」的开发态 Dockerfile（FROM python:3.12-slim + 按锁联网安装），
-# 重建出的镜像一律打 xiaoxin-kqs:src（见 run.sh 的 BUILD_IMAGE_TAG），
-# 绝不使用 xiaoxin-kqs:v2，避免 docker build -t 覆盖已 load 的主交付镜像 tag。
-# 重建镜像同为 3.12，但不含归档的 ENTRYPOINT、L1 命令集、3.12.12 运行时与 L2 离线 wheel
-# （依赖版本由 requirements.lock.txt 固定、安装时需联网从 index 下载，不保证与归档 L2
-# 的 78 个 wheel 逐字相同），不适用于离线部署；离线部署只用 docker load -i xiaoxin-kqs-v2.tar。
-# 两条路径的 config 差异：本文件 USER app / 无 ENTRYPOINT / 无 LD_LIBRARY_PATH；
-# 主交付镜像 User=0:0 / 有 ENTRYPOINT / 有 LD_LIBRARY_PATH，靠 run.sh --user 覆盖为非 root。
 
 FROM python:3.12-slim
 

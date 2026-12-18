@@ -24,7 +24,7 @@
 ## 取数与归一化链路
 
 1. `rag_query` 节点调用 `RAGService.query(cleaned_question, minimal_question, region_num, include_999)`：
-   两次检索分别 `top_k=7` 与 `top_k=3`、`score_threshold=0.3`；`include_999=True` 时 `region_nums = [region, "999"]`（region 为空或 999 时只查 999）。按 `id` 去重、保留 `similarity_score` 最高者，降序后编号 `index` 从 1 开始。
+   两次检索分别 `top_k=7` 与 `top_k=3`、`score_threshold=0.3`；`include_999=True` 时 `region_nums = [region, "999"]`（region 为空或 999 时只查 999），`include_999=False` 时 `region_nums = [region]`（region 为空则为空列表）。按 `id` 去重、保留 `similarity_score` 最高者，降序后编号 `index` 从 1 开始。
 2. 每次检索结果转成 QA 字典时复制 `metadata` 并**丢弃 `metadata["content"]`**（答案取顶层 `content` 字段）。
 3. `candidate_select` 节点先调 `RetrievedAddService.add_retrieved_with_reasons`：取关键词表 → 保留出现在原始问题中的关键词 → 按关键词取知识 ID → `QueryByIdsRequest(ids=...)` 查回条目；请求体字段见 `models.py`：`ids`（`list[str]`，必填）、`collection_name`（`str | None`，默认 `None`）、`region_num`（`str | None`，默认 `None`）；新增条目 `index = len(retrieved_qa)+1`，同样把 `metadata["content"]` 作为 `answer` 后 pop。每条成功补回都会留一条 `补回候选 access_key=..., index=..., q: ...`（与 `因access_key重复排除补回候选q: ...` 对称），末尾另有 `补回 N 条候选` 汇总。`原因列表` 连同规则过滤、LLM 择优的排除原因，由 `candidate_select` 节点逐条写成 `logs` 事件（`type` / `current_node` / `node_state` / `output` / `request_id`），不入 GraphState。
 4. `spec_query` 用于 `is_spec_answer`（固定知识 ID `202607071721250166` 取回规则文本）与按 ID 补充场景，转换规则同上。

@@ -45,12 +45,7 @@ class ZCClient:
 
     @staticmethod
     def _cache_key(payload: Dict[str, Any]) -> str:
-        """按最终请求体生成缓存键。
-
-        旧实现按入参字符串拼接（不含 operid / staffNo），且主链路与 Agent 链路
-        各算一份键、同一业务查询在 Redis 里缓存两次。统一后两条链路共用一份键，
-        归一化后的时间窗、staffNo、operid 全部参与摘要，换工号 / 编号不会串用结果。
-        """
+        """按最终请求体生成缓存键：归一化后的时间窗、staffNo、operid 全部参与摘要，换工号 / 编号不会串用结果。"""
         digest = hashlib.md5(
             json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
         ).hexdigest()
@@ -121,5 +116,5 @@ class ZCClient:
             }
 
     async def close(self) -> None:
-        """共享连接池由 AppContext.aclose() 统一释放；本方法保留为空操作以兼容既有调用链。"""
+        """共享连接池由 AppContext.aclose() 统一释放；本方法为空操作。"""
         return None

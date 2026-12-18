@@ -167,6 +167,6 @@ class RetrievedAddService:
         user_query: str,
         retrieved_qa: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        """关键词 / 知识 ID 补回；保持原有签名与返回类型，兼容既有调用方。"""
+        """关键词 / 知识 ID 补回。"""
         qa_list, _ = await self.add_retrieved_with_reasons(user_query, retrieved_qa)
         return qa_list

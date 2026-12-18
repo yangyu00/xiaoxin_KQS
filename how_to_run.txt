@@ -1,10 +1,5 @@
 小信知识问答系统（xiaoxin_KQS v2）· 运行说明（how_to_run.txt）
 
-0. 文档口径与唯一事实源
-  本次部署以 codeload 实际下载、解压得到的包体文件清单为唯一事实源（路径 + 大小 +
-  sha256 + mode）。仓库网页快照、codeload 首页 HTML、网页里展示的 README / 提交历史 /
-  目录树、历史结论与本机残留目录一律只作待核对线索，不作文件存在性、内容、参数依据。
-
 1. 前置条件
   docker CLI 与 daemon 可用；docker load -i xiaoxin-kqs-v2.tar 导入主交付镜像
   xiaoxin-kqs:v2（联网开发态另有 xiaoxin-kqs:src，两个 tag 不互相覆盖）；项目根目录含
@@ -34,7 +29,7 @@
   settings.py 不提供 TZ 应用配置项，run.sh 不注入 -e TZ。
 
 3. 用 run.sh 启动
-  与 usage() 一一对应，模式按本仓库实际能力裁剪，不新增调度 / 清理 / 测试目录模式：
+  与 run.sh 的模式分支一一对应：
     ./run.sh              start，默认：直接用已导入镜像启动（镜像需提前手动 docker load）
     ./run.sh run          start 别名
     ./run.sh load         docker load -i <ARCHIVE> 导入主交付归档后启动（离线主路径）

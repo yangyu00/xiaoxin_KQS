@@ -39,6 +39,8 @@ xiaoxin_kqs/
 ├── tests/                       # 纯逻辑单元测试（无需外部服务）
 │   └── manual/                  # 需外部服务的手动连通性 / 冒烟脚本
 ├── scripts/                     # check_lock.py 锁校验 / relock.sh 重新解析锁
+├── .dockerignore                # 构建上下文排除清单
+├── .gitignore                   # 版本控制排除规则
 ├── pyproject.toml
 ├── requirements.lock.txt        # 生产锁：73 个包的精确版本与 sha256
 ├── requirements-dev.lock.txt    # 开发锁：78 个包（生产锁 + 开发包）
@@ -75,7 +77,6 @@ uvicorn app.main:app --host 0.0.0.0 --port 23333
 `requirements.lock.txt` / `requirements-dev.lock.txt` 固定**实际安装的精确版本**：
 由 `uv` 按 `--python-version 3.12`（与 `Dockerfile` 的 `python:3.12-slim`、主交付归档的
 Python 3.12.12 运行时一致）解析出全部传递依赖，并为每个包写入所有发布件的 sha256 hash。
-按 3.11 解析会多带 `async-timeout` 这个 3.12 不需要的 backport 包，故口径不可混用。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -104,10 +105,7 @@ dev 专用包。
 基础镜像 `python:3.12-slim` 仍随官方 tag 更新；若要连基础镜像层也完全固定，可在
 `Dockerfile` 的 `FROM` 后追加已验证的 `@sha256:<digest>`，并按同样流程重新构建验收。
 
-> 两条交付路径的口径隔离：随包 `Dockerfile` 是「从源码联网按锁重建」的开发态，
-> 产物打 `xiaoxin-kqs:src`，不含主交付归档的 ENTRYPOINT / L1 命令集 / 3.12.12 运行时 /
-> L2 离线 wheel，不适用于离线部署。离线部署只用 `docker load -i xiaoxin-kqs-v2.tar`
-> 得到的 `xiaoxin-kqs:v2`。**不要用 `docker build -t xiaoxin-kqs:v2`**，会覆盖已 load 的
+> **不要用 `docker build -t xiaoxin-kqs:v2`**，会覆盖已 load 的
 > 主交付镜像 tag。
 
 ### 启动前置与顺序
@@ -233,8 +231,8 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
   `include_999`（默认 `True`）、`session_id`。响应为 `text/event-stream`，每条事件一行
   `data: {json}`；事件 `type` 包括 `messages`、`logs`、`answer_chunk`、`attachment_judge`、
   `redirection`、`formTable`，流以 `data: [DONE]` 结束。节点间长时间无事件时按
-  `HEARTBEAT_INTERVAL_SECONDS`（默认 15 秒）插一行 `: keep-alive` SSE 注释保持链路活跃，
-  注释行不是业务事件、不进 `data:` 通道。若反向代理按 idle timeout 掐断 SSE，可依 `HEARTBEAT_INTERVAL_SECONDS` 调整心跳间隔。客户端断连或工作流异常时，生成器在
+  `app/api/routes.py` 的 `HEARTBEAT_INTERVAL_SECONDS`（15 秒）插一行 `: keep-alive` SSE 注释保持链路活跃，
+  注释行不是业务事件、不进 `data:` 通道。若反向代理按 idle timeout 掐断 SSE，需改 `app/api/routes.py` 的 `HEARTBEAT_INTERVAL_SECONDS` 常量并重启进程。客户端断连或工作流异常时，生成器在
   `finally` 中取消在途取数、关闭工作流流并回收本请求登记的全部后台任务。
 - `/ask` 事件形状：`messages` 含 `type` / `current_node` / `node_state` / `output` / `request_id`；`logs` 含 `type` / `current_node` / `node_duration` / `total_duration` / `request_id` 及 `NodeSpec.emit` 声明的状态字段（由 `app/workflow/tracking.py` 的 `make_node` 发射）；`app/agents/event_adapter.py` 是 `multi_api` 分支的唯一事件翻译点，把 agent 的 `tool_monitor` / `redirection` / `warning` / `error` 转成冻结的 `logs` / `answer_chunk` 事件（含 `type` / `current_node` / `content`）发射；`answer_chunk` 含 `type` / `current_node` / `content` / `request_id`；`formTable` 含 `type` / `answerType` / `content`，由 `answer_generation` 在 `api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时发射。
 - 事件发射口径：`make_node` 通过 `get_stream_writer()` 把 `logs` 事件、以及 `description` 非空时的 `messages` 事件写入 LangGraph custom stream，不区分运行模式；`/ask` 与 `/getSimilarQA` 均固定以 `stream_mode="custom"` 消费。节点异常仍由 `logger` 记录业务日志。`messages` / `logs` / `answer_chunk` 事件均带 `request_id`，与响应头 `X-Request-ID`、所有 loguru 日志（patcher 自动注入）使用同一个值。
@@ -444,6 +442,8 @@ flowchart TD
 | `attachment_judge` | 据 `attachment_exists` 与最终回答判断是否展示附件：确定性检测答案末尾窗口内的「见附件」族引用（含变体白名单、末尾约束、紧邻否定词排除），不调用 LLM；发 `attachment_judge` 事件（`access_key` / `show_attachment`）；产出 `show_attachment`。 | `show_attachment=False` |
 | `multi_api` | 在节点内直接跑 Executor Agent：由本轮 `retrieved_qa` / `matched_qa` 构造 `main_sop` / `sop_cache`，工具经 `AgentGateway` 复用 KQS 取数客户端，`EventAdapter` 翻译事件；可置 `needs_redirection` / `redirection_uri`；产出 `final_answer` / `needs_redirection` / `redirection_uri`。 | `final_answer=OUT_OF_SCOPE` |
 
+节点表引用的兜底话术常量在 `app/core/messages.py` 单点定义：`OUT_OF_SCOPE` =「非常抱歉，这个问题超出了我目前的知识范围，暂时无法为您提供准确解答。您可以尝试换一种方式描述您的问题，或者联系[人工客服/相关部门]获取进一步帮助。」；`ATTACHMENT_FAILED` =「非常抱歉，附件内容提取失败，暂时无法为您提供准确解答。您可以尝试换一种方式描述您的问题，或者联系[人工客服/相关部门]获取进一步帮助！」；`NO_MATCH` =「对不起，未在数据库中找到相似内容，无法回答您的问题，抱歉」；`HISTORY_FAILED` =「快捷询问出现问题，您可以尝试换一种方式描述您的问题，或者联系[人工客服/相关部门]获取进一步帮助。」。
+
 ### 节点横切逻辑
 
 每个节点只声明一个 `NodeSpec`：
@@ -490,7 +490,7 @@ ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
 curl -s http://127.0.0.1:23333/ready                # 就绪探针验收
 ```
 
-判定标准：`pytest -q` 以 `206 passed`、13 subtests passed 结束；`ruff check` 以 `All checks passed!` 结束；
+判定标准：`pytest -q` 以 `206 passed` 结束；`ruff check` 以 `All checks passed!` 结束；
 `python scripts/check_lock.py` 输出「锁文件校验通过」；`compileall` 静默且退出码为 0 即通过。
 这些检查不依赖外部服务（锁校验纯离线，安装环节按锁中的 sha256 校验）；`tests/test_llm_infrastructure.py` 用假 LLM 覆盖配额、缓存、熔断、备用端点、结构化校验与内容级重试，`tests/test_resilience_refactor.py` 覆盖请求级任务回收、SSE 心跳、就绪探针、超时策略、限流最大等待、日志截断与治理状态清理，`tests/manual/` 下的脚本需在上游全部可达后手动执行。
 

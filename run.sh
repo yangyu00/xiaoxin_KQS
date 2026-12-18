@@ -7,11 +7,7 @@
 #   3. 整个项目目录直接 bind mount 到 /app（不再单独挂 .env）
 #      宿主机文件属主本来就是运行者，与 --user 一致，源码 / 日志 / .env 都可直接改。
 #
-# 与主交付镜像的口径隔离：
-#   主交付镜像 = docker load -i xiaoxin-kqs-v2.tar 得到的 xiaoxin-kqs:v2（自包含三层归档）。
-#   源码重建镜像 = docker build -t xiaoxin-kqs:src .（联网、仅开发态）。
-#   两个 tag 严格隔离：build 模式只用 BUILD_IMAGE_TAG，绝不覆盖已 load 的 IMAGE_TAG，
-#   否则会丢掉归档的 ENTRYPOINT、L1 命令集、L2 离线依赖，并在离线环境必然失败。
+# 两个 tag 严格隔离：build 模式只用 BUILD_IMAGE_TAG，绝不覆盖已 load 的 IMAGE_TAG。
 #
 # 用法：
 #   ./run.sh              # 默认：直接用已导入的镜像启动（镜像需提前 docker load）
