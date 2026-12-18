@@ -4,13 +4,17 @@
   本次部署以 codeload 实际下载、解压得到的包体文件清单为唯一事实源（路径 + 大小 +
   sha256 + mode）。仓库网页快照、codeload 首页 HTML、网页里展示的 README / 提交历史 /
   目录树、历史结论与本机残留目录一律只作待核对线索，不作文件存在性、内容、参数依据。
-  包体内三文件探测结果：Dockerfile 存在、run.sh 存在、how_to_run.txt 存在（包体内
-  运行说明即 how_to_run.txt，带 .txt 后缀）。
-  三态处置：三文件均沿用。本文件为包体内运行说明，
-  不回填归档的源码层；归档源码层内 Dockerfile / run.sh / how_to_run.txt 仍为包体原哈希。
+  包体内三文件探测结果：Dockerfile 存在、run.sh 存在、how_to_run.txt 不存在（包体内
+  运行说明为 how_to_run，无 .txt 后缀，按严格文件名判定不计入本清单）。
+  三态处置：Dockerfile 增量修改、run.sh 增量修改、how_to_run.txt 新建（本轮按授权消除
+  与镜像的 tag 冲突，详见《部署交付说明.md》第 11 节）。三者均为宿主机挂载侧补丁，
+  不回填归档的源码层；归档 L3 内 Dockerfile / run.sh / how_to_run 仍为包体原哈希，
+  主归档 xiaoxin-kqs-v2.tar 的 sha256 不变，差异白名单仍为空。
+  包体清单与网页快照的差异登记见《部署交付说明.md》「网页快照线索差异登记」。
 
 1. 前置条件
-  docker CLI 与 daemon 可用；导入或构建出镜像 xiaoxin-kqs:v2；项目根目录含
+  docker CLI 与 daemon 可用；docker load -i xiaoxin-kqs-v2.tar 导入主交付镜像
+  xiaoxin-kqs:v2（联网开发态另有 xiaoxin-kqs:src，两个 tag 不互相覆盖）；项目根目录含
   pyproject.toml、README.md、app/ 与 .env（run.sh 的 require_project 会逐项检查）。
   Python >= 3.11 仅在不使用容器、本地 uvicorn app.main:app 时需要；容器内运行时、
   离线依赖与命令已由自包含归档提供，无需联网装依赖。
@@ -32,24 +36,32 @@
   与 usage() 一一对应，模式按本仓库实际能力裁剪，不新增调度 / 清理 / 测试目录模式：
     ./run.sh              start，默认：直接用已导入镜像启动（镜像需提前手动 docker load）
     ./run.sh run          start 别名
-    ./run.sh build        docker build -t <IMAGE_TAG> . 后启动（需能拉取 python:3.11-slim）
-    ./run.sh load         等价于 start
+    ./run.sh load         docker load -i <ARCHIVE> 导入主交付归档后启动（离线主路径）
+    ./run.sh build        docker build -t <BUILD_IMAGE_TAG> . 后启动（默认 xiaoxin-kqs:src，
+                          需能拉取 python:3.11-slim；绝不覆盖 xiaoxin-kqs:v2）
+    ./run.sh image        打印当前镜像的 RepoTags / User / Entrypoint / Cmd，核对镜像来源
     ./run.sh health       查询一次 /health
     ./run.sh logs         docker logs -f <CONTAINER>
     ./run.sh stop         docker rm -f <CONTAINER>
     ./run.sh help         显示 usage()
-  可覆盖环境变量：IMAGE_TAG（默认 xiaoxin-kqs:v2）、CONTAINER（默认 xiaoxin_kqs）、
-  PORT（默认 23333）、NO_HEALTH=1（启动后跳过 /health 等待）、SELF_HOST（显式指定部署机 IP）。
-  五件套现状：
+  可覆盖环境变量：IMAGE_TAG（默认 xiaoxin-kqs:v2）、BUILD_IMAGE_TAG（默认 xiaoxin-kqs:src）、
+  ARCHIVE（默认 xiaoxin-kqs-v2.tar）、CONTAINER（默认 xiaoxin_kqs）、PORT（默认 23333）、
+  STARTUP_CHECK_SECONDS（默认 120，与镜像 HEALTHCHECK 口径对齐）、NO_HEALTH=1（跳过等待）、
+  SELF_HOST（显式指定部署机 IP）。
+  启动前置：start/run/load/build 均先 docker image inspect 确认目标镜像存在；
+           build 模式另校验 BUILD_IMAGE_TAG != IMAGE_TAG，防止覆盖主交付镜像。
+  五件套现状（参数行沿用原实现，未改一字）：
     非 root：HOST_UID="$(id -u)" / HOST_GID="$(id -g)"，--user "${HOST_UID}:${HOST_GID}"，
              启动回显「运行身份：  uid:gid（与执行 ./run.sh 的用户一致）」；
-             镜像内 USER app，会被运行时 --user 覆盖，属运行时参数不进 config。
+             镜像 config.User 为 0:0，会被运行时 --user 覆盖，属运行时参数不进 config。
     seccomp：固定 --security-opt seccomp=unconfined，回显「安全选项：  seccomp=unconfined」。
     挂卷：PROJECT_DIR="$(pwd -P)"，-v "${PROJECT_DIR}:/app" 放公共段，
           回显「项目挂载：  <项目根> -> /app（可写；改源码 / .env 后重启容器生效）」；
           loguru 写 /app/logs/app.log，日志落在该挂载卷内，删容器不丢数据。
     端口：PORT 遵循「命令行 > 默认」（-v 映射与进程监听同为 23333），
           回显 -p ${PORT}:23333；Dockerfile 的 CMD 固定监听 23333、EXPOSE 23333。
+    镜像：默认 IMAGE_TAG=xiaoxin-kqs:v2 只由 docker load 得到；build 只产出
+          xiaoxin-kqs:src，两条路径的启动参数完全相同，仅镜像 tag 不同。
     -e TZ：不注入；镜像内 ENV TZ=Asia/Shanghai 固定，避免宿主机 TZ 漂移。
   绕过 run.sh 的等价命令须带齐同样参数（--user / --security-opt / -v / -p / -e SELF_HOST /
   --restart unless-stopped），见第 5 节。
@@ -62,15 +74,15 @@
 
 5. 自行构建或导入镜像：两条路径各自适用场景
   A 标准 Dockerfile（联网 + daemon 直接 build）：适用于能拉取 python:3.11-slim、
-    能访问语言包源的开发 / 构建环境。
-      docker build -t xiaoxin-kqs:v2 .
+    能访问语言包源的开发 / 构建环境；产出 xiaoxin-kqs:src，与主交付 tag 隔离。
+      docker build -t xiaoxin-kqs:src .
       ./run.sh build
     只 COPY pyproject.toml / README.md / app/，依赖层单独成层，不复制 .env。
   B 自包含归档（本次主交付，Image Spec v1.2 / docker save 语义）：适用于离线、
     无基础镜像缓存、语言包源不可达的部署环境；load 后无需拉基础镜像、无需联网装依赖。
       docker load -i xiaoxin-kqs-v2.tar
       docker images | grep xiaoxin-kqs
-      ./run.sh
+      ./run.sh          # 或 ./run.sh load 一步完成导入 + 启动
     归档三层：L1 精简运行时与命令层（含解释器、sh/dash、CA、时区、CA 证书、运维命令
     与 DT_NEEDED 递归闭包系统库）、L2 离线依赖展开、L3 codeload 源码与构建文件到 /app。
     容器以 /usr/local/bin/docker-entrypoint.sh 为 ENTRYPOINT（api / full 分支），
@@ -97,6 +109,8 @@
   docker exec <容器> sh -c 'grep -n "" /app/README.md | head -20'   文档核对
   docker inspect <容器>                        核对挂载与 --user 实际生效值
   ./run.sh health 或 curl -s http://127.0.0.1:23333/health
+  ./run.sh image    核对 Entrypoint 是 /bin/sh /usr/local/bin/docker-entrypoint.sh api
+                    （自包含镜像），避免误把 xiaoxin-kqs:src 当成主交付镜像
   上述 docker exec 用到的 sh / ps / ls / grep / head / bash 均在归档 L1 命令集内，
   与《部署交付说明.md》的命令需求清单逐条对应。
 
@@ -119,3 +133,6 @@
   Q：需要联网装依赖吗？
   A：用自包含归档不需要；用 ./run.sh build 走标准 Dockerfile 路径，需要能拉取
      python:3.11-slim 与语言包源。
+  Q：执行 ./run.sh build 会不会把已导入的自包含镜像覆盖掉？
+  A：不会。修正版 build 固定产出 xiaoxin-kqs:src 并用它启动，IMAGE_TAG 保持
+     xiaoxin-kqs:v2；两者相同会被拒绝。误跑时用 ./run.sh image 看 Entrypoint 即可分辨。
