@@ -26,32 +26,40 @@ class GBasePool:
         self._config = config
         self._db_name = db_name or config.db
         self._pool: Any = None
+        self._connect_lock = asyncio.Lock()
 
     async def connect(self):
-        """建立（或复用）连接池并返回它。"""
-        if self._pool is None:
-            self._pool = await aiomysql.create_pool(
-                host=self._config.host,
-                port=self._config.port,
-                user=self._config.user,
-                password=self._config.password,
-                db=self._db_name,
-                charset=self._config.charset,
-                cursorclass=aiomysql.DictCursor,
-                autocommit=True,
-                minsize=POOL_MINSIZE,
-                maxsize=POOL_MAXSIZE,
-                pool_recycle=POOL_RECYCLE_SECONDS,
-                connect_timeout=CONNECT_TIMEOUT_SECONDS,
-            )
-            logger.info(
-                "GBase 连接池已建立: {}:{} (minsize={}, maxsize={}, recycle={}s)",
-                self._config.host,
-                self._config.port,
-                POOL_MINSIZE,
-                POOL_MAXSIZE,
-                POOL_RECYCLE_SECONDS,
-            )
+        """建立（或复用）连接池并返回它。
+
+        幂等且并发安全：启动期建连失败后，请求期与 /ready 的 probe() 可以把本方法
+        当作惰性重连入口，恢复后无需重启进程。
+        """
+        if self._pool is not None:
+            return self._pool
+        async with self._connect_lock:
+            if self._pool is None:
+                self._pool = await aiomysql.create_pool(
+                    host=self._config.host,
+                    port=self._config.port,
+                    user=self._config.user,
+                    password=self._config.password,
+                    db=self._db_name,
+                    charset=self._config.charset,
+                    cursorclass=aiomysql.DictCursor,
+                    autocommit=True,
+                    minsize=POOL_MINSIZE,
+                    maxsize=POOL_MAXSIZE,
+                    pool_recycle=POOL_RECYCLE_SECONDS,
+                    connect_timeout=CONNECT_TIMEOUT_SECONDS,
+                )
+                logger.info(
+                    "GBase 连接池已建立: {}:{} (minsize={}, maxsize={}, recycle={}s)",
+                    self._config.host,
+                    self._config.port,
+                    POOL_MINSIZE,
+                    POOL_MAXSIZE,
+                    POOL_RECYCLE_SECONDS,
+                )
         return self._pool
 
     @property
@@ -61,12 +69,17 @@ class GBasePool:
         return self._pool
 
     async def probe(self) -> bool:
-        """轻量探活：借还一个连接并执行 SELECT 1，供 readiness 使用。"""
-        if self._pool is None:
+        """轻量探活：必要时先惰性建连，再借还一个连接执行 SELECT 1，供 readiness 使用。"""
+        try:
+            pool = await asyncio.wait_for(
+                self.connect(), timeout=CONNECT_TIMEOUT_SECONDS + 1.0
+            )
+        except Exception as exc:  # noqa: BLE001 - 探测失败即视为不就绪
+            logger.debug("GBase 惰性建连失败: {}", exc)
             return False
 
         async def _check() -> bool:
-            async with self._pool.acquire() as conn:
+            async with pool.acquire() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute("SELECT 1")
                     return True

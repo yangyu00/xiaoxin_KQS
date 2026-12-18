@@ -99,12 +99,14 @@
   容器内固定 23333（API_PORT 默认值，CMD 监听 0.0.0.0:23333，EXPOSE 23333，
   HEALTHCHECK 轮询 http://127.0.0.1:23333/health）；宿主机端口由 PORT 覆盖，
   映射 -p ${PORT}:23333。GET /health 是启动成功判定信号，只表示进程已起来、不探测外部依赖；
-  GET /ready 是就绪探针（GBase / Redis 短超时探活 + 治理状态），异常返回 503，
-  属聚合型健康端点，只作复核不判存活。
+  GET /ready 是就绪探针（GBase / Redis 短超时探活 + 启动期预热降级 startup.degraded +
+  治理状态），异常返回 503，属聚合型健康端点，只作复核不判存活；编排系统用它控制流量接入。
 
 7. 进程结构与启动后自检
   单进程 FastAPI（uvicorn app.main:app），lifespan 内依次 Settings.validate() 与
-  AppContext.startup()；后者建 GBase 连接池并按 WARMUP_ON_STARTUP 预热三个 LLM 客户端。
+  AppContext.startup()；后者非阻断地建 GBase 连接池并按 WARMUP_ON_STARTUP 预热三个
+  LLM 客户端：上游抖动只记 WARNING + /ready degraded，不阻断进程、不触发容器重启；
+  GBase 启动失败后由 connect() 惰性重连，恢复后 /ready 自动回到 ready。
   docker exec <容器> sh -c 'ps -ef'            查看进程结构
   docker exec <容器> ls -l /app/logs           查看日志产物
   docker exec -it <容器> /bin/bash             进入容器交互排障
@@ -127,10 +129,11 @@
   A：常规直接 ./run.sh，自动探测新机器 IP；多网卡用 SELF_HOST=<IP> ./run.sh；
      上游服务需监听 0.0.0.0（或部署机 IP）。
   Q：启动失败、/health 不通？
-  A：先看 ./run.sh logs 与 /app/logs/app.log；三组 LLM 三项、MINIO 两项、GBASE 两项
-     缺一即阻断启动；SELF_HOST 未注入时 validate() 明确报错；GBase 建连失败仍会阻断，
-     WARMUP_ON_STARTUP=false 只能跳过 LLM 预热。/ready 返回 503 表示上游不就绪，
-     不代表进程该被重启。
+  A：先看 ./run.sh logs 与 /app/logs/app.log；只有三组 LLM 三项、MINIO 两项、GBASE 两项
+     缺一或 SELF_HOST 未注入时 validate() 才阻断启动。GBase 建连失败、LLM 预热失败都
+     不再阻断进程（前者惰性重连，后者写 /ready 的 startup.degraded）；
+     WARMUP_ON_STARTUP=false 可完全跳过 LLM 预热。/ready 返回 503 表示上游不就绪或
+     预热降级，不代表进程该被重启，编排系统应据此暂缓接入流量。
   Q：需要联网装依赖吗？
   A：用自包含归档不需要；用 ./run.sh build 走标准 Dockerfile 路径，需要能拉取
      python:3.12-slim 与语言包源。

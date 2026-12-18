@@ -298,47 +298,6 @@ class QueryParameterBuilder:
             "CYCLE": cycle
         }
 
-    @staticmethod
-    def adjust_time_for_api_code(pure_code: str, time_info: Dict[str, Any]) -> Dict[str, Any]:
-        """针对特殊 zc 接口的时间参数重整（原地修改并返回 time_info）。"""
-        # ① 余额变动接口, 查30天余额情况
-        if pure_code == "YESY_ZJYEBD":
-            if not time_info.get("endtime"):
-                time_info["endtime"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            # 1. 将字符串解析为 datetime 对象
-            dt = datetime.strptime(time_info["endtime"], "%Y-%m-%d %H:%M:%S")
-            # 2. 往前推30天，并格式化回字符串，直接覆盖原字典的值
-            time_info["starttime"] = (dt - timedelta(days=30)).strftime("%Y-%m-%d 00:00:00")
-
-        # ② 欠费不停机接口, 问题中未提及停机时间时，开始结束时间必须传空字符
-        if pure_code == "YYSY_QFBTJCX":
-            time_tj = time_info.get("time_tj")
-            if len(time_tj) != 8 or not time_tj.isdigit():
-                time_info["starttime"] = ""
-                time_info["endtime"] = ""
-            else:
-                # 仅当 time_tj 非空时，才执行时间解析与格式化
-                try:
-                    parsed_time = datetime.strptime(time_tj, "%Y%m%d")
-                    time_info["starttime"] = parsed_time.strftime("%Y-%m-%d 00:00:00")
-                    time_info["endtime"] = parsed_time.strftime("%Y-%m-%d 23:59:59")
-                except ValueError:
-                    time_info["starttime"] = ""
-                    time_info["endtime"] = ""
-
-        # ③ 缴费不开机接口, 校验格式
-        if pure_code == "YESY_JFBKJCX":
-            time_jf = time_info.get("time_jf")
-            if len(time_jf) == 8 and time_jf.isdigit():
-                try:
-                    datetime.strptime(time_jf, "%Y%m%d")
-                except ValueError:
-                    time_info["time_jf"] = ""
-                    time_info["starttime"] = ""
-                    time_info["endtime"] = ""
-            else:
-                time_info["time_jf"] = ""
-                time_info["starttime"] = ""
-                time_info["endtime"] = ""
-
-        return time_info
+    # 特殊 api_code 的时间重整已统一收敛到 app/domain/zhice_params.py 的
+    # normalize_time_params（由 build_zhice_payload 调用，返回副本、不污染入参）。
+    # 这里不再维护第二份原地改写的实现。

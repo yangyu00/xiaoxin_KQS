@@ -11,6 +11,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 from loguru import logger
 
+from app.core.tasks import spawn
+from app.domain.zhice_params import chart_of
 from app.infrastructure.redis_client import RedisClient
 
 from .nengkai.client import NengkaiClient
@@ -95,8 +97,8 @@ class InfoQueryService:
                 self.llm_client, original_question, extracted_info, create_time
             )
         else:
-            # adjust_time_for_api_code 会原地改写 time_info，这里做一层拷贝，
-            # 避免预取结果对象在并发/复用场景被污染。
+            # 请求体构造时的时间归一化由 domain 纯函数返回副本、不改写入参；
+            # 这里仍做一层拷贝，避免预取结果对象在并发/复用场景被污染。
             time_info = dict(time_info)
         retrieved_map = self.parameters.build_retrieved_map(retrieved_qa)
 
@@ -130,24 +132,15 @@ class InfoQueryService:
             # 智策接口处理逻辑
             if api_full_code.startswith("接口-") and api_full_code != "接口-多接口":
                 pure_code = api_full_code.replace("接口-", "", 1)
-                # 针对特殊接口的时间参数重整
-                self.parameters.adjust_time_for_api_code(pure_code, time_info)
-
-                task = asyncio.create_task(
+                # 全量 12 项参数直接交给 ZCClient.query：按 api_code 的时间归一化、
+                # businessInfo 组装、缓存键与错误码检查都在客户端内部统一处理。
+                # 注意 zc_query_parameter 本身保持未归一的原始口径（写进 SSE logs /
+                # 传给 agent 的那份），与改造前一致。
+                task = spawn(
                     self._safe_query(
                         self.zc_client.query,
                         api_code=pure_code,
-                        user_id=user_id if user_id is not None else "",
-                        phone=cached_phone if cached_phone is not None else "",
-                        region_num=region_num if region_num is not None else "999",
-                        start_time=time_info.get("starttime", ""),
-                        end_time=time_info.get("endtime", ""),
-                        time_jf=time_info.get("time_jf", ""),
-                        prodid=extracted_info.get("prodid", ""),
-                        prodname=extracted_info.get("prodname", ""),
-                        errinfo=extracted_info.get("errinfo", ""),
-                        inv_id=extracted_info.get("inv_id", ""),
-                        cycle=cycle
+                        params=zc_query_parameter,
                     )
                 )
                 api_tasks[api_full_code] = task
@@ -158,7 +151,7 @@ class InfoQueryService:
 
             elif api_full_code.startswith("能开-"):
                 pure_code = api_full_code.replace("能开-", "", 1)
-                task = asyncio.create_task(
+                task = spawn(
                     self._safe_query(
                         self.nk_client.query,
                         api_name=pure_code,
@@ -179,10 +172,12 @@ class InfoQueryService:
                         logger.error(f"并发查询 {api_code} 时发生未捕获异常: {result}")
                         api_results[api_code] = f"并发异常: {str(result)}"
                     else:
-                        api_results[api_code] = result
+                        api_results[api_code] = self._reshape_result(api_code, result)
             finally:
-                # 客户端断连 / 上游节点被取消时，显式回收仍在途的接口查询，
-                # 不把活协程留给事件循环（此处不 await，避免干扰取消传播）。
+                # 客户端断连 / 上游节点被取消时，显式取消仍在途的接口查询；
+                # 任务已由 spawn() 登记到请求级注册表，HTTP 层的
+                # cancel_request_tasks() 会统一 await 回收，不把活协程留给事件循环。
+                # 此处不 await，避免干扰取消传播。
                 for task in api_tasks.values():
                     if not task.done():
                         task.cancel()
@@ -201,6 +196,19 @@ class InfoQueryService:
             await self.redis.set(session_id, cached_phone)
 
         return enriched, zc_query_parameter, nk_query_parameter, cached_phone
+
+    @staticmethod
+    def _reshape_result(api_full_code: str, value: Any) -> Any:
+        """把上游结果转成展示层结构（图表）；错误降级文本原样透传。
+
+        图表策略只此一处（domain 的 chart_of 是唯一实现），主链路与 Agent 链路
+        不再各自维护一份重整逻辑；无图表需求的接口原样返回。
+        """
+        if not isinstance(value, (dict, list)):
+            return value
+        pure_code = api_full_code.removeprefix("接口-")
+        chart = chart_of(pure_code, value)
+        return chart if chart is not None else value
 
     async def close(self):
         await self.zc_client.close()

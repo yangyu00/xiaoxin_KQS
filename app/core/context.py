@@ -268,34 +268,57 @@ class AppContext:
         )
         self.exec_agent = ExecutorAgentRunner(llm_exec, self.agent_gateway, self.settings)
 
+        # 启动期 LLM 预热失败的快照，由 /ready 的 startup.degraded 暴露；
+        # GBase 不记入此处（有实时 probe + 惰性重连，见 startup()）。
+        self.startup_degraded: list[str] = []
+
     async def startup(self) -> None:
-        """建立连接并按配置做一次 LLM 预热。"""
+        """启动期自检：GBase 建连与 LLM 预热均为**非阻断**。
+
+        上游在启动瞬间抖动不应让进程起不来：失败只记日志并登记到
+        ``startup_degraded``，由 ``/ready`` 暴露给编排系统决定流量接入；
+        ``/health`` 仍只表示进程存活，容器不会被误重启。
+        配置缺项仍由 ``Settings.validate()`` 在 lifespan 中阻断。
+
+        GBase 走惰性连接：``connect()`` 幂等，启动期失败后请求与
+        ``/ready`` 的 ``probe()`` 会重试建连，恢复后 ``/ready`` 自动回到 ready。
+        """
         logger.info("正在初始化 GBase 连接池…")
-        await self.gbase.connect()
-        if self.settings.WARMUP_ON_STARTUP:
-            # 三个客户端的预热互不依赖，并发执行以缩短启动耗时；
-            # 走公共 API，使预热同样受超时/重试/限流/缓存与调用日志覆盖。
-            int_cfg, ans_cfg, exec_cfg = (
-                self.settings.INT_LLM, self.settings.ANS_LLM, self.settings.EXEC_LLM
+        try:
+            await self.gbase.connect()
+            logger.info("GBase 连接池已建立（启动期）")
+        except Exception as exc:  # noqa: BLE001 - 启动期上游不可达不阻断进程
+            # 不登记到 startup_degraded：GBase 有实时 probe()，
+            # 惰性重连成功后 /ready 会自动回到 ready，无需重启实例。
+            logger.opt(exception=exc).warning(
+                "GBase 启动期建连失败，已降级为惰性重连（/ready 的 checks.gbase 实时反映）"
             )
-            try:
-                await asyncio.gather(
-                    self.intention_llm.invoke_text("连通性预热", "你好"),
-                    self.answer_llm.invoke_text("连通性预热", "你好"),
-                    self.exec_llm.invoke_text("连通性预热", "你好"),
+
+        if not self.settings.WARMUP_ON_STARTUP:
+            return
+
+        # 三个客户端的预热互不依赖，并发执行以缩短启动耗时；
+        # 走公共 API，使预热同样受超时/重试/限流/缓存与调用日志覆盖。
+        clients = (
+            ("INT_LLM", self.intention_llm),
+            ("ANS_LLM", self.answer_llm),
+            ("EXEC_LLM", self.exec_llm),
+        )
+        results = await asyncio.gather(
+            *(svc.invoke_text("连通性预热", "你好") for _, svc in clients),
+            return_exceptions=True,
+        )
+        for (label, _), result in zip(clients, results):
+            if isinstance(result, BaseException):
+                self.startup_degraded.append(label)
+                logger.opt(exception=result).warning(
+                    "{} 预热失败，已降级（/ready 会报 degraded）| {}: {}",
+                    label, type(result).__name__, result,
                 )
-            except Exception as exc:
-                logger.opt(exception=exc).error(
-                    "LLM 客户端预热失败 | 输入=你好 | "
-                    "INT_LLM 模型={} 端点={} | ANS_LLM 模型={} 端点={} | "
-                    "EXEC_LLM 模型={} 端点={} | {}: {}".format(
-                        int_cfg.model_name, int_cfg.base_url,
-                        ans_cfg.model_name, ans_cfg.base_url,
-                        exec_cfg.model_name, exec_cfg.base_url,
-                        type(exc).__name__, exc,
-                    )
-                )
-                raise
+            elif not result:
+                self.startup_degraded.append(label)
+                logger.warning("{} 预热返回空内容，已降级（/ready 会报 degraded）", label)
+        if not self.startup_degraded:
             logger.info("LLM 客户端预热完成")
 
     async def aclose(self) -> None:

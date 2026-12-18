@@ -150,13 +150,20 @@ async def readiness_check(request: Request):
         "gbase": await ctx.gbase.probe(),
         "redis": await ctx.redis.ping(),
     }
-    ready = all(checks.values())
+    # 启动期三个 LLM 预热失败不阻断进程，但必须体现到就绪状态，
+    # 否则编排系统会把「上游还没恢复」的实例接入流量。
+    # 不在这里实时探测 LLM：预热文本与配额/缓存共用，重复探活只会变成上游压测；
+    # 该字段是启动期快照，不会自动清除，恢复后由编排方决定是否重启实例。
+    # GBase 则走 checks.gbase 的实时 probe（含惰性重连），可自动恢复。
+    startup_degraded = list(getattr(ctx, "startup_degraded", []))
+    ready = all(checks.values()) and not startup_degraded
     return JSONResponse(
         status_code=200 if ready else 503,
         content={
             "status": "ready" if ready else "degraded",
             "service": SERVICE_NAME,
             "checks": checks,
+            "startup": {"degraded": startup_degraded},
             "llm_rate_limit": ctx.llm_limiter.stats(),
             "agent_governance": ctx.governance.stats(),
             "llm_cache": ctx.llm_cache.stats(),

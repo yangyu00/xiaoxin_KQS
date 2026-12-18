@@ -31,7 +31,7 @@
 
 | 编码 | 处理 |
 | --- | --- |
-| `接口-XXXX`（非多接口） | `pure_code = 编码去掉 "接口-"`，调 `ZCClient.query`，并按 `pure_code` 做特殊时间重整 |
+| `接口-XXXX`（非多接口） | `pure_code = 编码去掉 "接口-"`，把全量参数字典交给 `ZCClient.query(api_code=pure_code, params=zc_query_parameter)`；按 `pure_code` 的时间重整在 `build_zhice_payload` 内部统一完成 |
 | `能开-XXXX` | `pure_code = 编码去掉 "能开-"`，调 `NKClient.query(api_name=pure_code, params=nk_query_parameter)` |
 | `接口-多接口` | 本侧只回填占位字符串 `"多接口类型"`，`after_info_query` 后由 `multi_api` 节点内的 Executor Agent 带参数字典取数 |
 | 其它 / 无 | 回填 `"未知接口类型"` 或 `"该问题无需查询用户信息"`，不发起接口调用 |
@@ -70,7 +70,7 @@
 
 | 参数 | 业务含义 | 提取方式 | 缺省 / 特殊处理 |
 | --- | --- | --- | --- |
-| `staffNo` | 固定编号 | 常量 | 默认 `"00000000"`（方法参数 `staff_no`），项目内调用方均不传入 |
+| `staffNo` | 固定编号 | `ZHICE_STAFF_NO` 经 `AppContext` → `InfoQueryService` → `ZCClient` 注入 | 当前值 `"00000000"`，与历史默认一致；`query()` 的 `staff_no` 参数仅用于显式覆盖，项目内调用方均不传入 |
 | `apiCode` | 接口编码 | `metadata["查询sql/接口"]` 去掉 `接口-` 前缀（`parameters.collect_api_groups` + `info_query` 分派） | `接口-多接口` 不调 zc |
 | `operid` | 工号 | 请求体 `userId` → `GraphState.user_id`（`app/api/schemas.py` 别名） | 为空时 `""` |
 | `servnumber` | 用户号码 | 见下「号码口径」：`cached_phone` → `extracted_info.phone` → 原始问题正则 | 为空时 `""` |
@@ -93,7 +93,7 @@
 - 工单时间 `create_time`（`YYYY-MM-DD HH:mm:ss`）兜底：`endtime = create_time`、`starttime = create_time - 7 天`；与 LLM 结果合并时取**最早开始 / 最晚结束**的最大范围。
 - 无 `extracted_info` 或 `time` 为空：直接返回兜底，不调用 LLM；未来时间由 `validate_and_correct_time` 修正（starttime 改为当日 00:00:00，endtime 改为当前时间）。
 
-**特殊 api_code 的时间重整**（`parameters.adjust_time_for_api_code`，在构造参数字典之后、发起 zc 请求之前原地修改 `time_info`）：
+**特殊 api_code 的时间重整**（唯一实现 `app/domain/zhice_params.py` 的 `normalize_time_params`，由 `build_zhice_payload` 在组装请求体时调用；返回副本，不改写 `zc_query_parameter`，主链路与 Agent 链路共用）：
 
 | pure_code | 规则 |
 | --- | --- |
@@ -103,16 +103,17 @@
 
 ### 两份参数字典的差异（维护时请注意）
 
-`GraphState.zc_query_parameter`（由 `build_zc_query_parameter` 构造，交给 `multi_api` 节点）共 **12 项**：
-`operid` / `servnumber` / `region` / `starttime` / `endtime` / **`time_tj`** / `time_jf` / `prodid` / `prodname` / `errinfo` / `inv_id` / `cycle`。
+`GraphState.zc_query_parameter`（由 `build_zc_query_parameter` 构造，写进 SSE logs、交给 `multi_api` 节点，也是 `ZCClient.query` 的入参）共 **12 项**：
+`operid` / `servnumber` / `region` / `starttime` / `endtime` / **`time_tj`** / `time_jf` / `prodid` / `prodname` / `errinfo` / `inv_id` / `cycle`。这份是**未归一化的原始口径**，保持不变。
 
-`ZCClient.query` 实际下发的 `businessInfo` 共 **11 项**：与上面相同，但**不含 `time_tj`**（`time_tj` 目前只参与 `YYSY_QFBTJCX` 的时间重整与多接口参数传递）。按「zc 全量下发、接收方自动过滤」的策略。
+`ZCClient.query` 经 `build_zhice_payload` 实际下发的 `businessInfo` 共 **11 项**：与上面相同，但**不含 `time_tj`**（`time_tj` 只参与 `YYSY_QFBTJCX` 的时间重整与多接口参数传递），且 `starttime` / `endtime` / `time_jf` 已按 api_code 归一化。按「zc 全量下发、接收方自动过滤」的策略。
 
 ### 缓存与结果重整
 
-- 缓存键：`info_query:{api_code}:{phone}:{region_num}:{start_time}:{end_time}:{time_jf}:{prodid}:{prodname}:{errinfo}:{inv_id}:{cycle}`（`ZCClient._get_cache_key`）。**不含** `operid` / `staffNo` / `time_tj`。
+- 缓存键：`info_query:{md5(json.dumps(payload, sort_keys=True, ensure_ascii=False))}`（`ZCClient._cache_key`，按**最终请求体**取摘要）。归一化后的时间窗、`staffNo`、`operid` 全部参与，`time_tj` 仍不直接入键（只经时间窗间接影响）。主链路与 Agent 链路共用同一份键；切换后旧格式键自然过期，无需清理脚本。
+- 上游 `body.code == "-1"` 统一判为业务失败（`{"success": false, ...}`），两条链路一致；`_safe_query` 会转成「查询失败: ...」文本回填 `ref_info`。这是收敛后的**行为修正点**。
 - 查询前 `redis_client.get(cache_key)` 命中即直接返回；查询成功后 `redis_client.set(cache_key, response_data)`（JSON 序列化、默认过期 `REDIS_DEFAULT_EXPIRE`）；读写缓存异常只记日志，降级为直接调接口 / 不影响主流程。
-- `YESY_ZJYEBD` 结果重整（`_process_yesy_zjyebd`）：把 `result.CHANGE_BALANCE` 列表转成 `charts`（`x` = 各行的 `日期`，`y[0].data` = 各行的 `期初余额`，名称「余额趋势变化图」）并保留 `api_data.CHANGE_BALANCE`；`answer_generation` 随后发 `formTable`（`answerType=2`）。
+- `YESY_ZJYEBD` 结果重整由 `InfoQueryService._reshape_result` 调用 `app/domain/zhice_params.py` 的 `chart_of`（内部 `build_balance_chart`，唯一实现）：把 `result.CHANGE_BALANCE` 列表转成 `charts`（`x` = 各行的 `日期`，`y[0].data` = 各行的 `期初余额`，名称「余额趋势变化图」）并保留 `api_data.CHANGE_BALANCE`；`answer_generation` 随后发 `formTable`（`answerType=2`）。Agent 链路的工具层自行 `chart_of` 发 `formTable`，不受此处影响。
 
 ---
 
@@ -150,7 +151,7 @@
 
 ## 三、GBase
 
-`GBasePool`（`gbase.py`，aiomysql + `DictCursor`，autocommit）由 `app/core/context.py` 装配、`AppContext.startup()` 建连、`aclose()` 释放；连接参数来自 `settings.GBASE`（`GBASE_HOST` / `PORT` / `USER` / `PASSWORD` / `DB`，默认 db `opera`、charset `utf8mb4`）。
+`GBasePool`（`gbase.py`，aiomysql + `DictCursor`，autocommit）由 `app/core/context.py` 装配、`AppContext.startup()` 尝试建连（失败非阻断）、`aclose()` 释放；`connect()` 幂等且并发安全，请求期 `get_subsid_by_tel` 与 `/ready` 的 `probe()` 会惰性重连。连接参数来自 `settings.GBASE`（`GBASE_HOST` / `PORT` / `USER` / `PASSWORD` / `DB`，默认 db `opera`、charset `utf8mb4`）。
 
 当前唯一使用点：`nengkai/baoyuefei.py::get_subsid_by_tel`
 

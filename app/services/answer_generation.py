@@ -106,7 +106,8 @@ class AnswerGenerationService:
             "type": "messages",
             "current_node": "answer_generation",
             "node_state": "processing",
-            "output": f"知识ID: {access_key}, 查询接口: {api_code} {api_code_extend}, 缓存电话：{cached_phone}"
+            "output": f"知识ID: {access_key}, 查询接口: {api_code} {api_code_extend}, 缓存电话：{cached_phone}",
+            "request_id": request_id(),
         }
         writer(processing_event)
         if matched_index is None:

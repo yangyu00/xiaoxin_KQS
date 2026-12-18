@@ -113,12 +113,15 @@ dev 专用包。
 ### 启动前置与顺序
 
 服务为单进程 FastAPI 应用，由 `uvicorn app.main:app` 启动。`lifespan` 内依次执行
-`Settings.validate()` 与 `AppContext.startup()`：前者校验必填配置，后者建立 GBase
+`Settings.validate()` 与 `AppContext.startup()`：前者校验必填配置，后者**非阻断地**建立 GBase
 连接池并按 `WARMUP_ON_STARTUP` 并发调用三个 LLM 客户端各一次。启动期仅访问 GBase（`GBASE_HOST` / `GBASE_PORT`）与三个 LLM 端点（`INT_LLM_BASE_URL` / `ANS_LLM_BASE_URL` / `EXEC_LLM_BASE_URL`）；
 Redis（`REDIS_HOST` / `REDIS_PORT`）、MinIO、`RAG_SERVICE_URL` 等其余外部端点在请求期按需访问，
 `AppContext.startup()` 不探测其可达性。配置缺项时 `validate()` 以 `RuntimeError` 阻断启动；
-GBase 建连或 LLM 预热失败会抛出异常，同样使启动失败。启动成功的判定信号：`GET /health` 返回
-`{"status":"healthy","service":"knowledge-qa-system"}`。
+**GBase 建连或 LLM 预热失败不再阻断进程**：前者降级为惰性重连（`connect()` 幂等，请求期与 `/ready` 的
+`probe()` 会重试，恢复后自动回到 ready），后者只记 WARNING 并登记到 `AppContext.startup_degraded`，
+由 `/ready` 的 `startup.degraded` 暴露。启动成功的判定信号仍是 `GET /health` 返回
+`{"status":"healthy","service":"knowledge-qa-system"}`；编排系统应以 `/ready` 控制流量接入，
+上游抖动不应触发容器重启。
 - 常驻方式：采用 Docker 容器常驻。仓库提供 `Dockerfile`（单阶段构建）与 `uvicorn app.main:app` 的前台单进程启动命令；不含 compose 编排文件，多容器编排由部署方自行补充，构建与运行命令见下节。
 
 ### Docker 常驻
@@ -221,7 +224,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | `POST` | `/ask` | 流式问答（SSE，逐节点推送 logs / 结果事件） |
 | `POST` | `/getSimilarQA` | 相似问题检索，返回 `SearchResponseData` |
 | `GET` | `/health` | 存活探针：进程已起来，不探测外部依赖 |
-| `GET` | `/ready` | 就绪探针：探测 GBase / Redis 连通性并暴露治理状态，异常返回 503 |
+| `GET` | `/ready` | 就绪探针：探测 GBase / Redis 连通性、暴露启动期预热降级与治理状态，异常返回 503 |
 
 请求与响应形状：
 
@@ -245,7 +248,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 - `POST /getSimilarQA` 请求体为 `SearchRequest`（`query` 必填、`region_num` 可选），
   响应模型 `SearchResponseData`：`query` / `results` / `total` / `search_time_ms`。
 - `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`，是启动成功的判定信号，也是容器内 `HEALTHCHECK` 的轮询目标。
-- `GET /ready` 返回 `status`（`ready` / `degraded` / `not_ready`）、`service`（`knowledge-qa-system`）、`checks`（`gbase` / `redis` 短超时探活）、`llm_rate_limit`、`agent_governance`、`llm_cache` 三类进程内状态；`AppContext` 尚未初始化时返回 `not_ready` 并带 `reason`；依赖不可达时返回 503 但**不表示进程该被重启**，编排系统可用它控制流量接入。
+- `GET /ready` 返回 `status`（`ready` / `degraded` / `not_ready`）、`service`（`knowledge-qa-system`）、`checks`（`gbase` / `redis` 短超时探活；`gbase` 含惰性重连）、`startup`（`degraded`：启动期 LLM 预热失败的标签列表，如 `["INT_LLM"]`；启动期快照，不自动清除，恢复后由编排方决定是否重启）、`llm_rate_limit`、`agent_governance`、`llm_cache` 三类进程内状态；`AppContext` 尚未初始化时返回 `not_ready` 并带 `reason`；`checks` 有假值或 `startup.degraded` 非空时返回 503 且 `status=degraded`，但**不表示进程该被重启**，编排系统可用它控制流量接入。不加实时 LLM 探活，避免把就绪探针变成上游压测。
 
 `/ask` 的对外字段为 `userId`（`Field(alias="userId")`），内部字段为 `user_id`；
 `QuestionRequest.model_config` 启用 `populate_by_name=True`。
@@ -473,7 +476,7 @@ NodeSpec(
 
 主链路的并发与调用数口径：RAG 两路检索并发执行；关键词命中后的各 `get_ids` 查询以 `Semaphore(8)` 限流并发、按原顺序汇总，保证补回顺序不变；`qa_match` 采用两阶段判定，仅当未唯一确定时才发起第二次 LLM；`FileTools.load_files` 用每请求独立暂存目录 + `Semaphore(4)` 并发处理附件，并设整批总超时。规则 spec 查询与上述三处 TTL 缓存均带失效兜底，上游一次故障不会被缓存成长期空数据。
 
-GBase 池的 `probe()` 借还连接执行 `SELECT 1`，供 `/ready` 探活；`FileTools.load_files` 的整批总超时为 `BATCH_TIMEOUT_SECONDS=600` 秒。关键词 / 规则 / 接口说明的 TTL 缓存为进程内生效，多实例部署时各实例独立；强制刷新可重启实例或调用各模块 `clear_cache()`。
+GBase 池的 `connect()` 幂等且并发安全，`probe()` 必要时先惰性建连再借还连接执行 `SELECT 1`，供 `/ready` 探活；`FileTools.load_files` 的整批总超时为 `BATCH_TIMEOUT_SECONDS=600` 秒。关键词 / 规则 / 接口说明的 TTL 缓存为进程内生效，多实例部署时各实例独立；强制刷新可重启实例或调用各模块 `clear_cache()`。
 
 
 ## 验证
@@ -508,7 +511,8 @@ curl -s http://127.0.0.1:23333/ready                # 就绪探针验收
 本进程在 `multi_api` 节点内直接运行 Executor Agent，**对外契约冻结**：`/ask` / `/getSimilarQA` / `/health`
 的请求字段、SSE 事件类型集合（`messages` / `logs` / `answer_chunk` / `attachment_judge` /
 `redirection` / `formTable`）、`[DONE]` 结束标记、`X-Request-ID`、`current_node=multi_api`
-均未变化，前端零改动。`/ready` 是另加的只读运维探针，不参与上述业务契约。
+均未变化，前端零改动。`/ready` 是只读运维探针，不参与上述业务契约；其响应体新增
+`startup.degraded` 字段（启动期预热降级快照），监控 / 编排系统按需读取，业务调用方无需改动。
 
 替换只在 `is_multi_api=True` 分支生效：`qa_match` 或 `stuff_matched_qa` 依据
 `app/data_acquisition/vector_retrieval/metadata.py` 的「多接口」键置位；`info_query`

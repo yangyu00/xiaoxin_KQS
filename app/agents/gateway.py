@@ -32,7 +32,7 @@ class AgentGateway:
 
     async def query_zhice(self, api_code: str, params: dict[str, Any]) -> dict[str, Any]:
         """智策查询：归一化入参 + 现有 Redis 缓存，返回 {success,data,error}。"""
-        return await self.zc.query_normalized(api_code, params)
+        return await self.zc.query(api_code, params)
 
     async def query_nengkai(self, api_name: str, params: dict[str, Any]) -> dict[str, Any]:
         """能开查询：复用既有 NKClient（含 GBase subsid 查询），返回 {success,data,error}。"""
