@@ -20,7 +20,8 @@
 2. 准备配置
   .env 不进镜像，随整个项目目录挂载进入容器为 /app/.env；字段模板为 .env.example，
   共 77 个键（含 SELF_HOST），键集合与随包 .env 一致。
-  本机地址统一写 ${SELF_HOST}，由 run.sh 自动探测部署机 IP 并以 -e 注入，换服务器零改动；
+  本机地址除 MINIO_HOST 外统一写 ${SELF_HOST}，由 run.sh 自动探测部署机 IP 并以 -e 注入；
+  MINIO_HOST 需按实际 MinIO 地址单独填写，其余换服务器零改动；
   多网卡时用 SELF_HOST=<部署机IP> ./run.sh 指定，或给 .env 里 SELF_HOST 填值。
   Settings.validate() 在启动期检查 INT_LLM_* / ANS_LLM_* / EXEC_LLM_* 三组 BASE_URL /
   API_KEY / MODEL_NAME、MINIO_ACCESS_KEY / MINIO_SECRET_KEY、GBASE_USER / GBASE_PASSWORD，
@@ -120,6 +121,7 @@
      该参数不写进镜像 config，只在 docker run 命令行生效。
   Q：换服务器要改哪些配置？
   A：常规直接 ./run.sh，自动探测新机器 IP；多网卡用 SELF_HOST=<IP> ./run.sh；
+     MINIO_HOST 不随 SELF_HOST，需按实际 MinIO 地址在 .env 里单独填写；
      上游服务需监听 0.0.0.0（或部署机 IP）。
   Q：启动失败、/health 不通？
   A：先看 ./run.sh logs 与 /app/logs/app.log；三组 LLM 三项、MINIO 两项、GBASE 两项
