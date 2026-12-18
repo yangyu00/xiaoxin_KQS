@@ -13,7 +13,6 @@ from app.core.messages import ATTACHMENT_FAILED, NO_MATCH, OUT_OF_SCOPE
 from app.core.tasks import spawn
 from app.core.tracing import request_id
 from app.domain.state import GraphState
-from app.infrastructure.llm.errors import CircuitOpenError
 from app.infrastructure.phone import extract_first_phone, is_valid_phone
 
 StatePatch = dict[str, Any]
@@ -361,28 +360,27 @@ async def multi_api(state: GraphState, ctx: AppContext) -> StatePatch:
 
     - main_sop / sop_cache 由本轮检索结果构造，缺失时按 KAS integrate_info
       的早退语义返回 OUT_OF_SCOPE；
-    - 熔断切换在节点层完成（callback 无法替换 model），无备用则快速失败，
-      由 make_node 的 on_error 兜底；
+    - 熔断切换在节点层完成（callback 无法替换 model）：只读预判主端点是否放行，
+      不放行且有备用 agent 时切备用；无备用则仍走主链路，由 callback 的 check()
+      快速失败、make_node 的 on_error 兜底；
     - 所有事件经 EventAdapter 翻成冻结的 /ask 事件形状。
     """
     agent_input = ctx.exec_agent.build_agent_input(state)
     if not agent_input["main_sop"]:
         return {"final_answer": OUT_OF_SCOPE, "needs_redirection": False, "redirection_uri": ""}
 
-    use_fallback = False
-    try:
-        ctx.exec_llm.breaker.check()
-    except CircuitOpenError:
-        if ctx.exec_llm.fallback is not None:
-            logger.warning(
-                "LLM 主端点熔断，切换备用端点 | 请求ID={} | 主模型={} | 备用模型={}",
-                request_id(),
-                ctx.exec_llm._model,
-                ctx.exec_llm.fallback._model,
-            )
-            use_fallback = True
-        else:
-            raise
+    # breaker.check() 只由治理回调在 on_llm_start 占用名额，并由 on_llm_end /
+    # on_llm_error 的 record_* 成对释放；节点层只读预判决定「走主还是切备用」，
+    # 绝不在这里二次 check（曾导致半开名额被永久占用、熔断打开后无法自愈）。
+    # 备用 agent 挂独立 breaker，其成败不会闭合主端点的熔断状态。
+    use_fallback = not ctx.exec_llm.breaker.allows_probe() and ctx.exec_agent.has_fallback
+    if use_fallback:
+        logger.warning(
+            "LLM 主端点熔断，切换备用端点 | 请求ID={} | 主模型={} | 备用模型={}",
+            request_id(),
+            ctx.exec_llm._model,
+            ctx.exec_llm.fallback._model,
+        )
 
     adapter = EventAdapter(get_stream_writer())
     try:

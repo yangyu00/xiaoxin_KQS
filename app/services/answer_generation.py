@@ -10,7 +10,7 @@ from app.data_acquisition.party_interfaces.api_code_extend import (
     DEFAULT_API_CODE_EXTEND_URL,
     get_api_code_extend,
 )
-from app.data_acquisition.party_interfaces.nengkai.baoyuefei import rename_keys, convert_units
+from app.data_acquisition.party_interfaces.nengkai.display import convert_units, rename_keys
 
 
 class AnswerGenerationService:

@@ -22,13 +22,14 @@ _TRUTHY = {"1", "true", "yes", "on", "y"}
 # 本机地址占位符：.env 中写 ${SELF_HOST}，由部署环境注入实际 IP。
 # python-dotenv 会先插值一次；这里再解析一遍，兼容 --env-file / os.environ
 # 直接注入字面量 ${SELF_HOST} 的场景。
+# MINIO_HOST 属外部固定上游、随包写死实际 IP，不随部署机变化，因此不列入。
 _PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _SELF_HOST_URL_FIELDS = (
     "RAG_SERVICE_URL", "QUERY_KNOWLEDGE_BY_IDS_URL",
     "API_CODE_EXTEND_URL", "HISTORY_LOG_URL", "KEYWORDS_URL",
     "KNOWLEDGE_IDS_BY_KEYWORD_URL", "DOC2MD_URL",
 )
-_SELF_HOST_HOST_FIELDS = ("REDIS", "MINIO")
+_SELF_HOST_HOST_FIELDS = ("REDIS",)
 _RUN_MODES = ("DEV", "TEST", "PROD")
 
 
@@ -224,7 +225,8 @@ class Settings:
 
     @cached_property
     def MINIO(self) -> MinIOSettings:
-        # 密钥不提供默认值；缺失由 validate() 明确报错
+        # 密钥不提供默认值；缺失由 validate() 明确报错。
+        # host 是外部固定上游地址（随包写死 IP），不写 ${SELF_HOST}，不随部署机变化。
         return MinIOSettings(
             host=self._str("MINIO_HOST", "localhost"),
             port=self._int("MINIO_PORT", 9000),
@@ -364,6 +366,16 @@ class Settings:
             host = getattr(self, name).host
             if "${" in host or not host.strip():
                 problems.append(f"{name}_HOST 未解析：请注入 SELF_HOST（部署机 IP）")
+        # MINIO_HOST 属外部固定上游，随包写死实际 IP，不随部署机变化：
+        # 不接受 ${SELF_HOST} 占位（覆盖 --env-file 注入字面量、_render 已展开的场景），
+        # 也不允许空值，避免带病运行到请求期才暴露不可达地址。
+        raw_minio_host = str(self._env.get("MINIO_HOST", "") or "")
+        if "${" in raw_minio_host:
+            problems.append(
+                "MINIO_HOST 为固定地址，请填写实际 IP（不要写 ${SELF_HOST}：MinIO 不随部署机变化）"
+            )
+        elif not self.MINIO.host.strip():
+            problems.append("MINIO_HOST 未配置：请填写 MinIO 的固定地址")
         return problems
 
 

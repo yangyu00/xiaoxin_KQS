@@ -1,4 +1,8 @@
-"""知识元数据里的「接口关键匹配 / 接口停止匹配」规则解析。
+"""知识元数据里的「关键匹配 / 停止匹配」条件规则解析（全仓唯一实现）。
+
+A 侧规则过滤（``app/services/rule_match.py``）与 agent 侧知识条件判断
+（``app/agents/tools/get_knowledge.py``）共用本模块，避免两套解析/匹配逻辑
+对同一条 metadata 规则得出不同结论。
 
 支持语法：
 - 普通文本：清洗标点并转大写后做子串匹配
@@ -59,6 +63,7 @@ def parse_condition(condition_str: str) -> list[Rule]:
                 elif condition_str[j] == ")":
                     depth -= 1
                 j += 1
+            # 未闭合时保留到末尾的全部字符，不吞掉最后一个字符
             inner = condition_str[i + 1 : j - 1] if depth == 0 else condition_str[i + 1 : j]
             and_group = parse_condition(inner)
             if and_group:
@@ -88,19 +93,20 @@ def clean_and_transform_text(text: str) -> str:
 
 
 def match_single_item(item: Rule, text: str) -> bool:
+    """匹配单个规则项；非法正则按「不命中」处理，不把整条链路带崩。"""
     if item.get("type") == "text":
         return str(item.get("value") or "") in clean_and_transform_text(text)
     if item.get("type") == "regex":
         pattern = str(item.get("value") or "")
         try:
             return bool(re.search(pattern, text))
-        except re.error:
+        except (re.error, TypeError):
             return False
     return False
 
 
 def check_match(text: str, rules: list[Rule | None]) -> bool:
-    """任意一项命中即通过；AND 组要求组内全部命中。"""
+    """任意一项命中即通过；AND 组要求组内全部命中（空组不算命中）。"""
     for rule in rules:
         if not rule:
             continue

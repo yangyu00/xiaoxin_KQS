@@ -30,7 +30,7 @@ xiaoxin_kqs/
 │   ├── data_acquisition/        # 数据获取层：两类取数按来源分模块（见其 README）
 │   │   ├── vector_retrieval/    #   A：Milvus 中间件 / 向量检索，含 metadata 契约
 │   │   └── party_interfaces/    #   B：甲方接口 zc / nk / GBase，含参数提取
-│   ├── domain/                  # GraphState（状态定义）
+│   ├── domain/                  # GraphState（状态定义）/ rule_conditions（规则解析唯一实现）
 │   ├── workflow/                # graph / routing / nodes / handlers / tracking
 │   ├── services/                # 业务算法：匹配 / 候选 / 生成 / 流式输出
 │   ├── infrastructure/         # Redis / MinIO / HTTP / 文件与号码工具 / LLM 客户端
@@ -62,8 +62,8 @@ pip install --require-hashes -r requirements-dev.lock.txt
 uvicorn app.main:app --host 0.0.0.0 --port 23333
 ```
 
-`.env` 已随包提供。本机地址通过 `SELF_HOST` 注入，除 `MINIO_HOST` 需按实际上游单独填写外，
-换服务器无需改动任何配置，详见「换服务器配置：SELF_HOST」。
+`.env` 已随包提供。本机地址通过 `SELF_HOST` 注入，换服务器无需改动任何配置，
+详见「换服务器配置：SELF_HOST」。
 外部固定地址（LLM / GBase / ZC 等）与凭据仍按 `.env.example` 对照填写。
 
 > 服务依赖外部 LLM、Redis、GBase、MinIO 与 RAG 服务。启动时会校验必填配置，
@@ -152,7 +152,7 @@ docker run -dit --name xiaoxin_kqs -p 23333:23333 \
 `docker run --env-file .env`；但随包 `.env` 有 1 个带引号的值，`--env-file` 会把引号
 按字面带入，故推荐挂载方式。`run.sh` 启动前会以运行者身份 `mkdir -p logs`，
 供 loguru 写 `/app/logs/app.log`。
-本机地址口径见「换服务器配置：SELF_HOST」：`.env` 内本机上游除 `MINIO_HOST` 外统一写 `${SELF_HOST}`，
+本机地址口径见「换服务器配置：SELF_HOST」：`.env` 内本机上游（`MINIO_HOST` 除外，写死固定 IP）统一写 `${SELF_HOST}`，
 `./run.sh` 自动注入部署机 IP；手动 `docker run` 需照上面的命令自行加 `-e SELF_HOST=<部署机IP>`。
 容器暴露 `23333`（`API_PORT` 默认值），内置 `HEALTHCHECK` 轮询 `GET /health`。
 
@@ -165,38 +165,39 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 ### 为什么需要它
 
 本机上游地址（Redis / RAG / xxa / doc2md 所在宿主机）由 `.env.example` 中
-9 处 `${SELF_HOST}` 占位引用（`REDIS_HOST`、`MINIO_HOST`、`RAG_SERVICE_URL`、
+8 处 `${SELF_HOST}` 引用（`REDIS_HOST`、`RAG_SERVICE_URL`、
 `QUERY_KNOWLEDGE_BY_IDS_URL`、`API_CODE_EXTEND_URL`、
 `HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`、`DOC2MD_URL`），
 由 `run.sh` 注入部署机 IP。应用跑在 Docker bridge 容器里，容器内 `localhost` 指向容器自身，
 连不到宿主机服务，不能写成 `127.0.0.1`。
 
-其中 `MINIO_HOST` 不属于 `SELF_HOST` 口径：MinIO 是独立上游，`.env` 中该键需由部署方
-按实际 MinIO 地址单独填写（`.env.example` 里的 `${SELF_HOST}` 只是模板占位，不代表随
-部署机变化）；填成实际地址后不含 `${`，同样通过 `Settings.validate()` 的本机地址检查。
-
-其余外部上游（大模型、GBase、ZC 规则）是**外部固定上游**，不属于本机地址，
-不随部署机变化；取值由部署环境提供，本文档不列。
+`MINIO_HOST` 与其余外部上游（大模型、GBase、ZC 规则）是**外部固定上游**：
+`MINIO_HOST` 在 `.env` / `.env.example` 中写死实际 IP，不写 `${SELF_HOST}`，
+不随部署机变化；`Settings.validate()` 会拒绝 `${SELF_HOST}` 占位与空值。
+换服务器时只需处理 `SELF_HOST`，但仍需确认该固定 IP 上的 MinIO 服务可达。
 
 ### 做法
 
-1. `.env` 以 `SELF_HOST=` 提供部署机地址，除 `MINIO_HOST` 外本机地址写为 `${SELF_HOST}`；
-   `MINIO_HOST` 由部署方按实际 MinIO 地址单独填写。
-2. `run.sh` 启动时自动探测部署机 IP 并以 `-e SELF_HOST=<ip>` 注入容器。探测顺序：
+1. `.env` 以唯一开关 `SELF_HOST=` 提供部署机地址，本机地址写为 `${SELF_HOST}`，
+   配置文件不含随部署机变化的本机 IP；`MINIO_HOST` 属外部固定上游，写死实际 IP，
+   不写 `${SELF_HOST}`。
+2. `run.sh` 启动时自动探测部署机 IP 并以 `-e SELF_HOST=<ip>` 注入容器。优先级：
    显式 `SELF_HOST=<IP>` > `.env` 里填的值 > `ip -4 route get 1.1.1.1` 的 src >
-   `hostname -I` 第一个地址；全部失败则报错退出。
+   `hostname -I` 第一个地址；全部失败则报错退出。随包 `.env` 的 `SELF_HOST` 已填值，
+   此时自动探测仅用于比对：探测值与填值不一致会打告警但不阻断，按填值优先。
 3. `load_dotenv(..., override=False)` 保证注入值优先，`python-dotenv>=1.0` 展开 `.env`
    中的 `${SELF_HOST}`；`app/core/settings.py` 的 `_str()` 再做一次占位符解析，支持
    `--env-file` / `os.environ` 直接注入字面量的场景。
 4. `Settings.validate()` 在启动期检查本机地址：残留 `${`、为空或变成 `http://:port/...`
-   即报错并提示注入 `SELF_HOST`，不会带病运行到请求期。
+   即报错并提示注入 `SELF_HOST`，不会带病运行到请求期；并单独校验 `MINIO_HOST`
+   为固定地址（拒绝 `${SELF_HOST}` 占位与空值）。
 
 ### 换服务器怎么用
 
 | 场景 | 操作 |
 | --- | --- |
-| 常规（推荐） | 直接 `./run.sh`，自动探测新机器 IP，`SELF_HOST` 相关配置一行都不用改 |
-| MinIO 地址独立 / 随环境变化 | 在 `.env` 里把 `MINIO_HOST` 填成实际 MinIO 地址，不写 `${SELF_HOST}` |
+| 常规（推荐） | 把 `.env` 的 `SELF_HOST` 留空后直接 `./run.sh`，自动探测新机器 IP，配置一行都不用改 |
+| 随包 `.env` 已填 `SELF_HOST` | 换服务器需更新该行（或清空走自动探测）；探测值不一致时 `run.sh` 会告警 |
 | 多网卡 / 探测不准 | `SELF_HOST=134.84.27.39 ./run.sh` |
 | 手动 `docker run` | 加 `-e SELF_HOST=134.84.27.39`（或用上节命令的自动探测写法） |
 | 不用 Docker、本地 uvicorn | `export SELF_HOST=134.84.27.39` 后启动，或给 `.env` 的 `SELF_HOST` 填值 |
@@ -207,10 +208,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 ### 注意事项
 
 - 上游服务需监听 `0.0.0.0`（或部署机 IP）；若只绑定了旧网卡地址，换机器后服务本身仍要调整。
-- `MINIO_HOST` 属外部依赖：获取渠道 / 责任人：待部署方填写；仓库不提供取值。该键不随
-  `SELF_HOST` 注入，部署时在 `.env` 填实际 MinIO 地址；缺失时 `MINIO_HOST` 回退代码内默认值
-  `localhost`（`app/core/settings.py`），容器内 `localhost` 指向容器自身，MinIO 请求不可达
-  （推断），但 `Settings.validate()` 不因该键缺失阻断启动。
+- `MINIO_HOST` 是写死的固定地址，不参与 `SELF_HOST` 插值；换机器不改这一行，但需确认该地址可达。
 - `docker run --env-file .env` 会把 `${SELF_HOST}` 当字面量注入，此时配置层的第二层解析兜底，
   但仍需同时提供 `SELF_HOST`；推荐按上文挂载 `.env` 的方式。
 - `.env` 内含明文凭据，请按仓库口径保管，覆盖配置文件前建议备份。
@@ -285,11 +283,11 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | 备用端点（可选） | `INT_LLM_FALLBACK_BASE_URL` / `_API_KEY` / `_MODEL_NAME`、`ANS_LLM_FALLBACK_BASE_URL` / `_API_KEY` / `_MODEL_NAME`、`EXEC_LLM_FALLBACK_BASE_URL` / `_API_KEY` / `_MODEL_NAME`（默认空串） | 三项齐全才启用熔断切换；配置不全只打 warning，不阻断启动 |
 | 结构化输出 | `LLM_STRUCTURED_PROMPT_HINT`(true) | 是否把 JSON Schema 作为输出约束注入 system prompt；关闭后本地校验仍生效 |
 | Redis | `REDIS_HOST`(localhost)、`REDIS_PORT`(6379)、`REDIS_DB`(0)、`REDIS_PASSWORD`(空串转 `None`)、`REDIS_MAX_CONNECTIONS`(10)、`REDIS_DEFAULT_EXPIRE`(1800) | 使用代码内默认值，不阻断启动 |
-| MinIO | `MINIO_HOST`(localhost)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false)；`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` 默认空串 | 密钥两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
+| MinIO | `MINIO_HOST`(localhost；部署态写死实际 IP，不写 `${SELF_HOST}`)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false)；`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` 默认空串 | 密钥两项由 `validate()` 检查，缺失阻断启动；`MINIO_HOST` 的占位符 / 空值同样阻断启动；其余使用默认值 |
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera)；`GBASE_USER` / `GBASE_PASSWORD` 默认空串 | 用户 / 密码两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
 | 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`ZHICE_STAFF_NO`(00000000)、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`、`NK_BALANCE_*` / `NK_BAOYUEFEI_*`（逐键默认值：`RAG_SERVICE_URL` / `QUERY_KNOWLEDGE_BY_IDS_URL` 为 `http://localhost:8001`，`ZC_USER_INFO_API_URL` 为 `http://localhost:8002`，`API_CODE_EXTEND_URL` / `HISTORY_LOG_URL` / `KEYWORDS_URL` / `KNOWLEDGE_IDS_BY_KEYWORD_URL` 为 `http://localhost:8005`，`DOC2MD_URL` 为 `http://localhost:23345/api/v1/convert`）、`INFO_QUERY_TIMEOUT`(300)、`DOC2MD_URL`、`DOC2MD_TIMEOUT`(360) | 使用代码内默认值，不阻断启动；实际上游地址由部署环境提供；`NK_*` 与 `EXEC_LLM_BASE_URL` 属外部固定上游，不写 `${SELF_HOST}` |
 上述上游地址与凭据属外部依赖，由部署环境提供；本文档不列取值。
-全部配置项共 77 个键（含 `SELF_HOST`；68 项必用 + 9 项备用端点：INT/ANS/EXEC 各 3 项），键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`SELF_HOST` 由 `run.sh` 注入部署机 IP，`.env.example` 中 9 处以 `${SELF_HOST}` 为占位（其中 `MINIO_HOST` 部署时需单独填写实际 MinIO 地址，不随注入值走）。`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 除上表三组外，还会检查本机地址占位符是否已解析，并在 `RUN_MODE != PROD` 时发 `RuntimeWarning`。
+全部配置项共 77 个键（含 `SELF_HOST`；68 项必用 + 9 项备用端点：INT/ANS/EXEC 各 3 项），键名与本地占位值见 `.env.example`（其键集合与随包 `.env` 一致）；`SELF_HOST` 由 `run.sh` 注入部署机 IP，`.env.example` 中 8 处本机地址以 `${SELF_HOST}` 引用它（`MINIO_HOST` 为写死的固定地址，不参与插值）。`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值，`validate()` 除上表三组外，还会检查本机地址占位符是否已解析、`MINIO_HOST` 是否为有效固定地址，并在 `RUN_MODE != PROD` 时发 `RuntimeWarning`。
 
 **GraphState 键清单（34 个，`app/domain/state.py`）**：`initial_state()` 构造的初始状态为
 `history_id=None`、`file_id_list=None`、`user_id=None`、`create_time=None`、`session_id=None`、
@@ -539,7 +537,7 @@ multi_api 节点
 | `app/agents/gateway.py` | 工具访问 KQS 既有 `RAGService` / `ZCClient` / `NKClient` 的门面，不新建 httpx 客户端与 GBase 连接池 |
 | `app/core/llm_governance.py` | EXEC 组治理回调：`on_llm_start` 熔断检查 + 配额预扣，`on_llm_end` 按真实 usage 结算 + 成功日志，`on_llm_error` 全额退还 + 失败上下文日志（不含 api_key） |
 | `app/domain/zhice_params.py` | 智策入参归一化 / 请求体构造 / 余额趋势图，零依赖纯函数 |
-| `app/agents/knowledge_rules.py` | 「接口关键匹配 / 接口停止匹配」条件规则解析，零依赖纯函数 |
+| `app/domain/rule_conditions.py` | 「关键匹配 / 停止匹配」条件规则解析的唯一实现，零依赖纯函数，A 侧规则过滤与 agent 侧知识条件共用 |
 
 能开 HTTP 客户端合流到
 `app/data_acquisition/party_interfaces/nengkai/client.py`：共享 `AppContext.http`、

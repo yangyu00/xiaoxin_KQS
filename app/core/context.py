@@ -159,16 +159,39 @@ class AppContext:
             limiter=self.llm_limiter, cache=self.llm_cache,
             breaker=exec_breaker, callbacks=[exec_callback],
         )
+        # 备用 agent 必须自带独立 breaker 与治理回调：它与主 agent 共享 limiter / cache，
+        # 但成败只记在备用 breaker 上。否则备用端点成功会误闭合主端点熔断，
+        # 或备用链路完全脱离配额、熔断与调用日志。
+        exec_fallback_breaker = CircuitBreaker(
+            failure_threshold=call_cfg.cb_failure_threshold,
+            recovery_timeout=call_cfg.cb_recovery_timeout,
+            half_open_max=call_cfg.cb_half_open_max,
+        )
+        exec_fallback_callback = GovernanceCallbackHandler(
+            limiter=self.llm_limiter,
+            breaker=exec_fallback_breaker,
+            cache=self.llm_cache,
+            model=exec_group.fallback_model_name,
+            endpoint=exec_group.fallback_base_url,
+            label="EXEC_LLM_FALLBACK",
+        )
         for label, primary, group in (
             ("INT_LLM", llm_int, self.settings.INT_LLM),
             ("ANS_LLM", llm_ans, self.settings.ANS_LLM),
             ("EXEC_LLM", llm_exec, exec_group),
         ):
             if group.has_fallback:
+                # executor 的备用端点会经 create_agent 直接跑 agent 链路，
+                # 治理回调必须挂在它构造出的 ChatOpenAI 上，不能靠 LLMService 自检。
+                fallback_kwargs = (
+                    {"breaker": exec_fallback_breaker, "callbacks": [exec_fallback_callback]}
+                    if label == "EXEC_LLM" else {}
+                )
                 primary.set_fallback(
                     _llm(
                         group.fallback_group(), call_cfg,
                         limiter=self.llm_limiter, cache=self.llm_cache,
+                        **fallback_kwargs,
                     )
                 )
                 logger.info("{} 已装配备用 LLM 端点：{}", label, group.fallback_model_name)

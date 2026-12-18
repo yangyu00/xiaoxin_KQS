@@ -6,7 +6,7 @@ import json
 import unittest
 
 from app.agents.dispatch import normalize_actions, run_actions
-from app.agents.knowledge_rules import check_match, parse_condition
+from app.domain.rule_conditions import check_match, parse_condition
 
 
 class TestNormalizeActions(unittest.TestCase):

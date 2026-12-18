@@ -6,7 +6,8 @@ str / JSON / 文本 chunk，丢掉 tool_calls，不能直接传给 create_agent�
 再由本回调在 LangChain callback 生命周期里复用同一份 limiter / breaker /
 cache 实例，并重放与 LLMService 同口径的成功 / 失败日志。
 
-熔断切换由 handlers.multi_api 在节点层完成（callback 无法替换 model）。
+熔断切换由 handlers.multi_api 在节点层完成（callback 无法替换 model）；
+check() 与 record_success/record_failure 的配对只在本模块收口，节点层只读预判。
 本模块在 langchain_core 不可用时退化为普通类，便于零依赖单测。
 """
 from __future__ import annotations
@@ -121,8 +122,21 @@ class GovernanceCallbackHandler(_BaseCallbackHandler):
         # perf_counter 与 monotonic 同源单调时钟，prune 的 TTL 判定可直接复用
         self._started[key] = time.monotonic()
         self._prompts[key] = list(prompts)
-        self.breaker.check()
-        self._precharged[key] = await self.limiter.acquire(estimate_tokens(prompts))
+        # check() 是本链路唯一的半开名额占用点，与 on_llm_end / on_llm_error 的
+        # record_success / record_failure 成对；start 抛错时 LangChain 不会再触发
+        # 结束/错误回调，必须在这里自行回收临时条目，否则会滞留到 TTL 清理。
+        checked = False
+        try:
+            self.breaker.check()
+            checked = True
+            self._precharged[key] = await self.limiter.acquire(estimate_tokens(prompts))
+        except BaseException:
+            if checked:
+                # check() 已占用半开名额，但本次 start 未完成（如配额等待超时），
+                # 不会有 on_llm_end / on_llm_error 来释放，必须在此成对记账。
+                self.breaker.record_failure()
+            self._cleanup(key)
+            raise
 
     async def on_llm_end(self, response: Any, *, run_id: Any, **kwargs: Any) -> None:
         key = self._key(run_id)
@@ -137,9 +151,9 @@ class GovernanceCallbackHandler(_BaseCallbackHandler):
             )
             duration_ms = (time.monotonic() - self._started.get(key, time.monotonic())) * 1000
             logger.info(
-                "LLM 调用成功 | 类型=agent | 模型={} | 端点={} | 请求ID={} | "
+                "LLM 调用成功 | 类型={} | 模型={} | 端点={} | 请求ID={} | "
                 "耗时={:.0f}ms | tokens={}",
-                self.model, self.endpoint, request_id(), duration_ms, tokens,
+                self.label, self.model, self.endpoint, request_id(), duration_ms, tokens,
             )
         finally:
             # 结算链路自身抛错也不能留下悬挂条目
@@ -154,9 +168,9 @@ class GovernanceCallbackHandler(_BaseCallbackHandler):
             prompts = self._prompts.get(key, [])
             # 与 LLMService._log_failure 同格式：不含 api_key，带截断后的输入上下文
             logger.opt(exception=error).error(
-                "LLM 调用 | 类型=agent | 模型={} | 端点={} | 请求ID={} | 原因=模型调用异常\n"
+                "LLM 调用 | 类型={} | 模型={} | 端点={} | 请求ID={} | 原因=模型调用异常\n"
                 "---- prompts ----\n{}\n---- 异常 ----\n{}: {}",
-                self.model, self.endpoint, request_id(),
+                self.label, self.model, self.endpoint, request_id(),
                 clip_log_context("\n".join(prompts)),
                 type(error).__name__, error,
             )

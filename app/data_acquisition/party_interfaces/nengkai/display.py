@@ -1,8 +1,8 @@
 """包月费数据转换：单位换算与字段汉化，与 HTTP 调用解耦。
 
-由 xiaoxin_KAS/app/services/nengkai/baoyuefei.py 的纯函数部分迁入；
-与 nengkai/baoyuefei.py（既有 answer_generation 分支使用）的转换函数并存，
-避免改动普通分支的返回形态。
+全仓唯一实现：普通分支的 answer_generation 与 agent 分支的
+get_nengkai_info 共用本模块，避免同一份 BUSIINFOS 在两条链路上
+被转换成不同的展示结构。
 """
 from __future__ import annotations
 
@@ -38,6 +38,10 @@ _UNIT_MAPPING = {
     "4": "流量(KB)",
     "5": "流量(MB)",
     "6": "时长(小时)",
+    # convert_units 会把秒→分钟(101) / MB→GB(102) 后的 attrType 写回，
+    # 展示层必须能翻译这两个换算后的编码，否则前端只看到 "101"/"102"。
+    "101": "时长(分钟)",
+    "102": "流量(GB)",
 }
 _SUBS_TYPE_MAPPING = {
     "0": "默认",

@@ -74,10 +74,10 @@ usage() {
   NO_HEALTH=1             启动后跳过 /health 等待
 
 配置：项目根目录的 .env（随整个项目挂载，容器读 /app/.env）。
-     本机地址统一写 \${SELF_HOST}，不再写死 IP。
-     ./run.sh 自动探测部署机 IP 并以 -e SELF_HOST 注入，换服务器零改动；
-     多网卡/探测不准时用 SELF_HOST=<IP> ./run.sh 显式指定，
-     也可直接给 .env 里的 SELF_HOST 填值。字段模板见 .env.example。
+     本机地址统一写 \${SELF_HOST}；MINIO_HOST 为固定地址，写死 IP、不写占位符。
+     ./run.sh 自动探测部署机 IP 并以 -e SELF_HOST 注入；.env 的 SELF_HOST 留空时
+     换服务器零改动，已填值时按填值优先且探测值不一致会告警。
+     多网卡/探测不准时用 SELF_HOST=<IP> ./run.sh 显式指定。字段模板见 .env.example。
 
 镜像准备：离线用 docker load -i xiaoxin-kqs-v2.tar（或 ./run.sh load）；
          联网开发态用 ./run.sh build 生成 xiaoxin-kqs:src。
@@ -126,24 +126,8 @@ require_project() {
 # 优先级：显式 SELF_HOST 环境变量 > .env 中非空值 > 自动探测本机出口 IP。
 # 解析结果以 -e 注入容器；load_dotenv(override=False) 保证它优先于 .env，
 # 并供 .env 内所有 ${SELF_HOST} 插值（python-dotenv 默认开启变量展开）。
-detect_self_host() {
-    if [[ -n "${SELF_HOST:-}" ]]; then
-        printf '%s' "$SELF_HOST"
-        return 0
-    fi
-    if [[ -f "${PROJECT_DIR}/.env" ]]; then
-        local raw val
-        while IFS= read -r raw || [[ -n "$raw" ]]; do
-            [[ "$raw" =~ ^[[:space:]]*SELF_HOST=(.*)$ ]] || continue
-            val="${BASH_REMATCH[1]}"
-            val="${val%\"}"
-            val="${val#\"}"
-            if [[ -n "$val" ]]; then
-                printf '%s' "$val"
-                return 0
-            fi
-        done < "${PROJECT_DIR}/.env"
-    fi
+# 自动探测部署机出口 IP；失败返回空串，不影响显式指定 / .env 填值路径
+auto_detect_ip() {
     local line candidate
     if command -v ip >/dev/null 2>&1; then
         line="$(ip -4 route get 1.1.1.1 2>/dev/null || true)"
@@ -159,6 +143,39 @@ detect_self_host() {
                 return 0
             fi
         done
+    fi
+    return 0
+}
+
+detect_self_host() {
+    if [[ -n "${SELF_HOST:-}" ]]; then
+        printf '%s' "$SELF_HOST"
+        return 0
+    fi
+    # 提前探测一次：仅用于与 .env 填值比对告警，不改变「显式 > .env > 自动探测」的优先级
+    local detected
+    detected="$(auto_detect_ip)"
+    if [[ -f "${PROJECT_DIR}/.env" ]]; then
+        local raw val
+        while IFS= read -r raw || [[ -n "$raw" ]]; do
+            [[ "$raw" =~ ^[[:space:]]*SELF_HOST=(.*)$ ]] || continue
+            val="${BASH_REMATCH[1]}"
+            val="${val%\"}"
+            val="${val#\"}"
+            if [[ -n "$val" ]]; then
+                if [[ -n "$detected" && "$val" != "$detected" ]]; then
+                    echo "警告：.env 的 SELF_HOST=${val} 与自动探测的部署机 IP ${detected} 不一致；" >&2
+                    echo "      按优先级仍使用 .env 填值。换服务器请更新 .env 的 SELF_HOST，" >&2
+                    echo "      或留空该行让 ./run.sh 自动探测；MINIO_HOST 为固定地址，不随之变化。" >&2
+                fi
+                printf '%s' "$val"
+                return 0
+            fi
+        done < "${PROJECT_DIR}/.env"
+    fi
+    if [[ -n "$detected" ]]; then
+        printf '%s' "$detected"
+        return 0
     fi
     return 1
 }
@@ -188,7 +205,7 @@ start_container() {
         echo "错误：无法自动获取部署机 IP，请显式指定：SELF_HOST=<IP> ./run.sh" >&2
         exit 1
     }
-    echo "==> 部署机地址 SELF_HOST=${RESOLVED_SELF_HOST}（.env 内 \${SELF_HOST} 全部引用它）"
+    echo "==> 部署机地址 SELF_HOST=${RESOLVED_SELF_HOST}（.env 内 \${SELF_HOST} 引用它；MINIO_HOST 为固定地址）"
     docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
     echo "==> docker run -dit --name ${CONTAINER} --user ${RUN_USER} --security-opt seccomp=unconfined -p ${PORT}:23333 -e SELF_HOST=${RESOLVED_SELF_HOST} -v ${PROJECT_DIR}:/app ${IMAGE_TAG}"
     docker run -dit \

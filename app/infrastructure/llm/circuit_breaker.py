@@ -37,6 +37,19 @@ class CircuitBreaker:
     def state(self) -> CircuitState:
         return self._state
 
+    def allows_probe(self) -> bool:
+        """只读预判「当前能否放行一次主端点调用」，不占用半开名额、不改状态。
+
+        供节点层决定走主端点还是切备用端点；真正的状态转换与名额占用仍只由
+        ``check()`` 完成，并由回调的 ``record_success`` / ``record_failure`` 配对释放，
+        避免多处 check 把半开名额永久占满（熔断打开后无法自愈）。
+        """
+        if self._state == CircuitState.CLOSED:
+            return True
+        if self._state == CircuitState.OPEN:
+            return time.monotonic() - self._opened_at >= self.recovery_timeout
+        return self._half_open_inflight < self.half_open_max
+
     def check(self) -> None:
         """调用前检查；OPEN 且未到恢复时间直接抛错，到时间则转半开放行试探。"""
         if self._state == CircuitState.CLOSED:

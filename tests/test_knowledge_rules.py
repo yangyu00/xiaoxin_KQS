@@ -1,7 +1,7 @@
-"""条件规则解析单测（零第三方依赖）。"""
+"""条件规则解析单测（零第三方依赖；全仓唯一实现位于 app/domain/rule_conditions.py）。"""
 import unittest
 
-from app.agents.knowledge_rules import (
+from app.domain.rule_conditions import (
     check_match,
     clean_and_transform_text,
     match_single_item,

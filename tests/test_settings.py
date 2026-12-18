@@ -143,20 +143,34 @@ def test_llm_infrastructure_overrides_and_fallback_group():
 
 
 def test_self_host_placeholder_is_rendered():
-    """占位符按注入的 SELF_HOST 展开，纯字符串值不受影响。"""
+    """占位符按注入的 SELF_HOST 展开；MINIO_HOST 是写死的固定地址，不受其影响。"""
     cfg = Settings({
         **FULL_ENV,
         "SELF_HOST": "134.84.27.39",
         "REDIS_HOST": "${SELF_HOST}",
-        "MINIO_HOST": "${SELF_HOST}",
+        "MINIO_HOST": "134.84.27.98",
         "RAG_SERVICE_URL": "http://${SELF_HOST}:33333/x",
         "DOC2MD_URL": "http://${SELF_HOST}:23345/api/v1/convert",
     })
     assert cfg.REDIS.host == "134.84.27.39"
-    assert cfg.MINIO.host == "134.84.27.39"
+    assert cfg.MINIO.host == "134.84.27.98"
     assert cfg.RAG_SERVICE_URL == "http://134.84.27.39:33333/x"
     assert cfg.DOC2MD_URL == "http://134.84.27.39:23345/api/v1/convert"
     assert cfg.validate() == []
+
+
+def test_minio_host_must_be_literal():
+    """MINIO_HOST 不得写成 ${SELF_HOST}：它是外部固定上游，不随部署机变化。"""
+    cfg = Settings({**FULL_ENV, "SELF_HOST": "134.84.27.39", "MINIO_HOST": "${SELF_HOST}"})
+    # _render 仍会照常展开占位符，因此校验必须看原始 env 值
+    assert cfg.MINIO.host == "134.84.27.39"
+    problems = cfg.validate()
+    assert any("MINIO_HOST" in p and "SELF_HOST" in p for p in problems)
+
+
+def test_minio_host_empty_fails_fast():
+    cfg = Settings({**FULL_ENV, "MINIO_HOST": ""})
+    assert any("MINIO_HOST" in p for p in cfg.validate())
 
 
 def test_unresolved_self_host_fails_fast():
