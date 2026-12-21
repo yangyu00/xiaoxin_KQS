@@ -478,21 +478,34 @@ NodeSpec(
 
 GBase 池的 `connect()` 幂等且并发安全，`probe()` 必要时先惰性建连再借还连接执行 `SELECT 1`，供 `/ready` 探活；`FileTools.load_files` 的整批总超时为 `BATCH_TIMEOUT_SECONDS=600` 秒。关键词 / 规则 / 接口说明的 TTL 缓存为进程内生效，多实例部署时各实例独立；强制刷新可重启实例或调用各模块 `clear_cache()`。
 
+### 内部改造边界与约定
+
+本仓库的**上下游契约面**由 `app/api/`、`app/domain/state.py`、`app/workflow/nodes.py` / `routing.py`、`app/agents/event_adapter.py`、`.env` / `.env.example`（77 键集合与 `SELF_HOST` 注入）、`Dockerfile` / `run.sh`、`pyproject.toml` 与两份锁文件承载；对 RAG / 智策 / 能开 / GBase / MinIO / doc2md 的请求体与解析口径同样冻结。纯内部改造只调整「状态怎么传、依赖怎么装、冗余怎么清」，不触碰上述任一面，因此 HTTP 路径、SSE `type` 集合及字段形状、`[DONE]` / `X-Request-ID` / `current_node` 与部署参数均保持不变。
+
+当前生效的内部约定：
+
+- **状态显式写回**：`retrieved_add.add_retrieved_with_reasons` 返回补回后的新列表、不原地 `append` 入参；`candidate_select` 把该结果显式放进 patch 的 `retrieved_qa`。不依赖「状态里的列表恰好是同一个对象」的可变副作用，LangGraph 做快照 / checkpoint 时语义一致。该字段不在本节点 emit 白名单内，`logs` 事件形状不变。
+- **调用策略唯一对象**：`Settings.LLM_CALL` 直接构造 `infrastructure/llm/config.py` 的 `LLMCallConfig`（含 `rate_limit_max_wait`），`AppContext._llm()` 以 `config=call_cfg` 注入，不再逐字段手工搬运；INT / ANS / EXEC 三个 `LLMService` 共用同一份策略实例。
+- **治理回调归位**：EXEC 组的 `GovernanceCallbackHandler` 在 `app/agents/governance.py`，与 agent 同域，core 不反向依赖 infrastructure。
+- **共享工具的位置**：`app/agents/_json.py` 的 `maybe_json` 是 `dispatch` 与 `middleware` 的唯一实现。放在 agents 包下而非 `tools` 包下，是为了避免 `tools/__init__` 重导出 → `get_knowledge` → `dispatch` 的运行时循环导入；新增共享模块时应沿用这一层位原则。
+- **常量与缓存口径**：固定知识 ID 集中在 `app/resources/spec_ids.py`（不新增环境变量键）；`api_code_extend` 与 `keywords_client` 一致，只缓存成功且非空的返回值。`.idea/` 不随仓库交付。
+
+以下项会踩到契约线，需单独评审后再动，当前保持原状：索引口径统一（涉及 `candidate_qa` 字段与 `/getSimilarQA` 结果）、SSE `logs` 三套形状统一、`multi_api` 双编排合并、`/ask` 端到端超时与背压、`/ready` 降级语义改为实时探测、治理状态外部化支持多副本、时间口径去 `datetime.now()`、删 aiohttp 兼容路径、拆镜像构建目标与 `.env` 键集合变更。`select_candidates` / `rule_match` / `add_retrieved` 三个薄包装被 `tests/` 的 legacy 契约测试引用，`node_durations` 无上限与 `GovernanceCallbackHandler.prune()` 被现有测试断言为既有约定，均保留；两个「包级循环依赖」经复核是 `__init__` 重导出造成的分析口径伪环，非运行时循环依赖。
 
 ## 验证
 
 ```bash
-python -m compileall -q app tests                 # 全量语法检查
+python -m compileall -q app tests scripts          # 全量语法检查
 python scripts/check_lock.py                      # 依赖声明与锁一致性
-pytest -q                                        # 206 个纯逻辑单元测试
+pytest -q                                        # 222 个纯逻辑单元测试
 ruff check . --select F                          # 错误级静态检查
 ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
 curl -s http://127.0.0.1:23333/ready                # 就绪探针验收
 ```
 
-判定标准：`pytest -q` 以 `206 passed` 结束；`ruff check` 以 `All checks passed!` 结束；
-`python scripts/check_lock.py` 输出「锁文件校验通过」；`compileall` 静默且退出码为 0 即通过。
-这些检查不依赖外部服务（锁校验纯离线，安装环节按锁中的 sha256 校验）；`tests/test_llm_infrastructure.py` 用假 LLM 覆盖配额、缓存、熔断、备用端点、结构化校验与内容级重试，`tests/test_resilience_refactor.py` 覆盖请求级任务回收、SSE 心跳、就绪探针、超时策略、限流最大等待、日志截断与治理状态清理，`tests/manual/` 下的脚本需在上游全部可达后手动执行。
+判定标准：`pytest -q` 以 `222 passed` / `13 subtests passed` 结束；`ruff check` 以 `All checks passed!` 结束；
+`python scripts/check_lock.py` 输出「锁文件校验通过」；`compileall` 静默且退出码为 0 即通过。唯一的 warning 来自 `tests/test_settings.py` 中 `RUN_MODE=TEST` 触发的既有 `RuntimeWarning`。
+这些检查不依赖外部服务（锁校验纯离线，安装环节按锁中的 sha256 校验）；`tests/test_llm_infrastructure.py` 用假 LLM 覆盖配额、缓存、熔断、备用端点、结构化校验与内容级重试，`tests/test_resilience_refactor.py` 覆盖请求级任务回收、SSE 心跳、就绪探针、超时策略、限流最大等待、日志截断与治理状态清理，`tests/test_internal_refactor.py` 覆盖显式状态写回、策略对象唯一、共享工具与常量、失败值不缓存等内部约定，`tests/manual/` 下的脚本需在上游全部可达后手动执行。
 
 `tests/manual/` 脚本的执行命令与可判定成功信号（成功信号取自脚本 stdout 打印）：
 
