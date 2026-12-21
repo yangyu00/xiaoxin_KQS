@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""手工 SSE 连通性冒烟（由 xiaoxin_KAS/scripts/sse_smoke_test.py 迁入并改指向 /ask）。
+"""手工 SSE 连通性冒烟（指向 /ask）。
 
 用法：
     python tests/manual/ask_agent_smoke.py --url http://127.0.0.1:23333/ask

@@ -14,8 +14,6 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `info_query.py` | `InfoQueryService`：按接口编码分组、并发调度 zc / nk / 多接口、回填 `ref_info` 与参数字典 |
-| `parameters.py` | `QueryParameterBuilder`：号码口径、时间解析、账期、zc/nk 参数字典、特殊 api_code 时间重整、接口分组 |
 | `zc.py` | `ZCClient`：智策中枢请求体组装、Redis 缓存、`YESY_ZJYEBD` 结果重整 |
 | `nk.py` | `NKClient`：按 `api_name` 分派到具体能开业务 |
 | `nengkai/client.py` | 能开 OAuth + 业务接口客户端：token 缓存、`query_balance` / `query_baoyuefei` 对称重试 |
@@ -24,6 +22,8 @@
 | `nengkai/baoyuefei.py` | 能开业务「包月费」：GBase 查 subsid、`BLARQryBillCallInfo`、`convert_units` / `rename_keys` 结果重整 |
 | `gbase.py` | `GBasePool`（aiomysql 连接池） |
 | `api_code_extend.py` | 按 `optionKey`（如 `接口-YESY_ZJYEBD`）查扩展说明，供 `answer_generation` 日志展示 |
+
+编排 `InfoQueryService`（`app/services/info_query.py`）与参数组装 `QueryParameterBuilder`（`app/services/parameters.py`）位于 `app/services/`，不属于本模块。
 
 ## 接口编码的来源与分派
 
@@ -70,7 +70,7 @@
 
 | 参数 | 业务含义 | 提取方式 | 缺省 / 特殊处理 |
 | --- | --- | --- | --- |
-| `staffNo` | 固定编号 | `ZHICE_STAFF_NO` 经 `AppContext` → `InfoQueryService` → `ZCClient` 注入 | 当前值 `"00000000"`，与历史默认一致；`query()` 的 `staff_no` 参数仅用于显式覆盖，项目内调用方均不传入 |
+| `staffNo` | 固定编号 | `ZHICE_STAFF_NO` 经 `AppContext` → `InfoQueryService` → `ZCClient` 注入 | 当前值 `"00000000"`；`query()` 的 `staff_no` 参数仅用于显式覆盖，项目内调用方均不传入 |
 | `apiCode` | 接口编码 | `metadata["查询sql/接口"]` 去掉 `接口-` 前缀（`parameters.collect_api_groups` + `info_query` 分派） | `接口-多接口` 不调 zc |
 | `operid` | 工号 | 请求体 `userId` → `GraphState.user_id`（`app/api/schemas.py` 别名） | 为空时 `""` |
 | `servnumber` | 用户号码 | 见下「号码口径」：`cached_phone` → `extracted_info.phone` → 原始问题正则 | 为空时 `""` |
@@ -143,7 +143,7 @@
 
 1. 在 `nengkai/` 下新增业务文件，实现专属 token / 入参 / 返回判断 / 结果重整；
 2. 在 `nk.py` 的 `query` 中新增 `if api_name == "新业务"` 分支；
-3. 若需要新参数，先在 `parameters.py` 的 `build_nk_query_parameter` 补充并在本表登记；
+3. 若需要新参数，先在 `app/services/parameters.py` 的 `build_nk_query_parameter` 补充并在本表登记；
 4. 在 `vector_retrieval/README.md` 的 metadata 口径下确认 `查询sql/接口` 使用 `能开-新业务` 编码；
 5. 涉及前端表格 / 单位转换时，同步 `app/services/answer_generation.py` 的 `formTable` 分支。
 
@@ -172,7 +172,7 @@ SELECT subsid FROM subscriber WHERE servnumber=%s AND active='1'
 `messages` / `warning` / `error` → `answer_chunk`，`tool_monitor` / `redirection` → `logs`，
 `formTable` 直发；`redirection` 里的 `agent_name` 归一化到
 `{"账单", "流量", "家庭宽带", "余额溯源"}` 之一后置 `needs_redirection`。
-`info_query.py` 遇 `接口-多接口` 仍短路为 `"多接口类型"`、不实调接口，避免重复取数。
+`app/services/info_query.py` 遇 `接口-多接口` 仍短路为 `"多接口类型"`、不实调接口，避免重复取数。
 
 ---
 
@@ -180,6 +180,6 @@ SELECT subsid FROM subscriber WHERE servnumber=%s AND active='1'
 
 `InfoQueryService` 只做编排，调用直接落到 `ZCClient.query` / `NKClient.query`。
 
-- 改 zc 入参：只动 `parameters.py`（提取 / 组装）与 `zc.py`（`businessInfo` 全量下发），不在 `info_query.py` 里按 apiCode 写入参白名单。
+- 改 zc 入参：只动 `app/services/parameters.py`（提取 / 组装）与 `zc.py`（`businessInfo` 全量下发），不在 `app/services/info_query.py` 里按 apiCode 写入参白名单。
 - 改 nk 业务：只动 `nengkai/` 对应文件与 `nk.py` 分派，并把入参 / 处理逻辑登记到本 README。
 - 两类取数模块共享 `app/core/settings.py` 中声明的端点配置与 `app/infrastructure/redis_client.py` 的缓存实例；能开各业务的 OpenAPI 地址与凭据由 `nengkai/client.py` 从 `Settings` 读取（不再内嵌），由 `AppContext` 装配共享 `httpx` 客户端。上述地址与凭据属外部依赖：获取渠道 / 责任人：待部署方填写（仓库不提供取值）；缺失行为：该业务请求无法到达上游，`InfoQueryService._safe_query` 把异常转成「查询失败: ...」/「执行异常: ...」文本回填 `ref_info`（推断）。不要在模块内新写 `os.getenv` 或自建 Redis 客户端。

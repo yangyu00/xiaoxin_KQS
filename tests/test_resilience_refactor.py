@@ -1,4 +1,4 @@
-"""本轮改造的回归测试：请求级任务回收、SSE 心跳、就绪探针、超时与治理状态。"""
+"""回归测试：请求级任务回收、SSE 心跳、就绪探针、超时与治理状态。"""
 from __future__ import annotations
 
 import asyncio

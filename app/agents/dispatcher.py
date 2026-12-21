@@ -1,17 +1,11 @@
 """EXEC Agent 的主备分发唯一入口。
 
-把原先散在两处的切换决策收在一处：
-
-- ``LLMService._execute`` 的 ``_delegate_to_fallback``（invoke_* 链路）；
-- ``handlers.multi_api`` 的节点层 ``allows_probe()`` 只读预判。
-
 本对象只负责「选哪张已编译的 agent 图」以及「首事件前失败时是否补切一次」，
 不改变 ``(mode, chunk)`` 的形状，也不发射任何 SSE 事件；事件翻译仍由
 ``EventAdapter`` 独占，``patch()`` 仍返回原来的三个字段。
 
-``choose()`` 保持与改造前节点层表达式逐字等价的语义（只读预判，不占用半开
-名额）；新增的「首事件前失败补切」由 ``CallPolicy.allow_agent_fallback_on_first_error``
-控制，默认关闭，关闭时行为与改造前完全一致。
+``choose()`` 只读预判，不占用半开名额；「首事件前失败补切」由
+``CallPolicy.allow_agent_fallback_on_first_error`` 控制，默认关闭。
 """
 from __future__ import annotations
 

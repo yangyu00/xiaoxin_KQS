@@ -1,10 +1,9 @@
 """能开业务：包月费查询薄适配 + GBase subsid 查询。
 
-HTTP / token / 重试已合流到 client.py 的共享 NengkaiClient；本文件保留
-get_subsid_by_tel 与 get_baoyuefei_data 的调用契约，供 NKClient 使用，
+本文件保留 get_subsid_by_tel 与 get_baoyuefei_data 的调用契约，供 NKClient 使用，
 不再内嵌任何地址或凭据。
 
-单位换算 / 字段汉化的唯一实现已收敛到同包 display.py，本模块不再重复维护一份。
+单位换算 / 字段汉化的唯一实现在同包 display.py。
 """
 from loguru import logger
 

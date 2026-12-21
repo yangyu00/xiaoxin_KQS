@@ -1,7 +1,7 @@
 """能开业务：余额查询薄适配（qryAccBalance）。
 
-HTTP / token / 重试已合流到 client.py 的 NengkaiClient；本文件只保留
-``get_balance_data(tel, client)`` 这一调用契约，客户端由 NKClient 显式注入。
+本文件只保留 ``get_balance_data(tel, client)`` 这一调用契约，客户端由 NKClient
+显式注入。
 """
 from __future__ import annotations
 

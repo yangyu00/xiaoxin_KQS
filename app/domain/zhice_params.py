@@ -1,7 +1,4 @@
 """智策接口入参归一化与图表策略：零第三方依赖的纯函数，便于单元测试。
-
-由 xiaoxin_KAS/app/domain/zhice_params.py 迁入，并合流其 ZhiceService 的
-余额趋势图转换逻辑（build_balance_chart），避免为图表再开一个服务层文件。
 """
 from __future__ import annotations
 

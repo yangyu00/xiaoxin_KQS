@@ -66,12 +66,12 @@ class CallPolicy:
 
     @property
     def sdk_max_retries(self) -> int:
-        """仅作用于 create_agent 的裸 ChatOpenAI；默认 0 保持既有行为。"""
+        """仅作用于 create_agent 的裸 ChatOpenAI；默认 0。"""
         return max(0, int(self.cfg.agent_max_retries))
 
     @property
     def allow_agent_fallback_on_first_error(self) -> bool:
-        """首事件前失败时是否允许切备用端点；默认关闭，保持既有行为。"""
+        """首事件前失败时是否允许切备用端点；默认关闭。"""
         return bool(self.cfg.agent_fallback_on_first_error)
 
     def backoff(self, attempt: int) -> float:

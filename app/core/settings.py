@@ -190,7 +190,7 @@ class Settings:
             cb_half_open_max=max(1, self._int("LLM_CB_HALF_OPEN_MAX", 1)),
             structured_prompt_hint=self._bool("LLM_STRUCTURED_PROMPT_HINT", True),
             # Agent 链路对齐开关：可选 env 注入，刻意不列入 .env / .env.example，
-            # 因此 77 键集合与 SELF_HOST 注入口径保持冻结。默认全关 = 改造前行为。
+            # 因此 77 键集合与 SELF_HOST 注入口径保持冻结。默认全关。
             agent_max_retries=max(0, self._int("AGENT_LLM_MAX_RETRIES", 0)),
             agent_fallback_on_first_error=self._bool(
                 "AGENT_FALLBACK_ON_FIRST_ERROR", False

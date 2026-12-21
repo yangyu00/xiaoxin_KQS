@@ -4,7 +4,7 @@ L2 允许「行为对齐」但不允许「形状变化」，因此本文件分�
 
 1. golden：提示词字节快照、emit 白名单、边表、适配器常量、状态/配置键集合、
    /ready 三类 stats 键集合、make_node 的 SSE 事件形状——任一改动即失败；
-2. 开关语义：CallPolicy 的两个 Agent 开关默认关闭（与改造前一致），开启后
+2. 开关语义：CallPolicy 的两个 Agent 开关默认关闭，开启后
    AgentDispatcher / agent_model() 的行为符合「不重复输出、不与 invoke_* 叠加」。
 """
 from __future__ import annotations
@@ -38,7 +38,7 @@ from app.workflow.tracking import NodeSpec, make_node
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# 改造前由 contract_snapshot.py 采集；提示词文本逐字节不变。
+# 提示词文本逐字节不变。
 PROMPT_GOLDEN = {
     "ans_system|False|False": "eb9636033a5f77a4",
     "ans_system|False|True": "9182b4aff2002c59",

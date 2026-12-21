@@ -141,7 +141,7 @@ def _as_list(value: Any) -> list[str]:
 
 
 def _pick_prodid(prodid_list: list[str], privid_list: list[str], text: str) -> str:
-    """与原 get_prodid 同口径：合并去重后取文本中最先出现的 ID。"""
+    """合并去重后取文本中最先出现的 ID。"""
     all_ids: list[str] = []
     seen: set[str] = set()
     for pid in [*prodid_list, *privid_list]:
@@ -157,7 +157,7 @@ def _pick_prodid(prodid_list: list[str], privid_list: list[str], text: str) -> s
 
 
 class PreprocessQueryService:
-    """一次结构化抽取 + 纯正则补充；兼容入口保留但不额外发起 LLM 调用。"""
+    """一次结构化抽取 + 纯正则补充；兼容入口不额外发起 LLM 调用。"""
 
     def __init__(self, llm_client):
         self.llm_client = llm_client
@@ -258,7 +258,7 @@ class PreprocessQueryService:
         additional_info: Optional[str],
         is_error_attachment: bool,
     ) -> Dict[str, Any]:
-        """兼容原签名；返回清洗 / 摘要 / 要素视图。"""
+        """返回清洗 / 摘要 / 要素视图。"""
         result = await self.extract_all(
             original_question, additional_info,
             skip_question_rewrite=is_error_attachment,
@@ -273,12 +273,12 @@ class PreprocessQueryService:
     async def get_prodid(
         self, original_question: str, additional_info: Optional[str]
     ) -> Dict[str, Any]:
-        """兼容原签名；prodid 已由结构化抽取给出。"""
+        """prodid 已由结构化抽取给出。"""
         result = await self.extract_all(original_question, additional_info)
         return {"prodid": result["extracted_info"]["prodid"]}
 
     async def is_error_attachment(self, additional_info: Optional[str]) -> Dict[str, Any]:
-        """兼容原签名；无附件时直接短路，不产生 LLM 调用。"""
+        """无附件时直接短路，不产生 LLM 调用。"""
         if not additional_info:
             return {"is_error": False, "error_message": ""}
         result = await self.extract_all("", additional_info)

@@ -65,7 +65,7 @@ class SkipConnectionService:
         if not raw_logs:
             return {}
 
-        # 4. 解析 JSON 数组
+
         log_entries = json.loads(raw_logs)
 
         update_dict = {}
@@ -103,7 +103,7 @@ class SkipConnectionService:
                 if key in self.PROTECTED_KEYS:
                     continue
 
-                # 更新状态字典
+
                 update_dict[key] = value
 
         return update_dict

@@ -1,8 +1,4 @@
 """Redis 异步客户端：由 ``AppContext`` 显式构造并注入各服务。
-
-不再提供模块级 ``redis_client`` 单例：配置在 import 期固化会让
-``create_app(cfg)`` 的自定义配置只对部分依赖生效，也让连接池脱离
-``AppContext.aclose()`` 的生命周期管理。
 """
 from __future__ import annotations
 

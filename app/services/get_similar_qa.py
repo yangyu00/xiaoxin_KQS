@@ -16,16 +16,16 @@ class GetSimilarQAService:
         writer = get_stream_writer()
         skip_reasons: List[str] = []
 
-        # 1. 将 retrieved_qa 转换为以 index 为键的字典，便于快速查找
+
         retrieved_qa_map = {item['index']: item for item in retrieved_qa}
 
         search_results = []
 
-        # 2. 遍历 candidate_qa，它决定了最终结果的顺序和内容
+
         for candidate in candidate_qa:
             candidate_index = candidate['candidate_index']
 
-            # 3. id 从 retrieved_qa 中按 candidate_index 查找对应的 access_key
+
             retrieved_item = retrieved_qa_map.get(candidate_index)
             if retrieved_item:
                 item_id = retrieved_item['access_key']
@@ -38,7 +38,7 @@ class GetSimilarQAService:
                 )
                 continue
 
-            # 4. 组装 SearchResultItem
+
             # text 和 content 始终来自 candidate_qa
             search_result_item = SearchResultItem(
                 id=item_id,
@@ -53,12 +53,12 @@ class GetSimilarQAService:
             )
             search_results.append(search_result_item)
 
-        # 5. 组装最终的事件
+
         processing_event = {
             "type": "get_similar_qa",
             "search_results": search_results
         }
 
-        # 6. 写入事件
+
         writer(processing_event)
         return skip_reasons

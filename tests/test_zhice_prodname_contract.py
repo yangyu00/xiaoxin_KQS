@@ -6,8 +6,6 @@
         └─ state.zc_query_parameter → get_zhice_info_impl 的兜底来源
             └─ _ZHICE_FIELDS / ZhiceQueryArgs / get_zhice_info 签名 / params
                 └─ build_zhice_payload.businessInfo (11 项，不含 time_tj)
-
-由 xiaoxin_KQS 的「agent 调用智策的参数里也要有 prodname」需求引入。
 """
 from __future__ import annotations
 

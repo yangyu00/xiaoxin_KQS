@@ -277,7 +277,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 ## 配置约定
 
 - 应用主体的环境变量只在 `app/core/settings.py` 读取，业务代码不调用 `os.getenv`；`tests/manual/llm_connectivity.py` 与 `sql_api_connectivity.py` 例外，直接调用 `os.getenv`。
-- `.idea/` 不随仓库交付（见 `.gitignore`）；`.env.example` 是换环境时的字段模板。
+- `.idea/` 随 tarball 存在（9 个文件），但由 `.gitignore` 排除版本控制；`.env.example` 是换环境时的字段模板。
 
 
 必填配置与缺失行为（`Settings.validate()` 逐项检查，缺一即在启动阶段抛
@@ -306,6 +306,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | 熔断 | `LLM_CB_FAILURE_THRESHOLD`(5)、`LLM_CB_RECOVERY_TIMEOUT`(30 秒)、`LLM_CB_HALF_OPEN_MAX`(1) | 统计整次逻辑调用的成败；打开后切备用端点或快速失败 |
 | 备用端点（可选） | `INT_LLM_FALLBACK_BASE_URL` / `_API_KEY` / `_MODEL_NAME`、`ANS_LLM_FALLBACK_BASE_URL` / `_API_KEY` / `_MODEL_NAME`、`EXEC_LLM_FALLBACK_BASE_URL` / `_API_KEY` / `_MODEL_NAME`（默认空串） | 三项齐全才启用熔断切换；配置不全只打 warning，不阻断启动 |
 | 结构化输出 | `LLM_STRUCTURED_PROMPT_HINT`(true) | 是否把 JSON Schema 作为输出约束注入 system prompt；关闭后本地校验仍生效 |
+| Agent 对齐开关（可选 env 注入） | `AGENT_LLM_MAX_RETRIES`(0)、`AGENT_FALLBACK_ON_FIRST_ERROR`(false) | 两项由 `Settings.LLM_CALL` 装配，不列入 `.env` / `.env.example` 的 77 键集合；缺失使用代码内默认值，不阻断启动 |
 | Redis | `REDIS_HOST`(localhost)、`REDIS_PORT`(6379)、`REDIS_DB`(0)、`REDIS_PASSWORD`(空串转 `None`)、`REDIS_MAX_CONNECTIONS`(10)、`REDIS_DEFAULT_EXPIRE`(1800) | 使用代码内默认值，不阻断启动 |
 | MinIO | `MINIO_HOST`(localhost；部署态写死实际 IP，不写 `${SELF_HOST}`)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false)；`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` 默认空串 | 密钥两项由 `validate()` 检查，缺失阻断启动；`MINIO_HOST` 的占位符 / 空值同样阻断启动；其余使用默认值 |
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera)；`GBASE_USER` / `GBASE_PASSWORD` 默认空串 | 用户 / 密码两项由 `validate()` 检查，缺失阻断启动；其余使用默认值 |
@@ -502,6 +503,8 @@ NodeSpec(
 
 GBase 池的 `connect()` 幂等且并发安全，`probe()` 必要时先惰性建连再借还连接执行 `SELECT 1`，供 `/ready` 探活；`FileTools.load_files` 的整批总超时为 `BATCH_TIMEOUT_SECONDS=600` 秒。关键词 / 规则 / 接口说明的 TTL 缓存为进程内生效，多实例部署时各实例独立；强制刷新可重启实例或调用各模块 `clear_cache()`。
 
+代码内常量口径（无对应环境变量，取值在源码中固定）：`app/core/defaults.py` 的 `MINIO_BUCKET="xagent"`；`app/data_acquisition/party_interfaces/gbase.py` 的 `POOL_RECYCLE_SECONDS=1800`、`POOL_MINSIZE=1`、`POOL_MAXSIZE=10`；`app/data_acquisition/vector_retrieval/retrieved_add.py` 的 `MAX_CONCURRENT_KEYWORD_LOOKUPS=8`；`app/infrastructure/file_tools.py` 的 `MAX_CONCURRENT_ATTACHMENTS=4`；`app/core/log_context.py` 的 `MAX_LOG_CONTEXT_CHARS=2000`。
+
 ### 内部改造边界与约定
 
 本仓库的**上下游契约面**由 `app/api/`、`app/domain/state.py`、`app/workflow/nodes.py` / `routing.py`、`app/agents/event_adapter.py`、`.env` / `.env.example`（77 键集合与 `SELF_HOST` 注入）、`Dockerfile` / `run.sh`、`pyproject.toml` 与两份锁文件承载；对 RAG / 智策 / 能开 / GBase / MinIO / doc2md 的请求体与解析口径同样冻结。纯内部改造只调整「状态怎么传、依赖怎么装、冗余怎么清」，不改变 HTTP 路径、SSE `type` 集合及字段形状、`[DONE]` / `X-Request-ID` / `current_node`、`.env` 77 键集合与镜像 / 启动脚本口径。唯一例外：清理未使用的直接依赖时同步重生成 `pyproject.toml` 与两份锁文件，但保持其余包精确版本零漂移。
@@ -512,9 +515,8 @@ GBase 池的 `connect()` 幂等且并发安全，`probe()` 必要时先惰性建
 - **调用策略唯一对象**：`Settings.LLM_CALL` 直接构造 `infrastructure/llm/config.py` 的 `LLMCallConfig`（含 `rate_limit_max_wait`），`AppContext._llm()` 以 `config=call_cfg` 注入，不再逐字段手工搬运；INT / ANS / EXEC 三个 `LLMService` 共用同一份策略实例。
 - **治理回调归位**：EXEC 组的 `GovernanceCallbackHandler` 在 `app/agents/governance.py`，与 agent 同域，core 不反向依赖 infrastructure。
 - **共享工具的位置**：`app/agents/_json.py` 的 `maybe_json` 是 `dispatch` 与 `middleware` 的唯一实现。放在 agents 包下而非 `tools` 包下，是为了避免 `tools/__init__` 重导出 → `get_knowledge` → `dispatch` 的运行时循环导入；新增共享模块时应沿用这一层位原则。
-- **常量与缓存口径**：固定知识 ID 集中在 `app/resources/spec_ids.py`（不新增环境变量键）；`api_code_extend` 与 `keywords_client` 一致，只缓存成功且非空的返回值。`.idea/` 不随仓库交付。
+- **常量与缓存口径**：固定知识 ID 集中在 `app/resources/spec_ids.py`（不新增环境变量键）；`api_code_extend` 与 `keywords_client` 一致，只缓存成功且非空的返回值。`.idea/` 随 tarball 存在，由 `.gitignore` 排除版本控制。
 
-已完成且**不改变任何对外输出**的内部清理：`aiohttp` 兼容路径与其生产依赖声明（关键词 / 知识 ID 查询统一复用共享 httpx 连接池；`pyproject.toml` 与两份锁文件按最小裁剪重生成，生产 73→66 包、开发 78→71 包，仅移除 `aiohttp` 及其 6 个传递包，其余包版本零漂移）、`select_candidates` / `rule_match` / `add_retrieved` 三个仅被 legacy 测试引用的薄包装及其断言、模块级 `DEFAULT_*` 双源（收敛到 `app/core/defaults.py`）、`LLMCallConfig` 无装配来源的死字段、节点名字面量（收敛到 `app/domain/names.py` 的 `NodeName`）、`time_info_handle` 出 `GraphState`（改由 `app/core/tasks.py` 的请求级槽传递）、装配根移到 `app/bootstrap.py`、`InfoQueryService` / `parameters.py` 归位 `app/services/`。`requests` 不再列为直接依赖：它本就是 `langsmith` / `tiktoken` / `requests-toolbelt` 的传递依赖，仍按原版本锁定在两份锁中；手动冒烟脚本可直接使用。
 
 以下项会踩到契约线，需单独评审后再动，当前保持原状：索引口径统一（涉及 `candidate_qa` 字段与 `/getSimilarQA` 结果）、SSE `logs` 三套形状统一、`multi_api` 双编排合并、`/ask` 端到端超时与背压、`/ready` 降级语义改为实时探测、治理状态外部化支持多副本、时间口径去 `datetime.now()`、拆镜像构建目标与 `.env` 键集合变更。`node_durations` 无上限与 `GovernanceCallbackHandler.prune()` 被现有测试断言为既有约定，均保留；两个「包级循环依赖」经复核是 `__init__` 重导出造成的分析口径伪环，非运行时循环依赖。
 

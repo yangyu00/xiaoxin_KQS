@@ -2,7 +2,7 @@
 # 小信知识问答系统 · v2（LLM 全量基础能力版）· 源码重建用 Dockerfile
 # 基础镜像取 3.12：pyproject.toml 的 requires-python = ">=3.11" 无上界，3.12 满足；
 # 且与主交付归档 L1 的 Python 3.12.12 运行时、L2 的 python3.12/site-packages 同大版本，
-# 避免源码重建态（3.11）与离线归档态（3.12）两套解释器口径分裂。
+# 与离线归档态（3.12）同大版本，避免两套解释器口径分裂。
 # requirements.lock.txt 由 ./scripts/relock.sh 按 --python-version 3.12 解析，
 # 与本镜像解释器口径一致。
 #

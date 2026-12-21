@@ -51,6 +51,6 @@ class LLMCallConfig:
     # 由 Settings.LLM_CALL 统一装配，支持部署期用 -e / export 注入
     # AGENT_LLM_MAX_RETRIES 与 AGENT_FALLBACK_ON_FIRST_ERROR；这两项刻意不列入
     # .env / .env.example，77 键集合与 SELF_HOST 注入口径保持冻结。
-    # 默认全关 = 改造前行为，开启方式与影响见 tests/test_l2_contract_golden.py。
+    # 默认全关；开启方式与影响见 tests/test_l2_contract_golden.py。
     agent_max_retries: int = 0
     agent_fallback_on_first_error: bool = False

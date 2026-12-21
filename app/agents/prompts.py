@@ -1,4 +1,4 @@
-# ruff: noqa: E501  # 提示词文本为长行原文，按 KAS 口径保留
+# ruff: noqa: E501  # 提示词文本为长行原文
 """Executor Agent 的提示词模板。
 
 知识返回的 action: call_tool 已由 app.agents.dispatch 确定性执行，

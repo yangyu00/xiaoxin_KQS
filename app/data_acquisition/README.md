@@ -11,7 +11,7 @@
 | 出口 | `retrieved_qa` / `candidate_qa` / `getSimilarQA` 事件 | `matched_qa[].ref_info`、`zc_query_parameter`、`nk_query_parameter` |
 | 模块级说明 | [vector_retrieval/README.md](vector_retrieval/README.md) | [party_interfaces/README.md](party_interfaces/README.md) |
 
-两类取数都不含 LLM 生成、附件处理、工作流编排代码；`app/services/` 中保留的是消费这些数据的业务算法，`app/workflow/` 负责编排。
+两类取数都不含 LLM 生成、附件处理、工作流编排代码；业务编排 `app/services/info_query.py` 与参数组装 `app/services/parameters.py` 位于 `app/services/`，`app/workflow/` 负责编排。
 
 ## 目录
 
@@ -27,8 +27,6 @@ app/data_acquisition/
 │   └── models.py                   # 检索中间件的数据契约（Pydantic）
 └── party_interfaces/               # 第二部分：甲方查询接口
     ├── README.md                   # zc 参数与提取方式、nk 各业务入参、GBase
-    ├── info_query.py               # 编排：并发分派 zc / nk / 多接口，回填 ref_info
-    ├── parameters.py               # 参数提取与组装：号码、时间、账期、zc/nk 参数字典
     ├── zc.py                       # 智策中枢客户端（全量下发 + Redis 缓存 + 结果重整）
     ├── nk.py                       # 能开接口按业务分派
     ├── gbase.py                    # GBase 连接池
@@ -66,3 +64,5 @@ python -m compileall -q app tests
 pytest -q
 ruff check . --select F
 ```
+
+判定标准：`pytest -q` 全部通过，`ruff check` 输出 `All checks passed!`，`compileall` 静默且退出码为 0；这些检查不依赖外部服务。
