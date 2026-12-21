@@ -37,7 +37,7 @@ ASK_TIMEOUT_SECONDS = 600.0
 MAX_CONCURRENT_REQUESTS = 32
 # LangGraph 单轮步数上限（14 节点 + 少量重复执行留余量），避免异常路由绕圈。
 WORKFLOW_RECURSION_LIMIT = 40
-# Executor Agent 子图的递归上限：显式注入，不再依赖框架默认值；
+# Executor Agent 子图的递归上限：显式注入；
 # 与外层同值同源，但独立常量便于按子图工具循环轮数单独调整。
 AGENT_RECURSION_LIMIT = 40
 # /getSimilarQA 非流式接口的端到端上限（秒）：到点返回已收集结果，不抛异常。

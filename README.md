@@ -30,7 +30,6 @@ xiaoxin_KQS/
 ├── tests/                 # 纯逻辑单测（无需外部服务）
 │   └── manual/            # 需外部服务的手动连通性脚本，不进 pytest 收集
 ├── scripts/               # check_lock.py / relock.sh
-├── .github/workflows/ci.yml # 锁一致性校验 + 纯逻辑单测
 ├── pyproject.toml
 ├── requirements.lock.txt / requirements-dev.lock.txt
 ├── Dockerfile             # 运行时 + 依赖载体（源码由 -v 挂载）
@@ -64,7 +63,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 23333
 python scripts/check_lock.py # 离线校验声明与锁一致
 ```
 
-`check_lock.py` 由 `.github/workflows/ci.yml` 与 `./run.sh build` 的构建前置步骤调用；`relock.sh` 末尾也自动跑一次。
+`check_lock.py` 由 `./run.sh build` 的构建前置步骤调用；`relock.sh` 末尾也自动跑一次。
 
 ### 启动前置与顺序
 
@@ -89,7 +88,7 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 
 本机上游地址（Redis / RAG / xxa / doc2md 所在宿主机）由 `.env` 中 8 处 `${SELF_HOST}` 引用，由 `run.sh` 注入部署机 IP；容器内 `localhost` 指向容器自身，不能写 `127.0.0.1`。`MINIO_HOST` 是外部固定上游，写死实际 IP、不参与插值，`validate()` 会拒绝其 `${SELF_HOST}` 占位与空值。其余外部上游（大模型、GBase、ZC 规则）不随部署机变化。
 
-优先级：**显式 `SELF_HOST=<IP>`（`-e` / `export`）> `.env` 填值 > `run.sh` 自动探测**（`ip -4 route get 1.1.1.1` 的 src > `hostname -I`）。`Settings.validate()` 在启动期检查残留 `${`、空值或 `http://:port/...`，不会带病运行到请求期。
+优先级：**显式 `SELF_HOST=<IP>`（`-e` / `export`）> `.env` 填值 > `run.sh` 自动探测**（`ip -4 route get 1.1.1.1` 的 src > `hostname -I`）。`Settings.validate()` 在启动期检查残留 `${`、空值或 `http://:port/...`，不会带病运行到请求期。自动探测全部失败时 `./run.sh` 报错退出并提示 `SELF_HOST=<IP> ./run.sh`（`run.sh` 的 `start_container`）。
 
 | 场景 | 操作 |
 | --- | --- |
@@ -116,9 +115,11 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 
 `logs` 另有两类形状：`emit_processing(writer, "logs", ...)`（`candidate_select` / `get_similar_qa` 的过程日志）发 `type / current_node / node_state / output / request_id`；`logs_content_event`（`app/agents/event_adapter.py` 把 agent 分支 `tool_monitor` / `redirection` 转成 logs 事件）发 `type / current_node / content / request_id`。
 
+`get_similar_qa` 事件由 `app/core/stream_events.py` 的 `get_similar_qa_event` 构造，形状为 `type / search_results`；`/getSimilarQA` 从 custom stream 取该事件的 `search_results` 作为 `results`（`app/api/routes.py` 的 `_collect`）。
+
 `/getSimilarQA` 请求体 `SearchRequest`（`query` 必填、`region_num` 可选），响应 `SearchResponseData`：`query / results / total / search_time_ms`。`/ready` 返回 `checks`、`startup.degraded`、`llm_rate_limit`、`agent_governance`、`llm_cache` 三类 stats；编排系统应把它配成 readinessProbe，否则上游不可达的实例仍会接流量。
 
-`/ready` 就绪返回 200 与 `{"status": "ready", ...}`，未就绪返回 503 与 `{"status": "degraded", ...}`；`status` 与 `service` 字段同在上述 JSON 中（`app/api/routes.py`）。
+`/ready` 就绪返回 200 与 `{"status": "ready", ...}`，未就绪返回 503 与 `{"status": "degraded", ...}`；`AppContext` 未初始化时返回 503 与 `{"status": "not_ready", ..., "reason": "AppContext 尚未初始化"}`；`status` 与 `service` 字段同在上述 JSON 中（`app/api/routes.py`）。
 
 ## 配置约定
 
@@ -147,7 +148,7 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 
 | 键组 | 默认值 |
 | --- | --- |
-| 服务运行 | `API_HOST`(0.0.0.0)、`API_PORT`(23333)、`WARMUP_ON_STARTUP`(true)、`RUN_MODE`(PROD；DEV/TEST/PROD，非 PROD 发 `RuntimeWarning`) |
+| 服务运行 | `API_HOST`(0.0.0.0)、`API_PORT`(23333)、`WARMUP_ON_STARTUP`(true)、`RUN_MODE`(PROD；DEV/TEST/PROD，非 PROD 发 `RuntimeWarning`，枚举外的值回落 TEST) |
 | 传输层 | `LLM_TIMEOUT`(60)、`LLM_STREAM_READ_TIMEOUT`(60)、`LLM_MAX_RETRIES`(2)、`LLM_RETRY_BACKOFF_BASE`(0.5)、`LLM_RETRY_BACKOFF_MAX`(8)、`LLM_RETRY_JITTER`(0.25)、`LLM_MAX_TOKENS`(0 = 不下发) |
 | 全局配额 | `LLM_RPM`(0 = 不限)、`LLM_TPM`(0 = 不限)、`LLM_RATE_LIMIT_MAX_WAIT`(60 秒)；进程级双令牌桶，主 / 备端点共用，按真实 usage 结算 |
 | 响应缓存 | `LLM_CACHE_ENABLED`(true)、`LLM_CACHE_TTL`(300 秒)、`LLM_CACHE_MAX_ENTRIES`(512)；并发相同 prompt 由 singleflight 合并，流式不缓存 |
@@ -193,8 +194,8 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 
 ### 缓存、子图与治理票据
 
-- 进程内 TTL+LRU 缓存统一由 `app/infrastructure/ttl_cache.py` 提供，`get_or_fetch` 按 key 合并并发取数（与 `llm/cache.py` 口径一致）。`api_code_extend` 不再用一把模块级锁把不同 optionKey 的首次取数串行化，`keywords_client` 改为按 key 分锁。**关键词召回链路刻意不启用 singleflight**：失败 / 空结果原因需由每个调用方各自 `_note` 到 `reasons`，合并并发会改变 `candidate_select` 过程日志条数。
-- `ExecutorAgentRunner` 只编译一张 agent 图（`_agent`），并显式注入 `AGENT_RECURSION_LIMIT`，不再依赖框架默认 25 步；主备切换经 `ModelRequest.override` 在单次模型调用内完成。ANS 两条链路的备用端点共用独立 `CircuitBreaker`。
+- 进程内 TTL+LRU 缓存统一由 `app/infrastructure/ttl_cache.py` 提供，`get_or_fetch` 按 key 合并并发取数（与 `llm/cache.py` 口径一致）。**关键词召回链路刻意不启用 singleflight**：失败 / 空结果原因需由每个调用方各自 `_note` 到 `reasons`，合并并发会改变 `candidate_select` 过程日志条数。
+- `ExecutorAgentRunner` 只编译一张 agent 图（`_agent`），并显式注入 `AGENT_RECURSION_LIMIT`；主备切换经 `ModelRequest.override` 在单次模型调用内完成。ANS 两条链路的备用端点共用独立 `CircuitBreaker`。
 - `CallGovernor.begin` 在生产三条链路都传入 `key`，`/ready` 的 `agent_governance` stats 反映真实在途调用；`_invoke_raw` 把结算放进 try 块，取消 / 异常均成对释放名额与额度。**TTL 自动结算刻意不启用**：超过 `ENTRY_TTL_SECONDS` 的长流式调用仍可能正常收尾，自动按失败结算会误记熔断失败并让真实 usage 无法结算；`stale_keys` / `settle_stale` 保留为显式运维入口。
 
 ### 已知约束（长期运行需关注）
@@ -211,6 +212,6 @@ python scripts/check_lock.py   # 锁文件一致性
 python -m pytest -q            # 29 个纯逻辑单测文件 / 267 个用例，不连外部服务
 ```
 
-CI 跑同样的两步；`./run.sh build` 的构建前置跑第一步。
+`./run.sh build` 的构建前置跑第一步。
 
 `tests/manual/` 由 `pyproject.toml` 的 `norecursedirs` 排除，不会被误收集去连真实服务；其中 `llm_connectivity.py` 与 `sql_api_connectivity.py` 直接调用 `os.getenv`，按 `tests/.env` 而非仓库根 `.env` 读取。

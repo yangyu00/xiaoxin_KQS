@@ -19,7 +19,7 @@ CACHE_TTL_SECONDS = 300.0
 CACHE_MAX_ENTRIES = 256
 
 # 与 keywords_client / rule_match 共用同一份 TTL+LRU 口径；同 key 的并发取数由
-# TTLCache.get_or_fetch 合并，不再用一把全局锁把不同 optionKey 的首次取数串行化。
+# TTLCache.get_or_fetch 合并。
 _cache = TTLCache(ttl=CACHE_TTL_SECONDS, max_entries=CACHE_MAX_ENTRIES)
 
 

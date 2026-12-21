@@ -43,7 +43,7 @@ docker run -dit --name xiaoxin_kqs \
   xiaoxin-kqs:v2
 ```
 
-固定策略：非 root 运行、`seccomp=unconfined`、整目录挂 `/app`、日志落 `/app/logs`（挂载卷内，删容器不丢）、`--restart unless-stopped`。
+固定策略：容器内进程身份与执行 `./run.sh` 的用户一致（`--user "$(id -u):$(id -g)"`）、`seccomp=unconfined`、整目录挂 `/app`、日志落 `/app/logs`（挂载卷内，删容器不丢）、`--restart unless-stopped`。
 
 ## 自检
 
@@ -60,4 +60,4 @@ docker run -dit --name xiaoxin_kqs \
 - **改端口**：`PORT=23444 ./run.sh`（只改宿主映射，容器内固定监听 23333）
 - **其它**：`NO_HEALTH=1 ./run.sh` 跳过健康等待；`CONTAINER=my_kqs ./run.sh` 指定容器名
 
-完整口径与校验结论见 `部署交付说明.md`；全部模式与可覆盖变量见 `./run.sh help`。
+完整口径见 `README.md`；全部模式与可覆盖变量见 `./run.sh help`。

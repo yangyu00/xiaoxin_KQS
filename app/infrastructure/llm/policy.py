@@ -61,7 +61,7 @@ class CallPolicy:
 
     @property
     def sdk_max_retries(self) -> int:
-        """兼容旧契约保留的只读口径，不再下发给 ChatOpenAI。
+        """只读口径；不向 ChatOpenAI 下发。
 
         Agent 侧重试次数由装配层 ``replace(cfg, max_retries=agent_max_retries)``
         构造的 ``CallPolicy.run`` 执行；默认配置为 0。

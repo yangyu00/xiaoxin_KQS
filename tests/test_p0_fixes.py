@@ -127,7 +127,7 @@ def test_multi_api_no_longer_selects_fallback_graph_or_consumes_slot():
     with patch.object(handlers, "get_stream_writer", return_value=lambda e: None):
         asyncio.run(handlers.multi_api({}, _Ctx()))
 
-    assert seen == [False]  # 节点层不再选图，单一编译图照常执行
+    assert seen == [False]  # 单一编译图照常执行
     assert breaker._half_open_inflight == 0  # 节点层不占用半开名额
     assert breaker.state == CircuitState.OPEN
 

@@ -1,8 +1,7 @@
 """Executor Agent 运行器：编译单张 agent 图并流式执行。
 
 治理（熔断 / 配额 / 重试 / 备用端点）由 ``GovernanceMiddleware`` 在
-``awrap_model_call`` 内完成，因此不再需要主备两张编译图、节点层分发器与
-callback 重放；主备切换在单次模型调用内经 ``ModelRequest.override`` 完成。
+``awrap_model_call`` 内完成；主备切换在单次模型调用内经 ``ModelRequest.override`` 完成。
 """
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
 """MinIO 工具：基于官方同步 SDK 的对象存储访问，由 AppContext 显式注入。
 
 SDK 本身是同步的，下载动作通过 ``anyio.to_thread`` 放到线程池，避免阻塞
-事件循环；客户端在应用生命周期内复用一份，不再每个附件 new 一次。
+事件循环；客户端在应用生命周期内复用一份。
 """
 from __future__ import annotations
 
