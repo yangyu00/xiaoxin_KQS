@@ -5,20 +5,22 @@ L2 允许「行为对齐」但不允许「形状变化」，因此本文件分�
 1. golden：提示词字节快照、emit 白名单、边表、适配器常量、状态/配置键集合、
    /ready 三类 stats 键集合、make_node 的 SSE 事件形状——任一改动即失败；
 2. 开关语义：CallPolicy 的两个 Agent 开关默认关闭，开启后
-   AgentDispatcher / agent_model() 的行为符合「不重复输出、不与 invoke_* 叠加」。
+   GovernanceMiddleware 的行为符合「不重复输出、不与 invoke_* 叠加」。
 """
 from __future__ import annotations
 
 import asyncio
 import hashlib
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-from app.agents.dispatcher import AgentDispatcher
 from app.agents.event_adapter import CURRENT_NODE, REDIRECTION_KEYWORDS
 from app.agents.governance import GovernanceCallbackHandler
+from app.agents.middleware_governance import GovernanceMiddleware
 from app.agents.prompts import build_system_prompt, build_user_prompt
 from app.api import routes
 from app.core.stream_events import processing_event
@@ -32,6 +34,7 @@ from app.infrastructure.llm import (
     ResponseCache,
 )
 from app.infrastructure.llm.client import LLMService
+from app.infrastructure.llm.governance import CallGovernor
 from app.services.answer_generation import AnswerGenerationService
 from app.workflow import nodes, routing
 from app.workflow.tracking import NodeSpec, make_node
@@ -264,12 +267,17 @@ def test_context_shares_one_policy_object_between_links():
     assert ctx.exec_llm.limiter is ctx.answer_llm.limiter
     assert ctx.exec_llm.cache is ctx.answer_llm.cache
     assert ctx.governance.breaker is ctx.answer_llm.breaker
-    assert ctx.agent_dispatcher._policy.cfg is ctx.exec_llm._cfg
+    # 两条链路共用同一个治理内核与同一份调用策略对象，不再各持一套状态机
+    assert ctx.exec_agent.governor is ctx.governance
+    assert ctx.exec_agent.governance_middleware.governor is ctx.governance
+    # Agent 侧策略是同一份 LLMCallConfig 的副本，仅覆盖传输层重试次数
+    agent_cfg = ctx.exec_agent.policy.cfg
+    assert agent_cfg.timeout == ctx.exec_llm._cfg.timeout
+    assert agent_cfg.cb_failure_threshold == ctx.exec_llm._cfg.cb_failure_threshold
+    assert agent_cfg.max_retries == ctx.settings.LLM_CALL.agent_max_retries
     assert ctx.exec_llm._policy.cfg is ctx.exec_llm._cfg
-    assert (
-        ctx.exec_llm._policy.sdk_max_retries
-        == ctx.agent_dispatcher._policy.sdk_max_retries == 0
-    )
+    assert ctx.exec_agent.policy.cfg.max_retries == 0  # 默认不叠加 SDK 重试
+    assert ctx.exec_llm.governor.breaker is ctx.governance.breaker
 
 
 def test_call_policy_defaults_keep_old_behavior():
@@ -285,12 +293,13 @@ def test_call_policy_defaults_keep_old_behavior():
 def test_call_policy_aligns_agent_retries_when_enabled():
     cfg = LLMCallConfig(agent_max_retries=2, timeout=17.0)
     svc = _service(cfg)
-    model = svc.agent_model()
-    assert model is not svc.llm
-    assert model.max_retries == 2
-    assert svc.llm.max_retries == 0  # invoke_* 链路不与 SDK 重试叠加
-    assert model.model_name == svc.llm.model_name
-    assert model.model_kwargs == svc.llm.model_kwargs  # 同一份构造口径
+    # 重试统一由 CallPolicy 执行，模型层不再下发 SDK 重试，避免两者叠加
+    assert svc.agent_model() is svc.llm
+    assert svc.llm.max_retries == 0
+    agent_cfg = replace(cfg, max_retries=cfg.agent_max_retries)
+    policy = CallPolicy(agent_cfg)
+    assert policy.cfg.max_retries == 2
+    assert policy.cfg.timeout == cfg.timeout  # 其余策略口径不变
 
 
 def test_call_policy_run_retries_then_succeeds():
@@ -332,80 +341,100 @@ def test_call_policy_run_does_not_retry_unclassified():
     assert len(failures) == 1
 
 
-class _ExecLLM:
-    _model = "exec-model"
-    fallback = None
+class _Request:
+    """最小 ModelRequest 替身：override 返回带 model 的新请求。"""
 
-    def __init__(self, breaker):
-        self.breaker = breaker
+    def __init__(self, *, state=None, messages=None):
+        self.system_message = None
+        self.messages = messages if messages is not None else [
+            SimpleNamespace(content="用户问题")
+        ]
+        self.state = state or {}
+        self.model = None
 
-
-class _Runner:
-    has_fallback = True
-
-    def __init__(self, *, fail_first=False, fail_after_chunk=False, chunks=()):
-        self.seen: list[bool] = []
-        self.fail_first = fail_first
-        self.fail_after_chunk = fail_after_chunk
-        self.chunks = chunks
-
-    async def astream(self, agent_input, *, use_fallback=False):
-        self.seen.append(use_fallback)
-        if not use_fallback and self.fail_first:
-            raise ConnectionError("boom")
-        for chunk in self.chunks:
-            yield chunk
-        if not use_fallback and self.fail_after_chunk:
-            raise ConnectionError("boom")
+    def override(self, **overrides):
+        copied = _Request(state=self.state, messages=self.messages)
+        copied.model = overrides.get("model")
+        return copied
 
 
-def _collect(dispatcher, agent_input=None):
-    async def go():
-        return [(m, c) async for m, c in dispatcher.astream(agent_input or {})]
-    return asyncio.run(go())
+def _governor(breaker=None, cfg=None, label="ANS_LLM") -> CallGovernor:
+    return CallGovernor(
+        limiter=LLMRateLimiter(), breaker=breaker or CircuitBreaker(),
+        cfg=cfg or LLMCallConfig(), label=label,
+    )
 
 
-def test_dispatcher_choose_is_read_only_and_equivalent_to_old_expression():
-    breaker = CircuitBreaker(failure_threshold=1, recovery_timeout=60.0)
-    runner = _Runner()
-    dispatcher = AgentDispatcher(exec_llm=_ExecLLM(breaker), runner=runner)
-    assert dispatcher.choose() is False
+def _middleware(*, cfg=None, breaker=None, fallback=True):
+    cfg = cfg or LLMCallConfig(max_retries=0)
+    main = _governor(breaker, cfg)
+    fb = _governor(cfg=cfg, label="ANS_LLM_FALLBACK") if fallback else None
+    model = SimpleNamespace(model_name="fb-model") if fallback else None
+    middleware = GovernanceMiddleware(
+        governor=main,
+        policy=CallPolicy(replace(cfg, max_retries=cfg.agent_max_retries)),
+        fallback_governor=fb, fallback_model=model,
+    )
+    return middleware, main, fb
+
+
+def test_middleware_switches_on_open_circuit_without_consuming_slot():
+    breaker = CircuitBreaker(failure_threshold=1, recovery_timeout=60.0, half_open_max=1)
     breaker.record_failure()
-    assert breaker.state == CircuitState.OPEN
-    assert dispatcher.choose() is True
-    assert breaker._half_open_inflight == 0  # 只读预判不占半开名额
-    assert dispatcher.choose() == (not breaker.allows_probe() and runner.has_fallback)
+    middleware, _gov, fb = _middleware(breaker=breaker)
+    seen = []
+
+    async def handler(request):
+        seen.append(getattr(request, "model", None))
+        return SimpleNamespace(result=[])
+
+    asyncio.run(middleware.awrap_model_call(_Request(), handler))
+    assert seen == [middleware.fallback_model]  # 主端点未被调用
+    assert breaker._half_open_inflight == 0  # 不再自锁
+    assert breaker.state is CircuitState.OPEN
+    assert fb.breaker.state is CircuitState.CLOSED  # 备用成败只记在独立 breaker
 
 
-def test_dispatcher_switch_off_keeps_first_error_behavior():
-    breaker = CircuitBreaker(failure_threshold=1, recovery_timeout=60.0)
-    runner = _Runner(fail_first=True)
-    dispatcher = AgentDispatcher(
-        exec_llm=_ExecLLM(breaker), runner=runner, policy=CallPolicy(LLMCallConfig())
-    )
+def test_middleware_switch_off_keeps_first_error_behavior():
+    middleware, _gov, _fb = _middleware(cfg=LLMCallConfig(max_retries=0))
+    seen = []
+
+    async def handler(request):
+        seen.append(getattr(request, "model", None))
+        raise ConnectionError("boom")
+
     with pytest.raises(ConnectionError):
-        _collect(dispatcher)
-    assert runner.seen == [False]
+        asyncio.run(middleware.awrap_model_call(_Request(), handler))
+    assert seen == [None]
 
 
-def test_dispatcher_switch_on_falls_back_only_before_first_event():
-    breaker = CircuitBreaker(failure_threshold=1, recovery_timeout=60.0)
-    runner = _Runner(fail_first=True, chunks=(("custom", {"type": "logs"}),))
-    cfg = LLMCallConfig(agent_fallback_on_first_error=True)
-    dispatcher = AgentDispatcher(
-        exec_llm=_ExecLLM(breaker), runner=runner, policy=CallPolicy(cfg)
-    )
-    assert _collect(dispatcher) == [("custom", {"type": "logs"})]
-    assert runner.seen == [False, True]  # 只补切一次，事件不重复
+def test_middleware_switch_on_falls_back_only_before_first_event():
+    cfg = LLMCallConfig(max_retries=0, agent_fallback_on_first_error=True)
+    middleware, _gov, _fb = _middleware(cfg=cfg)
+    seen = []
+
+    async def handler(request):
+        seen.append(getattr(request, "model", None))
+        if len(seen) == 1:
+            raise ConnectionError("boom")
+        return SimpleNamespace(result=[])
+
+    assert asyncio.run(middleware.awrap_model_call(_Request(), handler)) is not None
+    assert seen == [None, middleware.fallback_model]  # 只补切一次
 
 
-def test_dispatcher_never_switches_after_output_started():
-    breaker = CircuitBreaker(failure_threshold=1, recovery_timeout=60.0)
-    runner = _Runner(fail_after_chunk=True, chunks=(("messages", ("tok", {})),))
-    cfg = LLMCallConfig(agent_fallback_on_first_error=True)
-    dispatcher = AgentDispatcher(
-        exec_llm=_ExecLLM(breaker), runner=runner, policy=CallPolicy(cfg)
-    )
+def test_middleware_never_switches_after_output_started():
+    from langchain_core.messages import AIMessage
+
+    cfg = LLMCallConfig(max_retries=0, agent_fallback_on_first_error=True)
+    middleware, _gov, _fb = _middleware(cfg=cfg)
+    seen = []
+    request = _Request(state={"messages": [AIMessage(content="已输出")]})
+
+    async def handler(req):
+        seen.append(getattr(req, "model", None))
+        raise ConnectionError("boom")
+
     with pytest.raises(ConnectionError):
-        _collect(dispatcher)
-    assert runner.seen == [False]  # 避免备用链路重复推送 answer_chunk
+        asyncio.run(middleware.awrap_model_call(request, handler))
+    assert seen == [None]  # 避免备用链路重复推送 answer_chunk

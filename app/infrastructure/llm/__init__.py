@@ -2,10 +2,10 @@
 
 业务层只通过 ``LLMService`` 的公共方法访问模型。
 """
+from app.core.llm_call_config import LLMCallConfig
 from app.infrastructure.llm.cache import ResponseCache
 from app.infrastructure.llm.circuit_breaker import CircuitBreaker, CircuitState
 from app.infrastructure.llm.client import LLMService
-from app.core.llm_call_config import LLMCallConfig
 from app.infrastructure.llm.errors import (
     CircuitOpenError,
     LLMContentError,
@@ -13,6 +13,7 @@ from app.infrastructure.llm.errors import (
     LLMValidationError,
     is_retryable,
 )
+from app.infrastructure.llm.governance import CallGovernor
 from app.infrastructure.llm.policy import CallPolicy, build_chat_kwargs
 from app.infrastructure.llm.ratelimit import LLMRateLimiter
 from app.infrastructure.llm.structured import schema_hint, validate_parsed
@@ -33,4 +34,5 @@ __all__ = [
     "validate_parsed",
     "CallPolicy",
     "build_chat_kwargs",
+    "CallGovernor",
 ]

@@ -63,6 +63,14 @@ class CircuitBreaker:
             raise CircuitOpenError("LLM 端点半开试探名额已用完")
         self._half_open_inflight += 1
 
+    def force_open(self) -> None:
+        """已判定端点不可用（如连续脏输出）时显式打开熔断。
+
+        与 ``record_failure`` 的区别：不依赖调用计数，因为模型传输本身成功时
+        ``record_success`` 会清零 ``_failures``，累计不起来连续的内容级失败。
+        """
+        self._open()
+
     def record_success(self) -> None:
         self._state = CircuitState.CLOSED
         self._failures = 0

@@ -66,12 +66,12 @@ class TestGovernanceHandler(unittest.TestCase):
         handler, limiter, breaker = self._handler()
         rid = uuid4()
         asyncio.run(handler.on_llm_start({}, ["x" * 40], run_id=rid))
-        precharged = handler._precharged[rid]
+        precharged = handler.governor._tickets[rid].precharged
         self.assertGreater(precharged, 0)
         asyncio.run(handler.on_llm_end(
             _Response(llm_output={"token_usage": {"total_tokens": 7}}), run_id=rid
         ))
-        self.assertEqual(handler._precharged, {})
+        self.assertEqual(handler.stats()["precharged"], 0)
         self.assertEqual(breaker.state, CircuitState.CLOSED)
         # 预扣 > 实际用量，桶按差额回补（不超过容量）
         self.assertAlmostEqual(limiter.stats()["tokens_available"], 100 - 7, delta=0.5)
@@ -81,7 +81,7 @@ class TestGovernanceHandler(unittest.TestCase):
         rid = uuid4()
         asyncio.run(handler.on_llm_start({}, ["x" * 40], run_id=rid))
         asyncio.run(handler.on_llm_error(RuntimeError("boom"), run_id=rid))
-        self.assertEqual(handler._precharged, {})
+        self.assertEqual(handler.stats(), {"precharged": 0, "started": 0, "prompts": 0})
         self.assertEqual(breaker._failures, 1)
         self.assertAlmostEqual(limiter.stats()["tokens_available"], 100, delta=0.5)
 

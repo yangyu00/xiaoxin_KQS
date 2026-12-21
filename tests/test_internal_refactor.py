@@ -14,9 +14,9 @@ from app.agents._json import maybe_json
 from app.agents.dispatch import _maybe_json as dispatch_maybe_json
 from app.agents.middleware import _maybe_json as middleware_maybe_json
 from app.bootstrap import AppContext
+from app.core.llm_call_config import LLMCallConfig
 from app.core.settings import Settings
 from app.data_acquisition.vector_retrieval.retrieved_add import RetrievedAddService
-from app.core.llm_call_config import LLMCallConfig
 from app.resources.spec_ids import SPEC_IDS
 from app.services.rule_match import SPEC_IDS as RULE_SPEC_IDS
 

@@ -8,14 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import httpx
 from loguru import logger
 
-from app.agents.dispatcher import AgentDispatcher
 from app.agents.gateway import AgentGateway
-from app.agents.governance import GovernanceCallbackHandler
 from app.agents.runner import ExecutorAgentRunner
 from app.core.settings import Settings
 from app.data_acquisition.party_interfaces.gbase import GBasePool
@@ -31,6 +29,7 @@ from app.infrastructure.llm import (
     LLMService,
     ResponseCache,
 )
+from app.infrastructure.llm.governance import CallGovernor
 from app.infrastructure.minio_client import MinioTools
 from app.infrastructure.redis_client import RedisClient
 from app.services.answer_generation import AnswerGenerationService
@@ -53,7 +52,6 @@ def _llm(
     *,
     limiter: LLMRateLimiter,
     cache: ResponseCache,
-    callbacks=None,
     breaker=None,
 ) -> LLMService:
     return LLMService(
@@ -64,7 +62,6 @@ def _llm(
         config=call_cfg,
         limiter=limiter,
         cache=cache,
-        callbacks=callbacks,
         breaker=breaker,
     )
 
@@ -98,7 +95,6 @@ class AppContext:
     answer_generation: AnswerGenerationService = field(init=False)
     attachment_judge: AttachmentJudgeService = field(init=False)
     exec_agent: ExecutorAgentRunner = field(init=False)
-    agent_dispatcher: AgentDispatcher = field(init=False)
     agent_gateway: AgentGateway = field(init=False)
 
     redis: RedisClient = field(init=False)
@@ -106,7 +102,7 @@ class AppContext:
     nengkai: NengkaiClient = field(init=False)
     gbase: GBasePool = field(init=False)
     http: httpx.AsyncClient = field(init=False)
-    governance: GovernanceCallbackHandler = field(init=False)
+    governance: CallGovernor = field(init=False)
 
     def __post_init__(self) -> None:
         call_cfg = self.settings.LLM_CALL
@@ -126,47 +122,46 @@ class AppContext:
         # ANS_LLM 同时服务「普通答案生成」与「多接口 Executor Agent」两条链路：
         # 同一个模型端点 + 同一份 LLM_CALL 策略 + 同一份额度 / 缓存 / 熔断，
         # 但处理逻辑不合并——前者走 invoke_stream，后者走 create_agent。
-        # 两条链路共用一个显式 breaker，避免同一端点出现分裂的熔断状态。
+        # 两条链路共用一个显式 breaker 与一个 CallGovernor，避免同一端点出现
+        # 分裂的熔断状态或两套记账口径。
         ans_group = self.settings.ANS_LLM
         answer_breaker = CircuitBreaker(
             failure_threshold=call_cfg.cb_failure_threshold,
             recovery_timeout=call_cfg.cb_recovery_timeout,
             half_open_max=call_cfg.cb_half_open_max,
         )
+        # Agent 链路的传输层重试次数由 AGENT_LLM_MAX_RETRIES 单独指定；
+        # 默认 0 与旧版「SDK 不重试」行为一致，开启后由同一份 CallPolicy 执行。
+        agent_cfg = replace(call_cfg, max_retries=call_cfg.agent_max_retries)
+        answer_governor = CallGovernor(
+            limiter=self.llm_limiter, breaker=answer_breaker, cfg=agent_cfg,
+            label="ANS_LLM", model=ans_group.model_name,
+            endpoint=ans_group.base_url, cache=self.llm_cache,
+        )
         llm_ans = _llm(
             ans_group, call_cfg,
             limiter=self.llm_limiter, cache=self.llm_cache,
             breaker=answer_breaker,
         )
-        answer_callback = GovernanceCallbackHandler(
-            limiter=self.llm_limiter,
-            breaker=answer_breaker,
-            cache=self.llm_cache,
-            model=ans_group.model_name,
-            endpoint=ans_group.base_url,
-            label="ANS_LLM",
-        )
         llm_exec = _llm(
             ans_group, call_cfg,
             limiter=self.llm_limiter, cache=self.llm_cache,
-            breaker=answer_breaker, callbacks=[answer_callback],
+            breaker=answer_breaker,
         )
-        # 备用 agent 必须自带独立 breaker 与治理回调：它与主 agent 共享 limiter / cache，
-        # 但成败只记在备用 breaker 上。否则备用端点成功会误闭合主端点熔断，
-        # 或备用链路完全脱离配额、熔断与调用日志。
+        # 备用端点的独立 breaker：它与主端点共享 limiter / cache，但成败只记在
+        # 备用 breaker 上。否则备用端点成功会误闭合主端点熔断，或备用链路
+        # 完全脱离配额、熔断与调用日志。
         ans_fallback_breaker = CircuitBreaker(
             failure_threshold=call_cfg.cb_failure_threshold,
             recovery_timeout=call_cfg.cb_recovery_timeout,
             half_open_max=call_cfg.cb_half_open_max,
         )
-        ans_fallback_callback = GovernanceCallbackHandler(
-            limiter=self.llm_limiter,
-            breaker=ans_fallback_breaker,
-            cache=self.llm_cache,
-            model=ans_group.fallback_model_name,
-            endpoint=ans_group.fallback_base_url,
-            label="ANS_LLM_FALLBACK",
+        ans_fallback_governor = CallGovernor(
+            limiter=self.llm_limiter, breaker=ans_fallback_breaker, cfg=agent_cfg,
+            label="ANS_LLM_FALLBACK", model=ans_group.fallback_model_name,
+            endpoint=ans_group.fallback_base_url, cache=self.llm_cache,
         )
+        agent_policy = CallPolicy(agent_cfg)
 
         int_group = self.settings.INT_LLM
         if int_group.has_fallback:
@@ -185,12 +180,12 @@ class AppContext:
                 _llm(ans_group.fallback_group(), call_cfg,
                      limiter=self.llm_limiter, cache=self.llm_cache)
             )
-            # agent 的备用端点会经 create_agent 直接跑 agent 链路，治理回调必须
-            # 挂在它构造出的 ChatOpenAI 上，不能靠 LLMService 自检。
+            # agent 的备用模型由 GovernanceMiddleware 经 ModelRequest.override
+            # 在单次调用内切换，不再需要预编译第二张图或挂 callback。
             llm_exec.set_fallback(
                 _llm(ans_group.fallback_group(), call_cfg,
                      limiter=self.llm_limiter, cache=self.llm_cache,
-                     breaker=ans_fallback_breaker, callbacks=[ans_fallback_callback])
+                     breaker=ans_fallback_breaker)
             )
             logger.info("ANS_LLM 已装配备用 LLM 端点：{}", ans_group.fallback_model_name)
         elif ans_group.fallback_partial:
@@ -205,7 +200,7 @@ class AppContext:
         self.minio = MinioTools(cfg.MINIO)
         self.gbase = GBasePool(cfg.GBASE, db_name=cfg.GBASE.db)
         self.nengkai = NengkaiClient(self.http, self.settings)
-        self.governance = answer_callback
+        self.governance = answer_governor
         self.intention_llm = llm_int
         self.answer_llm = llm_ans
         self.exec_llm = llm_exec
@@ -263,13 +258,13 @@ class AppContext:
             zc=self.info_query.zc_client,
             nk=self.info_query.nk_client,
         )
-        self.exec_agent = ExecutorAgentRunner(llm_exec, self.agent_gateway, self.settings)
-        # 主备选择与「首事件前失败补切」的唯一入口，与 LLMService 共用同一份
-        # CallPolicy；两个开关默认关闭。
-        self.agent_dispatcher = AgentDispatcher(
-            exec_llm=llm_exec,
-            runner=self.exec_agent,
-            policy=CallPolicy(call_cfg),
+        # 治理中间件与 LLMService 共用同一个 CallGovernor 与同一份 CallPolicy；
+        # 主备选择、首事件前失败补切都在 awrap_model_call 内完成，节点层不参与。
+        self.exec_agent = ExecutorAgentRunner(
+            llm_exec, self.agent_gateway, self.settings,
+            governor=answer_governor,
+            fallback_governor=ans_fallback_governor,
+            policy=agent_policy,
         )
 
         # 启动期 LLM 预热失败的快照：label -> 记录时的 monotonic 时间戳。

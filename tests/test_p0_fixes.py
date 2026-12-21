@@ -94,7 +94,8 @@ def test_governance_start_releases_slot_when_limiter_times_out():
     assert handler.stats() == {"precharged": 0, "started": 0, "prompts": 0}
 
 
-def test_multi_api_switches_to_fallback_without_consuming_half_open_slot():
+def test_multi_api_no_longer_selects_fallback_graph_or_consumes_slot():
+    """熔断切换已下沉到 awrap_model_call，节点层只读预判整套退场。"""
     breaker = CircuitBreaker(failure_threshold=1, recovery_timeout=60.0, half_open_max=1)
     breaker.record_failure()
     seen = []
@@ -126,8 +127,8 @@ def test_multi_api_switches_to_fallback_without_consuming_half_open_slot():
     with patch.object(handlers, "get_stream_writer", return_value=lambda e: None):
         asyncio.run(handlers.multi_api({}, _Ctx()))
 
-    assert seen == [True]
-    assert breaker._half_open_inflight == 0  # 不再自锁
+    assert seen == [False]  # 节点层不再选图，单一编译图照常执行
+    assert breaker._half_open_inflight == 0  # 节点层不占用半开名额
     assert breaker.state == CircuitState.OPEN
 
 
@@ -144,13 +145,13 @@ def test_exec_fallback_agent_has_independent_breaker():
     assert ctx.exec_llm._cfg is ctx.answer_llm._cfg
     assert ctx.exec_llm.breaker is ctx.answer_llm.breaker
     assert ctx.answer_llm.fallback is not None
-    callbacks = ctx.exec_llm.fallback.llm.callbacks or []
-    assert any(
-        isinstance(cb, GovernanceCallbackHandler)
-        and cb.breaker is ctx.exec_llm.fallback.breaker
-        and cb.label == "ANS_LLM_FALLBACK"
-        for cb in callbacks
-    )
+    # 备用端点由治理中间件的独立 governor 记账，不再靠挂在 ChatOpenAI 上的回调
+    middleware = ctx.exec_agent.governance_middleware
+    assert middleware.governor is ctx.governance
+    assert middleware.has_fallback
+    assert middleware.fallback_governor.breaker is ctx.exec_llm.fallback.breaker
+    assert middleware.fallback_governor.label == "ANS_LLM_FALLBACK"
+    assert middleware.fallback_governor.breaker is not ctx.governance.breaker
 
 
 # ---------- P0-2：两套实现合并 ----------

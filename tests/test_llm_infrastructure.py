@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from app.bootstrap import AppContext
 from app.core import logging as logging_mod
+from app.core.llm_call_config import LLMCallConfig
 from app.core.settings import Settings
 from app.core.tracing import bind_request_id, clear_request_id, request_id
 from app.infrastructure.llm import (
@@ -25,7 +26,6 @@ from app.infrastructure.llm import (
     LLMService,
 )
 from app.infrastructure.llm import client as client_mod
-from app.core.llm_call_config import LLMCallConfig
 from app.infrastructure.llm.errors import is_retryable
 from app.workflow import tracking as tracking_mod
 

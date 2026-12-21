@@ -21,17 +21,15 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, TypeVar
 
-from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from loguru import logger
 from pydantic import BaseModel
 
-from app.core.log_context import clip_log_context
+from app.core.llm_call_config import LLMCallConfig
 from app.core.tracing import request_id
 from app.infrastructure.llm.cache import ResponseCache, make_cache_key
 from app.infrastructure.llm.circuit_breaker import CircuitBreaker
-from app.core.llm_call_config import LLMCallConfig
 from app.infrastructure.llm.errors import (
     CircuitOpenError,
     LLMContentError,
@@ -39,6 +37,7 @@ from app.infrastructure.llm.errors import (
     LLMValidationError,
     is_retryable,
 )
+from app.infrastructure.llm.governance import CallGovernor, LogContext, estimate_tokens, usage_of
 from app.infrastructure.llm.policy import CallPolicy, build_chat_kwargs
 from app.infrastructure.llm.ratelimit import LLMRateLimiter
 from app.infrastructure.llm.structured import schema_hint, schema_signature, validate_parsed
@@ -47,24 +46,8 @@ T = TypeVar("T")
 
 
 def _usage_of(response: Any) -> dict[str, int] | None:
-    """兼容 LangChain usage_metadata 与 OpenAI token_usage 两种口径。"""
-    meta = getattr(response, "usage_metadata", None)
-    if isinstance(meta, dict) and meta:
-        return {
-            "input": int(meta.get("input_tokens", 0)),
-            "output": int(meta.get("output_tokens", 0)),
-            "total": int(meta.get("total_tokens", 0)),
-        }
-    resp_meta = getattr(response, "response_metadata", None)
-    if isinstance(resp_meta, dict):
-        usage = resp_meta.get("token_usage")
-        if isinstance(usage, dict) and usage:
-            return {
-                "input": int(usage.get("prompt_tokens", 0)),
-                "output": int(usage.get("completion_tokens", 0)),
-                "total": int(usage.get("total_tokens", 0)),
-            }
-    return None
+    """兼容各口径的 usage 解析；唯一实现在治理内核。"""
+    return usage_of(response)
 
 
 def _content_of(response: Any) -> str:
@@ -92,7 +75,6 @@ class LLMService:
         limiter: LLMRateLimiter | None = None,
         cache: ResponseCache | None = None,
         breaker: CircuitBreaker | None = None,
-        callbacks: list[BaseCallbackHandler] | None = None,
     ) -> None:
         # 仅保存排障所需的非敏感标识；api_key 不落盘、不写日志。
         self._model = model
@@ -100,12 +82,11 @@ class LLMService:
         self._temperature = temperature
         self._cfg = config or LLMCallConfig()
         self._policy = CallPolicy(self._cfg)
-        self._callbacks = list(callbacks or [])
         self._api_key = api_key
 
         # invoke_* 链路关掉 SDK 重试，全部重试由 CallPolicy.run 统一执行，
         # 否则一次上游抖动会被放大成「SDK 重试 × 本模块重试」次请求。
-        self.llm = ChatOpenAI(**self._chat_kwargs(sdk_max_retries=0))
+        self.llm = ChatOpenAI(**self._chat_kwargs())
 
         self._limiter = limiter if limiter is not None else LLMRateLimiter(
             self._cfg.rpm, self._cfg.tpm
@@ -120,31 +101,33 @@ class LLMService:
             recovery_timeout=self._cfg.cb_recovery_timeout,
             half_open_max=self._cfg.cb_half_open_max,
         )
+        # 治理状态机唯一实例：熔断记账、配额结算与日志口径与 Agent 链路同源。
+        # 注入本模块 logger，使既有日志捕获测试继续作用于 LLMService 调用方。
+        self._governor = CallGovernor(
+            limiter=self._limiter, breaker=self._breaker, cfg=self._cfg,
+            label=model, model=model, endpoint=base_url,
+            cache=self._cache, logger=lambda: logger,
+        )
         self._fallback: LLMService | None = None
 
-    def _chat_kwargs(self, *, sdk_max_retries: int) -> dict[str, Any]:
+    def _chat_kwargs(self) -> dict[str, Any]:
         return build_chat_kwargs(
             base_url=self._base_url,
             model=self._model,
             api_key=self._api_key,
             temperature=self._temperature,
             config=self._cfg,
-            callbacks=self._callbacks,
-            sdk_max_retries=sdk_max_retries,
         )
 
     def agent_model(self) -> ChatOpenAI:
-        """供 ``create_agent`` 使用的模型；与 ``self.llm`` 共用同一份构造口径。
+        """供 ``create_agent`` 使用的模型；恒为 ``self.llm``。
 
         ``create_agent`` 需要原生 ``bind_tools``，不能走 ``LLMService.invoke_*``，
-        因此这条链路没有 ``CallPolicy.run`` 包裹。SDK 层重试次数由同一策略对象
-        下发（默认 0），开启后与 ``invoke_*`` 链路的传输层重试
-        口径一致且互不叠加。
+        但 Agent 链路现由 ``GovernanceMiddleware.awrap_model_call`` 用同一份
+        ``CallPolicy.run`` 包裹，因此 SDK 层重试不再在这里下发，避免
+        「SDK 重试 × CallPolicy 重试」叠加上游压力。
         """
-        retries = self._policy.sdk_max_retries
-        if retries <= 0:
-            return self.llm
-        return ChatOpenAI(**self._chat_kwargs(sdk_max_retries=retries))
+        return self.llm
 
     def set_fallback(self, service: LLMService | None) -> None:
         """设置备用端点；备用端点自身不再设置 fallback，避免递归。"""
@@ -166,94 +149,28 @@ class LLMService:
     def cache(self) -> ResponseCache:
         return self._cache
 
-    # ---- 日志 ----
+    @property
+    def governor(self) -> CallGovernor:
+        return self._governor
+
+    # ---- 日志与纯函数：委托治理内核，口径唯一 ----
 
     def _header(self, call_type: str, attempt: int, duration_ms: float) -> str:
-        return (
-            f"LLM 调用 | 类型={call_type} | 模型={self._model} | 端点={self._base_url} | "
-            f"请求ID={request_id()} | 尝试={attempt}/{self._cfg.max_retries + 1} | "
-            f"耗时={duration_ms:.0f}ms"
-        )
+        return self._governor.header(call_type, attempt, duration_ms)
 
-    def _log_failure(
-        self,
-        *,
-        call_type: str,
-        system_prompt: str,
-        user_input: str,
-        reason: str,
-        raw_content: str | None = None,
-        partial_content: str | None = None,
-        exc: BaseException | None = None,
-        attempt: int = 1,
-        duration_ms: float = 0.0,
-    ) -> None:
-        """LLM 无法正常返回时，把完整上下文写入错误日志（不含 api_key）。"""
-        lines = [
-            f"{self._header(call_type, attempt, duration_ms)} | 原因={reason}",
-            "---- system_prompt ----",
-            clip_log_context(system_prompt),
-            "---- user_input ----",
-            clip_log_context(user_input),
-        ]
-        if raw_content is not None:
-            lines += ["---- 原始返回 ----", clip_log_context(raw_content)]
-        if partial_content is not None:
-            lines += ["---- 已生成内容 ----", clip_log_context(partial_content)]
-        if exc is not None:
-            lines.append(f"---- 异常 ----\n{type(exc).__name__}: {exc}")
-        message = "\n".join(lines)
+    def _log_failure(self, **kwargs: Any) -> None:
+        self._governor.log_failure(**kwargs)
 
-        if exc is not None:
-            logger.opt(exception=exc).error(message)
-        else:
-            logger.error(message)
-
-    def _log_success(
-        self,
-        *,
-        call_type: str,
-        attempt: int,
-        duration_ms: float,
-        usage: dict[str, int] | None,
-    ) -> None:
-        tokens = (
-            f"输入={usage['input']} 输出={usage['output']} 合计={usage['total']}"
-            if usage
-            else "不可用（端点未返回 usage）"
-        )
-        logger.info(
-            "LLM 调用成功 | 类型={} | 模型={} | 端点={} | 请求ID={} | 尝试={}/{} | "
-            "耗时={:.0f}ms | tokens={}",
-            call_type,
-            self._model,
-            self._base_url,
-            request_id(),
-            attempt,
-            self._cfg.max_retries + 1,
-            duration_ms,
-            tokens,
-        )
+    def _log_success(self, **kwargs: Any) -> None:
+        self._governor.log_success(**kwargs)
 
     # ---- 传输层重试骨架 ----
 
     def _backoff(self, attempt: int) -> float:
         return self._policy.backoff(attempt)
 
-    def _on_retry(self, *, call_type: str, attempt: int, exception: Exception, delay: float) -> None:
-        logger.warning(
-            "LLM 调用重试 | 类型={} | 模型={} | 端点={} | 请求ID={} | 第{}/{}次 | "
-            "异常={}: {} | 退避={:.2f}s",
-            call_type,
-            self._model,
-            self._base_url,
-            request_id(),
-            attempt,
-            self._cfg.max_retries + 1,
-            type(exception).__name__,
-            exception,
-            delay,
-        )
+    def _on_retry(self, **kwargs: Any) -> None:
+        self._governor.on_retry(**kwargs)
 
     async def _call_with_retry(
         self,
@@ -279,8 +196,8 @@ class LLMService:
 
     @staticmethod
     def _estimate_tokens(system_prompt: str, user_input: str) -> int:
-        """按字符数粗估输入 token；响应后用真实 usage 校正。"""
-        return max(1, (len(system_prompt) + len(user_input)) // 4 + 8)
+        """按字符数粗估输入 token；口径来自治理内核。"""
+        return estimate_tokens(system_prompt, user_input)
 
     def _cache_key(
         self, call_type: str, system_prompt: str, user_input: str, signature: str
@@ -303,7 +220,10 @@ class LLMService:
     ) -> tuple[str, dict[str, int] | None, float, int]:
         messages = self._messages(system_prompt, user_input)
         estimate = self._estimate_tokens(system_prompt, user_input)
-        precharged = await self._limiter.acquire(estimate)
+        ticket = await self._governor.begin(
+            estimate, LogContext(call_type=call_type, system_prompt=system_prompt,
+                                 user_input=user_input)
+        )
         started = time.perf_counter()
         try:
             response, attempts = await self._call_with_retry(
@@ -313,12 +233,13 @@ class LLMService:
                 user_input=user_input,
             )
         except BaseException:
-            # 调用失败全额退还预扣 token
-            await self._limiter.release(precharged, None)
+            # CallPolicy.run 已通过 on_failure 打完整上下文日志；这里只做状态结算。
+            await self._governor.fail(ticket, logged=True)
             raise
         usage = _usage_of(response)
-        await self._limiter.release(
-            precharged, usage["total"] if usage else None
+        await self._governor.succeed(
+            ticket, usage=usage, attempt=attempts,
+            duration_ms=(time.perf_counter() - started) * 1000,
         )
         return (
             _content_of(response),
@@ -415,6 +336,7 @@ class LLMService:
                 raise LLMContentExhaustedError(
                     f"内容级重试耗尽：{last_reason}", exhausted
                 ) from exc
+            self._governor.note_content_success()
             self._log_success(
                 call_type=call_type,
                 attempt=transport_attempts,
@@ -470,20 +392,6 @@ class LLMService:
         signature = schema_signature(response_model=response_model, schema=schema)
         key = self._cache_key(call_type, effective_system, user_input, signature)
 
-        try:
-            self._breaker.check()
-        except CircuitOpenError:
-            if self._fallback is not None:
-                return await self._delegate_to_fallback(
-                    call_type=call_type,
-                    system_prompt=system_prompt,
-                    user_input=user_input,
-                    fallback=exhausted,
-                    response_model=response_model,
-                    schema=schema,
-                )
-            raise
-
         async def produce() -> Any:
             return await self._execute_uncached(
                 call_type=call_type,
@@ -499,13 +407,23 @@ class LLMService:
         except LLMContentExhaustedError as exc:
             # producer 抛异常时 get_or_run 不会 put()，并发等待者收到同一异常，
             # 因此「脏输出 → 空兜底」不会被缓存进 TTL，也不会骗过熔断器。
-            # 计一次失败：连续脏输出达到阈值后即可切备用端点，而非永久返回空兜底。
-            self._breaker.record_failure()
+            # 模型调用本身成功（governor 已 succeed），这里补记一次失败：
+            # 连续脏输出达到阈值后即可切备用端点，而非永久返回空兜底。
+            self._governor.record_extra_failure()
             return exc.exhausted
-        except BaseException:
-            self._breaker.record_failure()
+        except CircuitOpenError:
+            # begin() 在熔断打开时快速失败；有备用端点则切备用（不占主端点名额）。
+            if self._fallback is not None:
+                return await self._delegate_to_fallback(
+                    call_type=call_type,
+                    system_prompt=system_prompt,
+                    user_input=user_input,
+                    fallback=exhausted,
+                    response_model=response_model,
+                    schema=schema,
+                )
             raise
-        self._breaker.record_success()
+        # 其余异常的配额退还与熔断记账已由 governor.fail 完成，不在此重复。
         return result
 
     # ---- 公共 API ----
@@ -627,43 +545,34 @@ class LLMService:
     async def invoke_stream(
         self, system_prompt: str, user_input: str
     ) -> AsyncIterator[str]:
-        """流式调用公共入口：熔断、限流、token 结算都在此完成，不缓存。"""
+        """流式调用公共入口：治理配对统一由 CallGovernor 完成，不缓存。"""
+        estimate = self._estimate_tokens(system_prompt, user_input)
         try:
-            self._breaker.check()
+            ticket = await self._governor.begin(
+                estimate, LogContext(call_type="astream", system_prompt=system_prompt,
+                                     user_input=user_input)
+            )
         except CircuitOpenError:
             if self._fallback is not None:
                 logger.warning(
                     "LLM 主端点熔断，流式切换备用端点 | 请求ID={} | 主模型={} | 备用模型={}",
-                    request_id(),
-                    self._model,
-                    self._fallback._model,
+                    request_id(), self._model, self._fallback._model,
                 )
                 async for chunk in self._fallback.invoke_stream(system_prompt, user_input):
                     yield chunk
                 return
             raise
 
-        estimate = self._estimate_tokens(system_prompt, user_input)
-        try:
-            # check() 已占用半开名额；acquire 在配额等待超时时抛错，此前不会走到
-            # 下方 except BaseException 的成对记账，必须单独回收，否则熔断半开
-            # 名额永久泄漏、主端点无法自愈（与 GovernanceCallbackHandler.on_llm_start
-            # 的 checked 记账口径一致）。
-            precharged = await self._limiter.acquire(estimate)
-        except BaseException:
-            self._breaker.record_failure()
-            raise
         stats: dict[str, Any] = {"usage": None, "attempts": 0}
         try:
             async for chunk in self._stream_chunks(system_prompt, user_input, stats):
                 yield chunk
         except BaseException:
-            await self._limiter.release(precharged, None)
-            self._breaker.record_failure()
+            # _stream_chunks 已写完整失败日志；这里只成对结算。
+            await self._governor.fail(ticket, logged=True)
             raise
         else:
-            usage = stats["usage"]
-            await self._limiter.release(
-                precharged, usage["total"] if usage else None
+            # _stream_chunks 已写成功日志，避免重复 info。
+            await self._governor.succeed(
+                ticket, usage=stats["usage"], attempt=stats["attempts"], log=False
             )
-            self._breaker.record_success()

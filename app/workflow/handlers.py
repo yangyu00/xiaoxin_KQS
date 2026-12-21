@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Any
 from langgraph.config import get_stream_writer
 from loguru import logger
 
-from app.agents.dispatcher import AgentDispatcher
 from app.agents.event_adapter import EventAdapter
 from app.core.messages import ATTACHMENT_FAILED, NO_MATCH, OUT_OF_SCOPE
 from app.core.stream_events import attachment_judge_event, emit, emit_processing
@@ -314,29 +313,21 @@ async def attachment_judge(state: GraphState, ctx: AppContext) -> StatePatch:
 
 
 async def multi_api(state: GraphState, ctx: AppContext) -> StatePatch:
-    """在节点内直接跑 Executor Agent（融合后无 HTTP 边界、无第二张编译子图）。
+    """在节点内直接跑 Executor Agent（单张编译图、无 HTTP 边界）。
 
     - main_sop / sop_cache 由本轮检索结果构造，缺失时按 KAS integrate_info
       的早退语义返回 OUT_OF_SCOPE；
-    - 主备选择收敛到 AgentDispatcher（callback 无法替换 model）：只读预判主端点
-      是否放行，不放行且有备用 agent 时切备用；无备用则仍走主链路，由 callback
-      的 check() 快速失败、make_node 的 on_error 兜底；
+    - 主备选择、熔断记账与首事件前失败补切由 GovernanceMiddleware 在
+      ``awrap_model_call`` 内完成，节点层不触碰 breaker；
     - 所有事件经 EventAdapter 翻成冻结的 /ask 事件形状。
     """
     agent_input = ctx.exec_agent.build_agent_input(state)
     if not agent_input["main_sop"]:
         return {"final_answer": OUT_OF_SCOPE, "needs_redirection": False, "redirection_uri": ""}
 
-    # breaker.check() 只由治理回调在 on_llm_start 占用名额，并由 on_llm_end /
-    # on_llm_error 的 record_* 成对释放；dispatcher 只读预判，绝不二次 check。
-    # 备用 agent 挂独立 breaker，其成败不会闭合主端点的熔断状态。
-    dispatcher = getattr(ctx, "agent_dispatcher", None)
-    if dispatcher is None:
-        dispatcher = AgentDispatcher.bind(ctx.exec_llm, ctx.exec_agent)
-
     adapter = EventAdapter(get_stream_writer())
     try:
-        async for mode, chunk in dispatcher.astream(agent_input):
+        async for mode, chunk in ctx.exec_agent.astream(agent_input):
             if not adapter.consume(mode, chunk):
                 break
     finally:

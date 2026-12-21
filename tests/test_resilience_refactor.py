@@ -195,5 +195,7 @@ def test_governance_prune_and_stats():
     asyncio.run(handler.on_llm_start({}, ["x"], run_id=uuid4()))
     assert handler.stats()["prompts"] == 1
     with patch("app.agents.governance.ENTRY_TTL_SECONDS", -1):
-        assert handler.prune() == 1
+        assert asyncio.run(handler.prune()) == 1
     assert handler.stats() == {"precharged": 0, "started": 0, "prompts": 0}
+    # TTL 清理按失败结算：半开名额与 token 额度都不泄漏。
+    assert handler.governor.breaker._half_open_inflight == 0

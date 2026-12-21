@@ -1,7 +1,8 @@
-"""Executor Agent 运行器：在 multi_api 节点内编译并流式执行 agent。
+"""Executor Agent 运行器：编译单张 agent 图并流式执行。
 
-不引入第二张编译子图：KQS 的 make_node 统一计时 / emit / 异常兜底，
-本运行器只负责「构造 agent 输入 + 产出 (mode, chunk)」。
+治理（熔断 / 配额 / 重试 / 备用端点）由 ``GovernanceMiddleware`` 在
+``awrap_model_call`` 内完成，因此不再需要主备两张编译图、节点层分发器与
+callback 重放；主备切换在单次模型调用内经 ``ModelRequest.override`` 完成。
 """
 from __future__ import annotations
 
@@ -13,33 +14,74 @@ from langgraph.graph.state import CompiledStateGraph
 
 from app.agents.gateway import AgentGateway
 from app.agents.middleware import ExecutorMiddleware
+from app.agents.middleware_governance import GovernanceMiddleware
 from app.agents.tools import TOOLS
 from app.core.settings import Settings
+from app.infrastructure.llm.circuit_breaker import CircuitBreaker
 from app.infrastructure.llm.client import LLMService
+from app.infrastructure.llm.governance import CallGovernor
+from app.infrastructure.llm.policy import CallPolicy
+from app.infrastructure.llm.ratelimit import LLMRateLimiter
 
 
 class ExecutorAgentRunner:
-    def __init__(self, exec_llm: LLMService, gateway: AgentGateway, settings: Settings) -> None:
+    def __init__(
+        self,
+        exec_llm: LLMService,
+        gateway: AgentGateway,
+        settings: Settings,
+        *,
+        governor: CallGovernor | None = None,
+        fallback_governor: CallGovernor | None = None,
+        policy: CallPolicy | None = None,
+    ) -> None:
         self._settings = settings
         self._gateway = gateway
+        cfg = settings.LLM_CALL
+        self.governor = governor or CallGovernor(
+            limiter=LLMRateLimiter(cfg.rpm, cfg.tpm, max_wait=cfg.rate_limit_max_wait),
+            breaker=CircuitBreaker(
+                failure_threshold=cfg.cb_failure_threshold,
+                recovery_timeout=cfg.cb_recovery_timeout,
+                half_open_max=cfg.cb_half_open_max,
+            ),
+            cfg=cfg, label="ANS_LLM",
+        )
+        self.policy = policy or CallPolicy(cfg)
+        fallback = exec_llm.fallback
+        self.fallback_model = None
+        if fallback is not None:
+            self.fallback_model = fallback.llm
+            if self.fallback_model is not None and fallback_governor is None:
+                fallback_governor = CallGovernor(
+                    limiter=self.governor.limiter,
+                    breaker=fallback.breaker,
+                    cfg=cfg, label="ANS_LLM_FALLBACK",
+                )
+        self.fallback_governor = fallback_governor
+        self.governance_middleware = GovernanceMiddleware(
+            governor=self.governor,
+            policy=self.policy,
+            fallback_governor=self.fallback_governor,
+            fallback_model=self.fallback_model,
+        )
         self._agents: dict[bool, CompiledStateGraph] = {False: self._compile(exec_llm)}
-        # 备用端点的 agent 启动时预编译一次，熔断切换时直接二选一
-        if exec_llm.fallback is not None:
-            self._agents[True] = self._compile(exec_llm.fallback)
 
     def _compile(self, service: LLMService) -> CompiledStateGraph:
-        # agent_model() 与 LLMService.invoke_* 共用 CallPolicy 的构造口径；
+        # 模型对象恒为 LLMService.llm（SDK 重试已关闭）；重试与治理由
+        # GovernanceMiddleware 的 CallPolicy.run / CallGovernor 承担。
         # 兼容只暴露 .llm 的既有装配对象（契约测试 / 独立调用）。
-        model = service.agent_model() if hasattr(service, "agent_model") else service.llm
+        model = service.llm
+        # GovernanceMiddleware 必须排在最前（first in list = outermost）。
         return create_agent(
             model=model,
             tools=TOOLS,
-            middleware=[ExecutorMiddleware(self._settings)],
+            middleware=[self.governance_middleware, ExecutorMiddleware(self._settings)],
         )
 
     @property
     def has_fallback(self) -> bool:
-        return True in self._agents
+        return self.governance_middleware.has_fallback
 
     def build_agent_input(self, state: dict[str, Any]) -> dict[str, Any]:
         """从 KQS GraphState 现有 33 键构造 agent 输入，不新增 state 字段。
@@ -80,7 +122,9 @@ class ExecutorAgentRunner:
     async def astream(
         self, agent_input: dict[str, Any], *, use_fallback: bool = False
     ) -> AsyncIterator[tuple[str, Any]]:
-        agent = self._agents[use_fallback if use_fallback in self._agents else False]
+        # use_fallback 保留为兼容参数：主备切换已下沉到治理中间件，
+        # 节点层与运行器都不再选图。
+        agent = self._agents[False]
         async for mode, chunk in agent.astream(
             agent_input, stream_mode=["messages", "custom"]
         ):

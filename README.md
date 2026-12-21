@@ -129,9 +129,9 @@ python scripts/check_lock.py # CI / 构建前校验声明与锁一致
 **`ANS_LLM` 同时服务「普通答案生成」与「多接口 Executor Agent」两条链路**：同一个模型端点（`base_url` / `api_key` / `model_name` / `temperature`）、同一份 `LLM_CALL` 调用策略、同一份额度 / 缓存 / 熔断实例。合并的是模型与调用配置，**不是处理逻辑**：
 
 - `answer_llm` → `AnswerGenerationService` → `LLMService.invoke_stream`（普通生成链路）
-- `exec_llm` → `ExecutorAgentRunner` → `create_agent` + `GovernanceCallbackHandler`（Agent 链路）
+- `exec_llm` → `ExecutorAgentRunner` → `create_agent` + `GovernanceMiddleware`（Agent 链路）
 
-两者仍是两个 `LLMService` 实例（后者需 `agent_model()` 与原生 `tool_calls` 回调），但共享 `answer_breaker`，同一端点不会出现分裂的熔断状态；备用端点由 `ANS_LLM_FALLBACK_*` 提供，两条链路各持一个 `LLMService`，Agent 备用链路挂独立 breaker。`Settings.EXEC_LLM` 保留为 `ANS_LLM` 的兼容别名，不再有独立的 `EXEC_LLM_*` 配置键组。
+两者仍是两个 `LLMService` 实例，但共享 `answer_breaker` 与同一个 `CallGovernor`，同一端点不会出现分裂的熔断状态；备用端点由 `ANS_LLM_FALLBACK_*` 提供，两条链路各持一个 `LLMService`，Agent 备用链路挂独立 breaker 与独立 `CallGovernor`。`Settings.EXEC_LLM` 保留为 `ANS_LLM` 的兼容别名，不再有独立的 `EXEC_LLM_*` 配置键组。
 
 ### 调用策略（`LLM_CALL`，非凭据）
 
@@ -146,7 +146,7 @@ python scripts/check_lock.py # CI / 构建前校验声明与锁一致
 | 内容级重试 | `LLM_CONTENT_RETRIES`(1)；JSON 不可解析 / 空文本 / 结构校验失败后的二次调用，0 关闭 |
 | 熔断 | `LLM_CB_FAILURE_THRESHOLD`(5)、`LLM_CB_RECOVERY_TIMEOUT`(30 秒)、`LLM_CB_HALF_OPEN_MAX`(1)；打开后切备用端点或快速失败 |
 | 结构化输出 | `LLM_STRUCTURED_PROMPT_HINT`(true)；关闭后本地校验仍生效 |
-| Agent 对齐开关 | `AGENT_LLM_MAX_RETRIES`(0)、`AGENT_FALLBACK_ON_FIRST_ERROR`(false)；列入 `.env` / `.env.example`，默认全关 |
+| Agent 对齐开关 | `AGENT_LLM_MAX_RETRIES`(0)、`AGENT_FALLBACK_ON_FIRST_ERROR`(false)；列入 `.env` / `.env.example`，默认全关。前者由 `GovernanceMiddleware` 内的 `CallPolicy.run` 执行，后者由中间件在首事件前判定补切，均不经过节点层 |
 | Redis | `REDIS_HOST`(localhost)、`REDIS_PORT`(6379)、`REDIS_DB`(0)、`REDIS_PASSWORD`(空转 None)、`REDIS_MAX_CONNECTIONS`(10)、`REDIS_DEFAULT_EXPIRE`(1800) |
 | MinIO | `MINIO_HOST`(localhost；部署态写死 IP)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false) |
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera) |
@@ -166,7 +166,12 @@ python scripts/check_lock.py # CI / 构建前校验声明与锁一致
 
 `app/infrastructure/llm/` 是唯一出口，业务层只调 `invoke_json` / `invoke_text` / `invoke_stream` 三个公共方法：传输层重试（仅连接失败 / 超时 / 429 / 5xx，SDK 重试显式关闭）、内容级重试、RPM/TPM 双令牌桶、响应缓存与 singleflight、熔断与备用端点、结构化输出本地校验、token 计量。成功调用记录一次「模型 / 端点 / 请求ID / 尝试次数 / 耗时 / token 用量」，异常时写完整错误上下文（不含 api_key）。
 
-`CallPolicy` 是调用策略的唯一执行器，`LLMService._call_with_retry` 与 `agent_model()` 同源；Agent 链路没有 `CallPolicy.run` 包裹，改由 `GovernanceCallbackHandler` 在 LangChain 回调生命周期复用同一份 limiter / breaker / cache 并重放同口径日志。
+`CallGovernor`（`app/infrastructure/llm/governance.py`）是配额预扣/结算、熔断记账与成功失败日志口径的**唯一状态机**，`CallPolicy` 是重试/退避/异常分类的唯一执行器。两条链路只在各自时机调用 `begin` / `succeed` / `fail`：
+
+- `LLMService._call_with_retry` / `invoke_stream` 在 `_invoke_raw` 层配对；
+- `GovernanceMiddleware`（`app/agents/middleware_governance.py`）用 LangChain 1.x 的 `awrap_model_call` 一等拦截点配对，request / response 显式成对，不再需要 `run_id` 临时字典与 TTL 清理；主备切换经 `ModelRequest.override(model=...)` 在单次调用内完成，只编译一张 agent 图。
+
+`app/agents/governance.py` 的 `GovernanceCallbackHandler` 退化为委托 `CallGovernor` 的兼容适配器，不再是生产装配路径。治理层不构造也不改写任何 custom stream 事件，SSE 形状仍由 `core/stream_events.py`、`make_node` 与 `EventAdapter` 决定。
 
 ### 节点与链路
 
@@ -187,7 +192,7 @@ python scripts/check_lock.py # CI / 构建前校验声明与锁一致
 
 ```bash
 python scripts/check_lock.py   # 锁文件一致性
-python -m pytest -q            # 27 个纯逻辑单测，不连外部服务
+python -m pytest -q            # 29 个纯逻辑单测文件 / 267 个用例，不连外部服务
 ```
 
 `tests/manual/` 由 `pyproject.toml` 的 `norecursedirs` 排除，不会被误收集去连真实服务；其中 `llm_connectivity.py` 与 `sql_api_connectivity.py` 直接调用 `os.getenv`，按 `tests/.env` 而非仓库根 `.env` 读取。

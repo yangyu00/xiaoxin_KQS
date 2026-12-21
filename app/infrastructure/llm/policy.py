@@ -1,15 +1,14 @@
 """LLM 调用策略的唯一执行器。
 
 把「传输层重试 / 退避 / 整体超时」与「ChatOpenAI 构造参数」收在一处，
-供两条编排链路共用：
+供两条编排链路共用同一份 ``CallPolicy.run``：
 
-- ``LLMService._call_with_retry`` 通过 ``CallPolicy.run`` 执行（INT / ANS / EXEC
-  的 ``invoke_*`` 链路）；
-- ``LLMService.agent_model()`` 供 ``create_agent`` 使用，其 SDK 层重试次数由
-  同一个 ``CallPolicy`` 下发，避免「SDK 重试 × 本模块重试」叠加。
+- ``LLMService._call_with_retry``（INT / ANS / EXEC 的 ``invoke_*`` 链路）；
+- ``GovernanceMiddleware.awrap_model_call``（``create_agent`` 的模型调用）。
 
-两者共用 ``LLMCallConfig`` 的超时与退避口径，但互相独立计数：前者由
-``_call_with_retry`` 包裹，后者只由 SDK 内部重试，不会同时生效。
+Agent 侧由装配层把 ``LLMCallConfig.agent_max_retries`` 覆盖为 ``max_retries``
+后构造同名策略对象，因此两条链路的退避、超时与异常分类完全同源；
+ChatOpenAI 的 SDK 层重试一律关闭，不会与 ``run()`` 叠加放大。
 """
 from __future__ import annotations
 
@@ -35,8 +34,6 @@ def build_chat_kwargs(
     api_key: str,
     temperature: float,
     config: LLMCallConfig,
-    callbacks: list[Any] | None = None,
-    sdk_max_retries: int = 0,
 ) -> dict[str, Any]:
     """构造 ChatOpenAI 入参；两条链路唯一的参数来源。"""
     kwargs: dict[str, Any] = {
@@ -45,16 +42,14 @@ def build_chat_kwargs(
         "api_key": api_key,
         "temperature": temperature,
         "timeout": config.timeout,
-        # 由 CallPolicy 统一决定：invoke_* 链路关掉 SDK 重试，改由 run() 执行；
-        # agent 链路没有 run() 包裹，按需由 SDK 承担同口径的传输层重试。
-        "max_retries": max(0, int(sdk_max_retries)),
+        # 重试统一由 CallPolicy.run 执行（invoke_* 与 awrap_model_call 两条链路），
+        # SDK 层恒关，避免「SDK 重试 × CallPolicy 重试」叠加上游压力。
+        "max_retries": 0,
         "model_kwargs": {"stream_options": {"include_usage": True}},
         "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
     }
     if config.max_tokens is not None:
         kwargs["max_tokens"] = config.max_tokens
-    if callbacks:
-        kwargs["callbacks"] = list(callbacks)
     return kwargs
 
 
@@ -66,7 +61,11 @@ class CallPolicy:
 
     @property
     def sdk_max_retries(self) -> int:
-        """仅作用于 create_agent 的裸 ChatOpenAI；默认 0。"""
+        """兼容旧契约保留的只读口径，不再下发给 ChatOpenAI。
+
+        Agent 侧重试次数由装配层 ``replace(cfg, max_retries=agent_max_retries)``
+        构造的 ``CallPolicy.run`` 执行；默认配置为 0。
+        """
         return max(0, int(self.cfg.agent_max_retries))
 
     @property
