@@ -118,9 +118,6 @@ NODE_SPECS: tuple[NodeSpec, ...] = (
         handler=handlers.redirection,
         description="正在运行<重定向>节点",
         emit=("access_key", "cached_phone", "error"),
-        # 原本的 on_error={"final_answer": OUT_OF_SCOPE} 是死配置：本节点后直接 END
-        # （见 routing.STATIC_EDGES），且 final_answer 不在 emit 白名单内，兜底文本
-        # 既不进 SSE 也无下游节点消费。删除后由 make_node 统一记 error 字段。
         on_error={},
     ),
     NodeSpec(

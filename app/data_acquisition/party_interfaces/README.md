@@ -110,8 +110,8 @@
 
 ### 缓存与结果重整
 
-- 缓存键：`info_query:{md5(json.dumps(payload, sort_keys=True, ensure_ascii=False))}`（`ZCClient._cache_key`，按**最终请求体**取摘要）。归一化后的时间窗、`staffNo`、`operid` 全部参与，`time_tj` 仍不直接入键（只经时间窗间接影响）。主链路与 Agent 链路共用同一份键；切换后旧格式键自然过期，无需清理脚本。
-- 上游 `body.code == "-1"` 统一判为业务失败（`{"success": false, ...}`），两条链路一致；`_safe_query` 会转成「查询失败: ...」文本回填 `ref_info`。这是收敛后的**行为修正点**。
+- 缓存键：`info_query:{md5(json.dumps(payload, sort_keys=True, ensure_ascii=False))}`（`ZCClient._cache_key`，按**最终请求体**取摘要）。归一化后的时间窗、`staffNo`、`operid` 全部参与，`time_tj` 仍不直接入键（只经时间窗间接影响）。主链路与 Agent 链路共用同一份键。
+- 上游 `body.code == "-1"` 统一判为业务失败（`{"success": false, ...}`），两条链路一致；`_safe_query` 会转成「查询失败: ...」文本回填 `ref_info`。
 - 查询前 `redis_client.get(cache_key)` 命中即直接返回；查询成功后 `redis_client.set(cache_key, response_data)`（JSON 序列化、默认过期 `REDIS_DEFAULT_EXPIRE`）；读写缓存异常只记日志，降级为直接调接口 / 不影响主流程。
 - `YESY_ZJYEBD` 结果重整由 `InfoQueryService._reshape_result` 调用 `app/domain/zhice_params.py` 的 `chart_of`（内部 `build_balance_chart`，唯一实现）：把 `result.CHANGE_BALANCE` 列表转成 `charts`（`x` = 各行的 `日期`，`y[0].data` = 各行的 `期初余额`，名称「余额趋势变化图」）并保留 `api_data.CHANGE_BALANCE`；`answer_generation` 随后发 `formTable`（`answerType=2`）。Agent 链路的工具层自行 `chart_of` 发 `formTable`，不受此处影响。
 

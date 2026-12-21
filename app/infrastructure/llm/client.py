@@ -138,7 +138,7 @@ class LLMService:
 
         ``create_agent`` 需要原生 ``bind_tools``，不能走 ``LLMService.invoke_*``，
         因此这条链路没有 ``CallPolicy.run`` 包裹。SDK 层重试次数由同一策略对象
-        下发（默认 0，保持改造前行为），开启后与 ``invoke_*`` 链路的传输层重试
+        下发（默认 0），开启后与 ``invoke_*`` 链路的传输层重试
         口径一致且互不叠加。
         """
         retries = self._policy.sdk_max_retries

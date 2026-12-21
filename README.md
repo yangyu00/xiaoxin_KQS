@@ -6,7 +6,7 @@
 
 「检索 + 匹配 + 业务数据查询 + 流式生成」的客服问答服务：接收自然语言问题（可带附件、历史会话 ID、区域编号），经 LangGraph 状态机编排，返回供前台客服直接使用的回复。仓库不含前端、向量检索服务本体、LLM 服务与业务数据库，这些均由 `*_URL` 与凭据键指向外部上游。
 
-一次请求：`app/api/routes.py` 把请求体转成 `initial_state()` 的 `GraphState`（34 键，`total=False`）；`app/workflow/graph.py` 在 lifespan 中把 14 个 `NodeSpec`、9 条条件边与 5 条静态边编译成 `CompiledStateGraph`，入口为 `skip_connection`；`handlers.py` 描述「算什么」，`tracking.make_node` 统一计时、`logs`/`messages` 事件与异常兜底；业务算法在 `app/services/`，两类取数按来源落在 `app/data_acquisition/`，外部连接在 `app/infrastructure/`。
+一次请求：`app/api/routes.py` 把请求体转成 `initial_state()` 的 `GraphState`（33 键，`total=False`）；`app/workflow/graph.py` 在 lifespan 中把 14 个 `NodeSpec`、9 条条件边与 5 条静态边编译成 `CompiledStateGraph`，入口为 `skip_connection`；`handlers.py` 描述「算什么」，`tracking.make_node` 统一计时、`logs`/`messages` 事件与异常兜底；业务算法在 `app/services/`，两类取数按来源落在 `app/data_acquisition/`，外部连接在 `app/infrastructure/`。
 
 核心能力：历史会话状态恢复、附件内容抽取、问题清洗与要素抽取、RAG 检索与规则过滤、LLM 候选筛选与 QA 匹配、按 metadata 触发用户信息查询或多接口、跳转、LLM 流式答案生成与附件展示判断。
 
@@ -152,7 +152,9 @@ python scripts/check_lock.py # CI / 构建前校验声明与锁一致
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera) |
 | 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`、`DOC2MD_URL`、`INFO_QUERY_TIMEOUT`(300)、`DOC2MD_TIMEOUT`(360) |
 
-上述上游地址与凭据属外部依赖，由部署环境提供，本文档不列取值。外部端点默认值集中在 `app/core/defaults.py`；请求级运行约束（`ASK_TIMEOUT_SECONDS`=600、`MAX_CONCURRENT_REQUESTS`=32、`WORKFLOW_RECURSION_LIMIT`=40 等）为代码内固定值，不占 72 键集合。
+外部端点组的代码内默认值（`app/core/defaults.py`）：`RAG_SERVICE_URL` / `QUERY_KNOWLEDGE_BY_IDS_URL` 为 `http://localhost:8001`，`ZC_USER_INFO_API_URL` 为 `http://localhost:8002`，`API_CODE_EXTEND_URL` / `HISTORY_LOG_URL` / `KEYWORDS_URL` / `KNOWLEDGE_IDS_BY_KEYWORD_URL` 为 `http://localhost:8005`，`DOC2MD_URL` 为 `http://localhost:23345/api/v1/convert`；这些是本地开发占位值，实际取值由部署环境提供（属外部依赖；获取渠道 / 责任人：待部署方填写）。缺失时使用上述默认值，不阻断启动。
+
+上述上游地址与凭据属外部依赖，由部署环境提供，本文档不列取值（属外部依赖：获取渠道 / 责任人：待部署方填写；缺失行为：上表三组必填项由 `Settings.validate()` 检查、缺一即在启动阶段抛 `RuntimeError`，其余键使用 `app/core/settings.py` 内声明的代码默认值，不阻断启动）。外部端点默认值集中在 `app/core/defaults.py`；请求级运行约束（`ASK_TIMEOUT_SECONDS`=600、`MAX_CONCURRENT_REQUESTS`=32、`WORKFLOW_RECURSION_LIMIT`=40 等）为代码内固定值，不占 72 键集合。
 
 ## 架构与工作流
 
@@ -188,4 +190,4 @@ python scripts/check_lock.py   # 锁文件一致性
 python -m pytest -q            # 27 个纯逻辑单测，不连外部服务
 ```
 
-`tests/manual/` 由 `pyproject.toml` 的 `norecursedirs` 排除，不会被误收集去连真实服务；这些脚本直接调用 `os.getenv`，按 `tests/.env` 而非仓库根 `.env` 读取。
+`tests/manual/` 由 `pyproject.toml` 的 `norecursedirs` 排除，不会被误收集去连真实服务；其中 `llm_connectivity.py` 与 `sql_api_connectivity.py` 直接调用 `os.getenv`，按 `tests/.env` 而非仓库根 `.env` 读取。

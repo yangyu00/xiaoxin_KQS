@@ -55,8 +55,6 @@ def emit_processing(
 
 
 # ---- /ask 冻结事件形状的集中构造 ----
-# 键名与插入顺序逐字复刻原实现（routes.py 用 json.dumps 按插入序输出），
-# 调用点仍传入自己的 get_stream_writer()，不新增事件类型、不改 current_node。
 
 
 def answer_chunk_event(current_node: str, content: Any, *, rid: str | None = None) -> dict:
