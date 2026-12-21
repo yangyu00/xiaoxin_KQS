@@ -17,5 +17,5 @@ def render_template(template: Template, **values: Any) -> str:
 
 
 def render_blocks(*blocks: str) -> str:
-    """按原顺序拼接分块，等价于既有的逐段 ``+`` 累加。"""
+    """按原顺序拼接分块。"""
     return "".join(blocks)

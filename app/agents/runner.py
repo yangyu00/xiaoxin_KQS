@@ -44,9 +44,8 @@ class ExecutorAgentRunner:
     def build_agent_input(self, state: dict[str, Any]) -> dict[str, Any]:
         """从 KQS GraphState 现有 33 键构造 agent 输入，不新增 state 字段。
 
-        main_sop / sop_cache 直接来自本轮检索结果，省掉 KAS integrate_info
-        节点那次重复的按 ID 取 SOP 请求；get_knowledge 命中同一 access_key
-        时直接复用缓存，查其它 ID 才走 QUERY_KNOWLEDGE_BY_IDS_URL。
+        main_sop / sop_cache 直接来自本轮检索结果；get_knowledge 命中同一
+        access_key 时直接复用缓存，查其它 ID 才走 QUERY_KNOWLEDGE_BY_IDS_URL。
         """
         matched = state.get("matched_qa") or []
         first: dict[str, Any] = (

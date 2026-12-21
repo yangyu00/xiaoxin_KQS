@@ -48,7 +48,7 @@ WORKDIR /app
 # 依赖不变时复用缓存，不必重跑 pip。requirements.lock.txt 由 ./scripts/relock.sh
 # 生成（--python-version 3.12），固定全部传递依赖的精确版本与 sha256 hash；
 # --require-hashes 让 pip 拒绝任何未锁定 / 被篡改的包。pyproject.toml 仅作为声明源
-# 与元数据，构建期不再从它动态解析依赖（tomllib 动态读清单的在线 pip 路径已废弃）。
+# 与元数据，构建期不再从它动态解析依赖。
 # 注意这是「联网按锁安装」路径：FROM 在线拉取、pip 按锁从 index 下载 wheel；
 # 离线环境请改用主交付归档，其 L2 已离线展开 78 个 wheel。
 COPY requirements.lock.txt /opt/kqs/requirements.lock.txt

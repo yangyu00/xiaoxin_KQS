@@ -55,7 +55,6 @@ def emit_processing(
 
 
 # ---- /ask 冻结事件形状的集中构造 ----
-# 下列工厂把原先散落在 services / agents / workflow 各处的手写事件字典收口到一处。
 # 键名与插入顺序逐字复刻原实现（routes.py 用 json.dumps 按插入序输出），
 # 调用点仍传入自己的 get_stream_writer()，不新增事件类型、不改 current_node。
 

@@ -1,7 +1,6 @@
 """get_zhice_info：智策中枢查询工具，图表事件由工具直接写出。
 
-impl 与 @tool 薄壳分离：确定性分发（app.agents.dispatch）直接调 impl，
-不再经 .ainvoke 处理 InjectedState 注入。
+impl 与 @tool 薄壳分离：确定性分发（app.agents.dispatch）直接调 impl。
 """
 from __future__ import annotations
 

@@ -87,7 +87,7 @@ async def get_knowledge_impl(params: dict[str, Any], state: dict[str, Any]) -> s
         action = _build_actions(str(metadata.get("查询sql/接口") or ""))
         if action is not None:
             response_data.update(action)
-            # run_actions 接收单条或多条；结果写入 tool_result，不再回注给模型自由决定
+            # run_actions 接收单条或多条；结果写入 tool_result
             result = await run_actions(
                 [action],
                 state=state,

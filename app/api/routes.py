@@ -179,7 +179,6 @@ async def _refresh_startup_degraded(ctx) -> list[str]:
 
     不每次 /ready 都探 LLM（会变成上游压测）：只有 TTL 到期的标签才重探一次，
     并带短超时避免慢上游拖住编排系统的健康检查；失败则刷新时间戳等待下个 TTL。
-    老装配对象若仍用 list 形态，直接按列表返回，保持兼容。
     """
     degraded = getattr(ctx, "startup_degraded", None)
     if not isinstance(degraded, dict) or not degraded:

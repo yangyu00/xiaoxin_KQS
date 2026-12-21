@@ -10,6 +10,10 @@
   两条容器路径统一用 3.12：主交付归档 L1 为 Python 3.12.12，源码重建 Dockerfile 为
   python:3.12-slim；容器内运行时、离线依赖与命令已由自包含归档提供，无需联网装依赖。
   外部上游（三个 LLM 端点、GBase、Redis、MinIO、RAG 与各 *_URL）由部署方在容器外提供；
+  属外部依赖，获取渠道 / 责任人：待部署方填写（仓库不提供取值）。
+  INT_LLM_* / ANS_LLM_* / EXEC_LLM_* 的 BASE_URL / API_KEY / MODEL_NAME、
+  MINIO_ACCESS_KEY / MINIO_SECRET_KEY、GBASE_USER / GBASE_PASSWORD 缺一即由
+  Settings.validate() 阻断启动；其余键缺失使用 app/core/settings.py 内默认值，不阻断启动。
   启动期只访问 GBase 与三个 LLM 端点，其余在请求期按需访问。
 
 2. 准备配置

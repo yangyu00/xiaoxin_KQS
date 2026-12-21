@@ -4,7 +4,7 @@
 # 本项目的三条运行约束：
 #   1. 容器内进程 uid/gid = 执行本脚本的宿主机用户（--user "$(id -u):$(id -g)"）
 #   2. --security-opt seccomp=unconfined
-#   3. 整个项目目录直接 bind mount 到 /app（不再单独挂 .env）
+#   3. 整个项目目录直接 bind mount 到 /app
 #      宿主机文件属主本来就是运行者，与 --user 一致，源码 / 日志 / .env 都可直接改。
 #
 # 两个 tag 严格隔离：build 模式只用 BUILD_IMAGE_TAG，绝不覆盖已 load 的 IMAGE_TAG。

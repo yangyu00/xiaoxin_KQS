@@ -106,10 +106,7 @@ def initial_state(
 def has_final_answer(state: GraphState) -> bool:
     """全图统一的「是否已有终态答案」判定。
 
-    历史上路由里 ``is not None`` 与 truthy 混用，让 ``final_answer`` 形成
-    None / "" / 文本三态："" 在部分节点表示「继续流程」，在另一些节点却又被
-    当作「已有答案、直接进答案生成」。同时 answer_generation 用的是 truthy 判断，
-    口径并不一致。这里把 None / "" / 纯空白统一收敛为「无答案」。
+    None / "" / 纯空白统一收敛为「无答案」。
     """
     answer = state.get("final_answer")
     return bool(answer and str(answer).strip())

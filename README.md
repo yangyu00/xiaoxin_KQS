@@ -40,7 +40,6 @@ xiaoxin_kqs/
 ├── tests/                       # 纯逻辑单元测试（无需外部服务；含 test_refactor_p0/p2.py 整改回归）
 │   └── manual/                  # 需外部服务的手动连通性 / 冒烟脚本
 ├── scripts/                     # check_lock.py 锁校验 / relock.sh 重新解析锁
-├── .github/workflows/ci.yml      # CI：语法 / 锁一致性 / ruff / pytest
 ├── .dockerignore                # 构建上下文排除清单
 ├── .gitignore                   # 版本控制排除规则
 ├── pyproject.toml
@@ -346,6 +345,7 @@ contextvars 槽中，不进入 `GraphState`：状态保持为可序列化纯数�
 | `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`、`GBASE_USER` / `GBASE_PASSWORD` | 同上，阻断启动 | （待部署方填写；仓库不提供取值） |
 | `GBASE_HOST` / `GBASE_PORT`、`REDIS_HOST` / `REDIS_PORT`、`RAG_SERVICE_URL` 及 `settings.py` 中其余 `*_URL` 端点 | `Settings` 使用代码内默认值，不阻断启动 | （待部署方填写；仓库不提供取值） |
 | `NK_BALANCE_*` / `NK_BAOYUEFEI_*` 的 `BASE_URL` / `CLIENT_ID` / `CLIENT_SECRET`（`app/core/settings.py` 声明，`app/data_acquisition/party_interfaces/nengkai/client.py` 从 `Settings` 读取） | 缺失或不可达时该业务请求无法到达上游，`InfoQueryService._safe_query` 把异常转成「查询失败: ...」/「执行异常: ...」文本回填 `ref_info`（推断，属外部依赖） | （待部署方填写；仓库不提供取值） |
+| `MINIO_HOST`（外部固定上游，固定地址） | `Settings.validate()` 拒绝 `${SELF_HOST}` 占位与空值，阻断启动 | （待部署方填写；仓库不提供取值） |
 
 `INT_LLM_FALLBACK_*` / `ANS_LLM_FALLBACK_*` / `EXEC_LLM_FALLBACK_*` 同属外部依赖但为可选项，留空即不启用熔断切换，不影响启动。
 
@@ -467,7 +467,7 @@ flowchart TD
 | `get_similar_qa` | 把 `candidate_qa` 组装成 `SearchResultItem`，发 `get_similar_qa` 事件（`search_results`）；`/getSimilarQA` 从该事件取回 `results`。节点只回写 `error`。 | 无状态回滚；错误前缀「获取相似QA」 |
 | `qa_match` | 用 LLM 从候选中择优，命中唯一项或走兜底匹配，并据 `metadata` 判断跳转 / 多接口 / 用户信息查询需求；产出 `matched_qa` / `needs_info_query` / `needs_redirection` / `redirection_uri` / `final_answer`。 | 复位 `needs_info_query` / `needs_redirection`，`final_answer=NO_MATCH`；错误前缀「QA匹配失败」 |
 | `info_query` | 并发调用用户信息 / 能开接口，为 `matched_qa` 注入 `ref_info`，统一号码口径并写 Redis 历史映射；产出 `matched_qa` / `zc_query_parameter` / `nk_query_parameter` / `cached_phone` / `extracted_info` / `after_info_query`。 | `after_info_query=True`；错误前缀「UserInfo查询失败」 |
-| `redirection` | 按 `redirection_uri` 发 `redirection` 事件（含 `access_key` / `cached_phone` / `session_id` / `redirection_uri`），并回写 `access_key` / `cached_phone`。 | `final_answer=OUT_OF_SCOPE` |
+| `redirection` | 按 `redirection_uri` 发 `redirection` 事件（含 `access_key` / `cached_phone` / `session_id` / `redirection_uri`），并回写 `access_key` / `cached_phone`。 | `on_error={}`（由 `make_node` 统一写 `error`） |
 | `answer_generation` | 已有 `final_answer` 时直接推送；否则按匹配条目的 SOP 原文与 `ref_info` 调 `LLMService.invoke_stream` 流式生成，逐块发 `answer_chunk`，`api_code` 命中 `YESY_ZJYEBD` 或 `baoyuefei` 时另发 `formTable`；产出 `final_answer` / `access_key` / `attachment_exists`。 | `final_answer=OUT_OF_SCOPE` |
 | `attachment_judge` | 据 `attachment_exists` 与最终回答判断是否展示附件：确定性检测答案末尾窗口内的「见附件」族引用（含变体白名单、末尾约束、紧邻否定词排除），不调用 LLM；发 `attachment_judge` 事件（`access_key` / `show_attachment`）；产出 `show_attachment`。 | `show_attachment=False` |
 | `multi_api` | 在节点内直接跑 Executor Agent：由本轮 `retrieved_qa` / `matched_qa` 构造 `main_sop` / `sop_cache`，工具经 `AgentGateway` 复用 KQS 取数客户端，`EventAdapter` 翻译事件；可置 `needs_redirection` / `redirection_uri`；产出 `final_answer` / `needs_redirection` / `redirection_uri`。 | `final_answer=OUT_OF_SCOPE` |
@@ -528,27 +528,6 @@ GBase 池的 `connect()` 幂等且并发安全，`probe()` 必要时先惰性建
 
 本轮整改以「**不动 `/ask` 的 SSE 契约**」为前提，包体取自 codeload 的 master tarball（解压后 151 个文件），未使用网页快照或推测补全。冻结项：`/ask` 与 `/getSimilarQA` 的请求字段、SSE 事件类型集合与各事件键 / 字段插入顺序、`data: [DONE]`、`X-Request-ID`、14 个 `NodeSpec` 的 emit 白名单、9 条条件边 / 5 条静态边、`GraphState` 33 键、`.env` 77 键集合与 `SELF_HOST` 注入口径、两份锁文件，以及 `run.sh` 的 `docker run` 启动参数。契约金标准测试与原始包逐字节比对均确认未动。
 
-**P0 · 冲突纠错**
-
-- 未知能开接口不再静默成功（`nk.py`）：原返回 `success=True` + 空 `data`，agent 会拿空数据继续生成答案；改为 `success=False` 并带明确错误串。
-- 流式配额等待失败的熔断成对记账（`infrastructure/llm/client.py`）：`check()` 已占半开名额，而 `limiter.acquire()` 抛错不在原 `except BaseException` 覆盖内，会泄漏名额、主端无法自愈；现单独 `record_failure()` 后上抛，与 `GovernanceCallbackHandler.on_llm_start` 一致。
-- 时间预取槽改用共享可变容器（`core/tasks.py`）：原 `_var.set(task)` 只写入 LangGraph 子任务的 context 副本，`info_query` 读不到，预取白做最后被取消；现与 `_tasks` 同策略存可变 dict。
-- `NodeSpec` 一致性断言（`workflow/tracking.py`、`nodes.py`）：`__post_init__` 校验 `on_error ⊆ emit`；删除 `REDIRECTION` 的 `on_error={"final_answer": OUT_OF_SCOPE}` 死配置（该节点后直接 END 且字段不在 emit 内），`make_node` 仍统一记 `error`。
-- `final_answer` 三态归一（`domain/state.py`、`workflow/routing.py`）：新增 `has_final_answer()` / `final_answer_text()`，`None` / `""` / 纯空白统一视为无答案；路由中 `is not None` 与 truthy 混用全部替换。
-
-**P1 · 收敛冗余与工程规范**
-
-- 通用 TTL+LRU 缓存（新增 `infrastructure/ttl_cache.py`）：`api_code_extend`、`keywords_client`、`rule_match` 三处自管的 `dict + monotonic + asyncio.Lock` 统一为 `TTLCache`，用 `MISSING` 哨兵区分「未命中」与合法空值，缓存键仍带 url、仍只缓存成功且非空结果、单飞语义保留；`zc.py` 用 Redis 跨实例缓存，语义不同未并入。
-- SSE 事件形状集中构造（`core/stream_events.py` 及 9 个调用点）：9 个事件工厂逐字复刻原字典的键与插入顺序，调用点仍传自己的 `get_stream_writer()`；`EventAdapter` 继续独占 `multi_api` 分支翻译，`skip_connection` 的历史日志回放保持原样。
-- 旧层标注现代化与规则集对齐：自动修复 235 项（PEP 585 标注、import 排序、`zip(strict=)` 等）；`E501` 显式列入 `pyproject.toml` 的 `ignore` 并注明理由（提示词 / 话术 / 契约文本按业务语义保持单行，折行会把换行带进模型或前端文本），`B904` 补 `from exc`；验收命令改为与声明规则集一致的 `ruff check .`。
-- CI 落地（新增 `.github/workflows/ci.yml`）：按 dev 锁 `--require-hashes` 安装 → `compileall` → `check_lock.py` → `ruff check .` → `pytest -q`。
-
-**P2 · 长久高效运行**
-
-- `/ask` 端到端上限、并发上限、显式递归上限（`api/routes.py`、`core/defaults.py`）：`ASK_TIMEOUT_SECONDS=600` 在「等待下一个事件」的间隙判定，到点正常发 `[DONE]` 收尾、不抛异常、不引入跨 `yield` 的取消，15 秒心跳不变；`MAX_CONCURRENT_REQUESTS=32` 为等待式信号量（按 event loop 惰性重建，超限排队不拒绝），覆盖 `/ask` 与 `/getSimilarQA`；`WORKFLOW_RECURSION_LIMIT=40` 经 `astream(config=...)` 显式下发。三者都是代码内常量，不占 `.env` 的 77 键集合。
-- 启动期降级快照可自愈（`bootstrap.py`、`api/routes.py`）：`startup_degraded` 由 `list[str]` 改为 `dict[str, float]`（label → 时间戳）；`/ready` 在 `STARTUP_DEGRADED_TTL_SECONDS=300` 到期后按标签做一次短超时（`STARTUP_REPROBE_TIMEOUT_SECONDS=5`）重探，成功即清除、失败刷新时间戳，不每次 `/ready` 都打上游。
-- 时间口径收口（新增 `core/clock.py`）：7 处 `datetime.now()` 统一为 `clock.now()`，行为与原先完全一致（naive datetime，容器本地时区），时间基准只剩一处。
-- `RUN_MODE` 默认 PROD（`core/settings.py`）：原默认 `TEST` 会给 Executor 系统提示追加调试语句；非 PROD 仍只发 `RuntimeWarning` 不阻断。
 
 **经复核保持原状的项（不盲目改）**
 
@@ -574,8 +553,10 @@ curl -s http://127.0.0.1:23333/ready                # 就绪探针验收
 ```
 
 判定标准：`pytest -q` 以 `254 passed` / `13 subtests passed` 结束；`ruff check .` 以 `All checks passed!` 结束；
-`python scripts/check_lock.py` 输出「锁文件校验通过」；`compileall` 静默且退出码为 0 即通过。`RUN_MODE` 默认改为 PROD 后，测试套不再产生 `RuntimeWarning`。CI 以 `.github/workflows/ci.yml` 执行同一组命令。
+`python scripts/check_lock.py` 输出「锁文件校验通过」；`compileall` 静默且退出码为 0 即通过。`RUN_MODE` 默认改为 PROD 后，测试套不再产生 `RuntimeWarning`。
 新增整改回归共 15 条（`test_refactor_p0.py` 5 条、`test_refactor_p2.py` 6 条、`test_deployment_mount_contract.py` 4 条），加上原有 239 条共 254 条；契约金标准 `tests/test_l2_contract_golden.py` 与 `tests/test_resilience_refactor.py` 原样通过，可确认 `/ask` 的 SSE 契约未被改动。
+
+`GET /ready` 验收信号：返回 200 且 `status=ready`（`checks` 全真、`startup.degraded` 为空）视为就绪；返回 503 且 `status=degraded` 表示上游未就绪或启动期预热降级，编排系统据此暂缓接入流量。
 这些检查不依赖外部服务（锁校验纯离线，安装环节按锁中的 sha256 校验）；`tests/test_llm_infrastructure.py` 用假 LLM 覆盖配额、缓存、熔断、备用端点、结构化校验与内容级重试，`tests/test_resilience_refactor.py` 覆盖请求级任务回收、SSE 心跳、就绪探针、超时策略、限流最大等待、日志截断与治理状态清理，`tests/test_internal_refactor.py` 覆盖显式状态写回、策略对象唯一、共享工具与常量、失败值不缓存等内部约定，`tests/test_refactor_p0.py` / `tests/test_refactor_p2.py` 覆盖本次整改的冲突纠错与长跑约束，`tests/test_deployment_mount_contract.py` 锁住「整目录挂载 + --user 覆盖」的部署形态，`tests/manual/` 下的脚本需在上游全部可达后手动执行。
 
 `tests/manual/` 脚本的执行命令与可判定成功信号（成功信号取自脚本 stdout 打印）：

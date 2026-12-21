@@ -1,7 +1,6 @@
 """进程内 TTL + LRU 缓存：统一各处「低频变动上游数据」的缓存口径。
 
-替换 api_code_extend / keywords_client / rule_match 里各自手写的
-``dict + time.monotonic() + asyncio.Lock``，集中处理：
+集中处理：
 
 - 过期判定与 LRU 淘汰（基于 OrderedDict，max_entries=0 表示不限条目数）；
 - 值可以是空串 / 空列表等合法假值，用 ``MISSING`` 哨兵与「未命中」区分；

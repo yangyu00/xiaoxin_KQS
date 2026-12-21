@@ -256,7 +256,7 @@ class AppContext:
         )
         self.exec_agent = ExecutorAgentRunner(llm_exec, self.agent_gateway, self.settings)
         # 主备选择与「首事件前失败补切」的唯一入口，与 LLMService 共用同一份
-        # CallPolicy；两个开关默认关闭，装配后行为与改造前一致。
+        # CallPolicy；两个开关默认关闭。
         self.agent_dispatcher = AgentDispatcher(
             exec_llm=llm_exec,
             runner=self.exec_agent,

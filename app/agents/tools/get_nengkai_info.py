@@ -23,7 +23,7 @@ class NengkaiQueryArgs(BaseModel):
 
 
 async def get_nengkai_info_impl(params: dict[str, Any], state: dict[str, Any]) -> str:
-    """确定性实现：复用 NKClient.query，形态与融合前 KAS 工具返回一致。"""
+    """确定性实现：复用 NKClient.query。"""
     from app.agents.gateway import AgentGateway
 
     gateway: AgentGateway = state["gateway"]
@@ -50,7 +50,7 @@ async def get_nengkai_info_impl(params: dict[str, Any], state: dict[str, Any]) -
             })
         data = result.get("data")
         if api_name == "baoyuefei":
-            # NKClient 返回的是 BUSIINFOS 列表；图表与展示转换与 KAS 一致
+            # NKClient 返回的是 BUSIINFOS 列表
             items = extract_busiinfos({"result": {"BUSIINFOS": data}})
             get_stream_writer()(form_table_event(3, items))
             return dumps({"code": 0, "msg": "success", "data": to_display(items)})
