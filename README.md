@@ -14,7 +14,7 @@
 
 外部 HTTP 统一由 `app/infrastructure/http.py` 的共享连接池与 `TimeoutPolicies` 超时表管理，全部依赖经 `AppContext` 显式注入并在 `aclose()` 释放；请求级后台预取任务由 `app/core/tasks.py` 登记，在 HTTP 层 `finally` 统一取消回收，客户端断连不会留下悬挂协程。
 
-运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 77 个键（含 SELF_HOST，其中 68 项为必用键、9 项为可选备用端点：INT/ANS/EXEC 各 3 项）；`Settings.validate()` 校验 INT/ANS/EXEC LLM、MinIO、GBase 三组必填项，并检查 `.env` 中 `${SELF_HOST}` 占位符是否已解析，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
+运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile` 单阶段构建，仅提供运行时 + 依赖层；实际运行的源码由整目录挂载提供）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 77 个键（含 SELF_HOST，其中 68 项为必用键、9 项为可选备用端点：INT/ANS/EXEC 各 3 项）；`Settings.validate()` 校验 INT/ANS/EXEC LLM、MinIO、GBase 三组必填项，并检查 `.env` 中 `${SELF_HOST}` 占位符是否已解析，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
 
 时间口径依赖容器本地时区：全应用唯一的「当前时间」入口是 `app/core/clock.py:now()`（无时区信息的 naive datetime，与上游 `YYYY-MM-DD HH:mm:ss` 口径一致），`app/services/parameters.py` 的 `parse_time_range` / `compute_cycle`、`app/services/answer_generation.py`、`app/agents/middleware.py` 等一律经由它取时；`Dockerfile` 固定 `TZ=Asia/Shanghai`，`settings.py` 未提供 `TZ` 应用配置项，部署时需确认该时区与业务口径一致。
 
@@ -46,10 +46,9 @@ xiaoxin_kqs/
 ├── pyproject.toml
 ├── requirements.lock.txt        # 生产锁：66 个包的精确版本与 sha256
 ├── requirements-dev.lock.txt    # 开发锁：71 个包（生产锁 + 开发包）
-├── Dockerfile                   # 单阶段容器构建（不含 compose 编排）
+├── Dockerfile                   # 单阶段：运行时 + 依赖层，/app 为空挂载点（不含 compose 编排）
 ├── run.sh                       # 一键运行 / 导入 / 重建 / 探活编排脚本
 ├── how_to_run.txt               # 运行说明
-├── REFACTOR.md                  # 整改清单与未动项说明
 ├── .env                         # 随包交付的配置，共 77 个键（含 SELF_HOST）
 └── .env.example                 # 字段模板，用于换环境时对照
 ```
@@ -128,12 +127,15 @@ Redis（`REDIS_HOST` / `REDIS_PORT`）、MinIO、`RAG_SERVICE_URL` 等其余外�
 ### Docker 常驻
 
 随包 `Dockerfile` 为单阶段构建（基础镜像 `python:3.12-slim`，`requires-python >= 3.11`
-无上界、3.12 满足；与主交付归档的 3.12 运行时同大版本），仅把 `pyproject.toml`、
-`README.md`、`requirements.lock.txt` 与 `app/` 打进镜像，依赖层以
-`pip install --require-hashes -r requirements.lock.txt` 联网安装锁定版本，**不复制 `.env`**。
+无上界、3.12 满足；与主交付归档的 3.12 运行时同大版本），**只把 `requirements.lock.txt`
+复制进镜像**用于 `pip install --require-hashes` 联网安装锁定版本：镜像内 `/app` 是空挂载点，
+不携带 `app/` 源码、`pyproject.toml` / `README.md`、`logs/` 与 `.env`，也不创建应用用户 / 不设 `USER`。
+实际运行的源码、配置、日志与进程身份全部由「整目录挂载 + `--user` 覆盖」提供；不带 `-v` 直接
+`docker run` 会因找不到 `app` 包启动失败（fail fast），这是预期，不是自包含镜像。构建上下文由
+`.dockerignore` 收窄为仅 `requirements.lock.txt`，凭据与源码不进 daemon。
 
 ```bash
-docker build -t xiaoxin-kqs:src .          # 源码重建态，勿用 xiaoxin-kqs:v2
+docker build -t xiaoxin-kqs:src .          # 运行时+依赖态（须带 -v 启动），勿用 xiaoxin-kqs:v2
 docker run -dit --name xiaoxin_kqs -p 23333:23333 \
   --user "$(id -u):$(id -g)" \
   --security-opt seccomp=unconfined \
@@ -175,16 +177,17 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 
 | 来源 | 提供什么 | 何时变更 |
 | --- | --- | --- |
-| 镜像（`xiaoxin-kqs:v2` 主交付归档 / `xiaoxin-kqs:src` 联网重建态） | Python 3.12 运行时、`ENV TZ=Asia/Shanghai`、按 `requirements.lock.txt` 以 `--require-hashes` 安装的依赖层、镜像内 `HEALTHCHECK` | 仅当 `pyproject.toml` / 两份锁文件 / `Dockerfile` / 基础镜像 / 系统库变更时，用 `./run.sh build` 重建（`src` tag 与 `v2` 启动参数相同，仅 tag 不同） |
+| 镜像（`xiaoxin-kqs:v2` 主交付归档 / `xiaoxin-kqs:src` 联网重建态） | Python 3.12 运行时、`ENV TZ=Asia/Shanghai`、按 `requirements.lock.txt` 以 `--require-hashes` 安装的依赖层、镜像内 `HEALTHCHECK`；仓库内镜像的 `/app` 为空挂载点、不设 `USER` | 仅当 `pyproject.toml` / 两份锁文件 / `Dockerfile` / 基础镜像 / 系统库变更时，用 `./run.sh build` 重建（`src` tag 与 `v2` 启动参数相同，仅 tag 不同） |
 | 宿主机项目目录（挂载到 `/app`） | 实际运行的 `app/` 源码、`.env`、`.env.example`、`logs/`、`tests/`、`scripts/` | 随时可直接编辑 |
 
 关键点与口径：
 
-- **挂载会遮蔽镜像内的 `/app`**：`Dockerfile` `COPY` 进去的 `app/`，以及主交付归档 L3 层自带的完整源码，运行时都被挂载卷覆盖，这是预期行为。因此宿主机项目目录必须完整——`run.sh` 启动前会校验 `.env` 与 `app/` 存在，并回显「项目挂载：<项目根> -> /app（可写；改源码 / .env 后重启容器生效）」；自包含归档也不能代替宿主机目录。
+- **以整目录挂载为唯一源码来源**：`Dockerfile` 不再 `COPY app/`，镜像内 `/app` 为空挂载点，不存在「镜像内源码被遮蔽」；主交付归档（外部）L3 层自带的完整源码仍会被 `-v` 覆盖，属无害冗余。因此宿主机项目目录必须完整——`run.sh` 启动前会校验 `.env` 与 `app/` 存在，并回显「项目挂载：<项目根> -> /app（可写；改源码 / .env 后重启容器生效）」；自包含归档也不能代替宿主机目录。
 - **日常改动只需重启**：修改 `app/` 下任意代码、`.env` 配置、`HEARTBEAT_INTERVAL_SECONDS` 一类常量后，执行 `docker restart xiaoxin_kqs`（或 `./run.sh stop && ./run.sh start`）让 uvicorn 重新加载挂载卷内容即可；`--restart unless-stopped` 是容器的自动重启策略，不影响这条手动路径。
 - **日志随挂载卷持久化**：loguru 写 `/app/logs/app.log`，删容器不丢数据；排障时 `X-Request-ID` 响应头与日志中的 `request_id` 一致。
 - **排障要认两份来源**：镜像内依赖层与挂载卷内源码彼此独立，出现「代码已改但行为未变」或版本不符时，用 `docker inspect <容器>` 核对 `Mounts`、`./run.sh image` 核对镜像 `RepoTags` / `Entrypoint` / `Cmd`；改依赖必须重建镜像，只重启容器不会更新依赖层。
-- **不动契约面**：该设计下 `Dockerfile` 保持单阶段构建目标不变（与「拆镜像构建目标」是两件事），`run.sh` 三条固定约束（uid/gid 一致、`--security-opt seccomp=unconfined`、整目录挂载）、`.env` 77 键集合与 `SELF_HOST` 注入口径均不变。
+- **身份只由 `--user` 决定**：镜像不创建 `app` 用户、不做 `chown`、不设 `USER`（默认 root），由 `--user "$(id -u):$(id -g)"` 覆盖为运行者；挂载卷内文件属主本就是运行者，天然可写，`logs/` 由 `run.sh` 启动前以运行者身份 `mkdir -p` 创建。
+- **不动契约面**：`Dockerfile` 保持单阶段构建目标不变（与「拆镜像构建目标」是两件事），`run.sh` 三条固定约束（uid/gid 一致、`--security-opt seccomp=unconfined`、整目录挂载）、`.env` 77 键集合与 `SELF_HOST` 注入口径均不变。
 
 ## 换服务器配置：SELF_HOST
 
@@ -519,24 +522,61 @@ GBase 池的 `connect()` 幂等且并发安全，`probe()` 必要时先惰性建
 - **共享工具的位置**：`app/agents/_json.py` 的 `maybe_json` 是 `dispatch` 与 `middleware` 的唯一实现。放在 agents 包下而非 `tools` 包下，是为了避免 `tools/__init__` 重导出 → `get_knowledge` → `dispatch` 的运行时循环导入；新增共享模块时应沿用这一层位原则。
 - **常量与缓存口径**：固定知识 ID 集中在 `app/resources/spec_ids.py`（不新增环境变量键）；`api_code_extend` 与 `keywords_client` 一致，只缓存成功且非空的返回值。`.idea/` 随 tarball 存在，由 `.gitignore` 排除版本控制。
 
+`node_durations` 无上限与 `GovernanceCallbackHandler.prune()` 被现有测试断言为既有约定，均保留；两个「包级循环依赖」经复核是 `__init__` 重导出造成的分析口径伪环，非运行时循环依赖。以下项会踩到契约线，需单独评审后再动，当前保持原状：索引口径统一（涉及 `candidate_qa` 字段与 `/getSimilarQA` 结果）、`multi_api` 双编排合并、治理状态外部化支持多副本、拆镜像构建目标与 `.env` 键集合。
 
-以下项会踩到契约线，需单独评审后再动，当前保持原状：索引口径统一（涉及 `candidate_qa` 字段与 `/getSimilarQA` 结果）、`multi_api` 双编排合并、治理状态外部化支持多副本、拆镜像构建目标与 `.env` 键集合。
+### 整改记录（结构 / 冲突 / 长跑能力）
 
-已收口并回归验证的项（详见 `REFACTOR.md`）：SSE 事件构造统一到 `app/core/stream_events.py` + `EventAdapter`、`/ask` 端到端超时与并发上限、`/ready` 启动期降级快照 TTL 自愈、时间口径统一到 `app/core/clock.py`、进程内 TTL 缓存统一到 `app/infrastructure/ttl_cache.py`、静态检查规则集与 CI 对齐。集合变更。`node_durations` 无上限与 `GovernanceCallbackHandler.prune()` 被现有测试断言为既有约定，均保留；两个「包级循环依赖」经复核是 `__init__` 重导出造成的分析口径伪环，非运行时循环依赖。
+本轮整改以「**不动 `/ask` 的 SSE 契约**」为前提，包体取自 codeload 的 master tarball（解压后 151 个文件），未使用网页快照或推测补全。冻结项：`/ask` 与 `/getSimilarQA` 的请求字段、SSE 事件类型集合与各事件键 / 字段插入顺序、`data: [DONE]`、`X-Request-ID`、14 个 `NodeSpec` 的 emit 白名单、9 条条件边 / 5 条静态边、`GraphState` 33 键、`.env` 77 键集合与 `SELF_HOST` 注入口径、两份锁文件，以及 `run.sh` 的 `docker run` 启动参数。契约金标准测试与原始包逐字节比对均确认未动。
+
+**P0 · 冲突纠错**
+
+- 未知能开接口不再静默成功（`nk.py`）：原返回 `success=True` + 空 `data`，agent 会拿空数据继续生成答案；改为 `success=False` 并带明确错误串。
+- 流式配额等待失败的熔断成对记账（`infrastructure/llm/client.py`）：`check()` 已占半开名额，而 `limiter.acquire()` 抛错不在原 `except BaseException` 覆盖内，会泄漏名额、主端无法自愈；现单独 `record_failure()` 后上抛，与 `GovernanceCallbackHandler.on_llm_start` 一致。
+- 时间预取槽改用共享可变容器（`core/tasks.py`）：原 `_var.set(task)` 只写入 LangGraph 子任务的 context 副本，`info_query` 读不到，预取白做最后被取消；现与 `_tasks` 同策略存可变 dict。
+- `NodeSpec` 一致性断言（`workflow/tracking.py`、`nodes.py`）：`__post_init__` 校验 `on_error ⊆ emit`；删除 `REDIRECTION` 的 `on_error={"final_answer": OUT_OF_SCOPE}` 死配置（该节点后直接 END 且字段不在 emit 内），`make_node` 仍统一记 `error`。
+- `final_answer` 三态归一（`domain/state.py`、`workflow/routing.py`）：新增 `has_final_answer()` / `final_answer_text()`，`None` / `""` / 纯空白统一视为无答案；路由中 `is not None` 与 truthy 混用全部替换。
+
+**P1 · 收敛冗余与工程规范**
+
+- 通用 TTL+LRU 缓存（新增 `infrastructure/ttl_cache.py`）：`api_code_extend`、`keywords_client`、`rule_match` 三处自管的 `dict + monotonic + asyncio.Lock` 统一为 `TTLCache`，用 `MISSING` 哨兵区分「未命中」与合法空值，缓存键仍带 url、仍只缓存成功且非空结果、单飞语义保留；`zc.py` 用 Redis 跨实例缓存，语义不同未并入。
+- SSE 事件形状集中构造（`core/stream_events.py` 及 9 个调用点）：9 个事件工厂逐字复刻原字典的键与插入顺序，调用点仍传自己的 `get_stream_writer()`；`EventAdapter` 继续独占 `multi_api` 分支翻译，`skip_connection` 的历史日志回放保持原样。
+- 旧层标注现代化与规则集对齐：自动修复 235 项（PEP 585 标注、import 排序、`zip(strict=)` 等）；`E501` 显式列入 `pyproject.toml` 的 `ignore` 并注明理由（提示词 / 话术 / 契约文本按业务语义保持单行，折行会把换行带进模型或前端文本），`B904` 补 `from exc`；验收命令改为与声明规则集一致的 `ruff check .`。
+- CI 落地（新增 `.github/workflows/ci.yml`）：按 dev 锁 `--require-hashes` 安装 → `compileall` → `check_lock.py` → `ruff check .` → `pytest -q`。
+
+**P2 · 长久高效运行**
+
+- `/ask` 端到端上限、并发上限、显式递归上限（`api/routes.py`、`core/defaults.py`）：`ASK_TIMEOUT_SECONDS=600` 在「等待下一个事件」的间隙判定，到点正常发 `[DONE]` 收尾、不抛异常、不引入跨 `yield` 的取消，15 秒心跳不变；`MAX_CONCURRENT_REQUESTS=32` 为等待式信号量（按 event loop 惰性重建，超限排队不拒绝），覆盖 `/ask` 与 `/getSimilarQA`；`WORKFLOW_RECURSION_LIMIT=40` 经 `astream(config=...)` 显式下发。三者都是代码内常量，不占 `.env` 的 77 键集合。
+- 启动期降级快照可自愈（`bootstrap.py`、`api/routes.py`）：`startup_degraded` 由 `list[str]` 改为 `dict[str, float]`（label → 时间戳）；`/ready` 在 `STARTUP_DEGRADED_TTL_SECONDS=300` 到期后按标签做一次短超时（`STARTUP_REPROBE_TIMEOUT_SECONDS=5`）重探，成功即清除、失败刷新时间戳，不每次 `/ready` 都打上游。
+- 时间口径收口（新增 `core/clock.py`）：7 处 `datetime.now()` 统一为 `clock.now()`，行为与原先完全一致（naive datetime，容器本地时区），时间基准只剩一处。
+- `RUN_MODE` 默认 PROD（`core/settings.py`）：原默认 `TEST` 会给 Executor 系统提示追加调试语句；非 PROD 仍只发 `RuntimeWarning` 不阻断。
+
+**经复核保持原状的项（不盲目改）**
+
+- **HEALTHCHECK 仍轮询 `/health`**：改成 `/ready` 会让一次上游抖动把容器标记 unhealthy，违背「上游抖动不应触发容器重启」的设计；就绪由编排系统读 `/ready` 控制流量接入。
+- **镜像构建 / 挂载策略**：由部署方拍板「以整目录挂载、`--user` 覆盖为准」收口，见上文「镜像与源码脱钩」；`Dockerfile` 只装运行时 + 依赖，`/app` 为空挂载点，`run.sh` 的 `docker run` 参数一行未动，`tests/test_deployment_mount_contract.py` 锁住该口径。
+- **limiter / breaker 状态仍为进程内**：这是「多副本」的前提条件而非本次整改项，外置需共享存储与一致性设计。
+
+**部署侧需要知道的变化**
+
+1. 单次 `/ask` 超 600 秒正常以 `[DONE]` 收尾；同时在途请求超 32 会排队而不是被拒绝。两个值在 `app/core/defaults.py`，按机器规格调整。
+2. 启动期 LLM 预热失败的降级标签最长 300 秒后自动重探恢复，无需重启实例清除。
+3. 换环境若不显式设置 `RUN_MODE`，默认即为 `PROD`（不再带调试提示）。
+4. 镜像只装运行时与依赖，`app/` 源码、`.env`、`logs/` 必须随 `-v <项目根>:/app` 提供；不带挂载启动会 fail fast，进程身份只由 `--user` 决定。
 
 ## 验证
 
 ```bash
 python -m compileall -q app tests scripts          # 全量语法检查
 python scripts/check_lock.py                      # 依赖声明与锁一致性
-pytest -q                                        # 250 个纯逻辑单元测试（含整改回归）
+pytest -q                                        # 254 个纯逻辑单元测试（含整改回归）
 ruff check .                                     # 与 pyproject.toml 声明的规则集一致
 curl -s http://127.0.0.1:23333/ready                # 就绪探针验收
 ```
 
-判定标准：`pytest -q` 以 `250 passed` / `13 subtests passed` 结束；`ruff check .` 以 `All checks passed!` 结束；
+判定标准：`pytest -q` 以 `254 passed` / `13 subtests passed` 结束；`ruff check .` 以 `All checks passed!` 结束；
 `python scripts/check_lock.py` 输出「锁文件校验通过」；`compileall` 静默且退出码为 0 即通过。`RUN_MODE` 默认改为 PROD 后，测试套不再产生 `RuntimeWarning`。CI 以 `.github/workflows/ci.yml` 执行同一组命令。
-这些检查不依赖外部服务（锁校验纯离线，安装环节按锁中的 sha256 校验）；`tests/test_llm_infrastructure.py` 用假 LLM 覆盖配额、缓存、熔断、备用端点、结构化校验与内容级重试，`tests/test_resilience_refactor.py` 覆盖请求级任务回收、SSE 心跳、就绪探针、超时策略、限流最大等待、日志截断与治理状态清理，`tests/test_internal_refactor.py` 覆盖显式状态写回、策略对象唯一、共享工具与常量、失败值不缓存等内部约定，`tests/test_refactor_p0.py` / `tests/test_refactor_p2.py` 覆盖本次整改的冲突纠错与长跑约束，`tests/manual/` 下的脚本需在上游全部可达后手动执行。
+新增整改回归共 15 条（`test_refactor_p0.py` 5 条、`test_refactor_p2.py` 6 条、`test_deployment_mount_contract.py` 4 条），加上原有 239 条共 254 条；契约金标准 `tests/test_l2_contract_golden.py` 与 `tests/test_resilience_refactor.py` 原样通过，可确认 `/ask` 的 SSE 契约未被改动。
+这些检查不依赖外部服务（锁校验纯离线，安装环节按锁中的 sha256 校验）；`tests/test_llm_infrastructure.py` 用假 LLM 覆盖配额、缓存、熔断、备用端点、结构化校验与内容级重试，`tests/test_resilience_refactor.py` 覆盖请求级任务回收、SSE 心跳、就绪探针、超时策略、限流最大等待、日志截断与治理状态清理，`tests/test_internal_refactor.py` 覆盖显式状态写回、策略对象唯一、共享工具与常量、失败值不缓存等内部约定，`tests/test_refactor_p0.py` / `tests/test_refactor_p2.py` 覆盖本次整改的冲突纠错与长跑约束，`tests/test_deployment_mount_contract.py` 锁住「整目录挂载 + --user 覆盖」的部署形态，`tests/manual/` 下的脚本需在上游全部可达后手动执行。
 
 `tests/manual/` 脚本的执行命令与可判定成功信号（成功信号取自脚本 stdout 打印）：
 

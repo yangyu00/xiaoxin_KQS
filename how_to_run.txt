@@ -49,7 +49,8 @@
   五件套现状：
     非 root：HOST_UID="$(id -u)" / HOST_GID="$(id -g)"，--user "${HOST_UID}:${HOST_GID}"，
              启动回显「运行身份：  uid:gid（与执行 ./run.sh 的用户一致）」；
-             镜像 config.User 为 0:0，会被运行时 --user 覆盖，属运行时参数不进 config。
+             仓库内 Dockerfile 不设 USER（默认 0:0），主交付归档 config.User 亦为 0:0，
+             一律由运行时 --user 覆盖，属运行时参数不进 config。
     seccomp：固定 --security-opt seccomp=unconfined，回显「安全选项：  seccomp=unconfined」。
     挂卷：PROJECT_DIR="$(pwd -P)"，-v "${PROJECT_DIR}:/app" 放公共段，
           回显「项目挂载：  <项目根> -> /app（可写；改源码 / .env 后重启容器生效）」；
@@ -72,9 +73,11 @@
 5. 自行构建或导入镜像：两条路径各自适用场景
   A 标准 Dockerfile（联网 + daemon 直接 build）：适用于能拉取 python:3.12-slim、
     能访问语言包源的开发 / 构建环境；产出 xiaoxin-kqs:src，与主交付 tag 隔离。
+     镜像只含运行时 + 依赖层，/app 为空挂载点、不设 USER，必须配合 -v + --user 启动。
       docker build -t xiaoxin-kqs:src .
       ./run.sh build
-    只 COPY pyproject.toml / README.md / requirements.lock.txt 与 app/，依赖层单独成层，不复制 .env。
+    只 COPY requirements.lock.txt（到 /opt/kqs/）装依赖；不复制 app/ 源码、.env、logs/，
+    .dockerignore 把构建上下文收窄为该锁文件；不设 USER、不做 chown。
   B 自包含归档（本次主交付，Image Spec v1.2 / docker save 语义）：适用于离线、
     无基础镜像缓存、语言包源不可达的部署环境；load 后无需拉基础镜像、无需联网装依赖。
       docker load -i xiaoxin-kqs-v2.tar
@@ -108,8 +111,8 @@
   docker exec <容器> sh -c 'grep -n "" /app/README.md | head -20'   文档核对
   docker inspect <容器>                        核对挂载与 --user 实际生效值
   ./run.sh health 或 curl -s http://127.0.0.1:23333/health
-  ./run.sh image    核对 Entrypoint 是 /bin/sh /usr/local/bin/docker-entrypoint.sh api
-                    （自包含镜像），避免误把 xiaoxin-kqs:src 当成主交付镜像
+  ./run.sh image    核对 RepoTags / User / Entrypoint / Cmd 分辨镜像来源
+                    （两个 tag 都只提供运行时 + 依赖，一律以 -v + --user 为准）
   上述 docker exec 用到的 sh / ps / ls / grep / head / bash 均在归档 L1 命令集内。
 
 8. 常见问题 Q&A
@@ -135,4 +138,5 @@
      python:3.12-slim 与语言包源。
   Q：执行 ./run.sh build 会不会把已导入的自包含镜像覆盖掉？
   A：不会。build 固定产出 xiaoxin-kqs:src 并用它启动，IMAGE_TAG 保持
-     xiaoxin-kqs:v2；两者相同会被拒绝。误跑时用 ./run.sh image 看 Entrypoint 即可分辨。
+     xiaoxin-kqs:v2；两者相同会被拒绝。两个 tag 的源码 / 身份都由 -v + --user 提供，
+     用 ./run.sh image 看 Entrypoint 即可分辨来源。

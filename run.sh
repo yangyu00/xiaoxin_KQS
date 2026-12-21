@@ -86,8 +86,9 @@ need_docker() {
     docker version >/dev/null 2>&1 || { echo "错误：Docker daemon 不可达（docker version 失败）。" >&2; exit 1; }
 }
 
-# 启动前确认目标镜像确实存在：避免把「镜像不存在」误报成 docker run 的含糊错误，
-# 也避免误把源码重建镜像当成自包含镜像来启动（用 ./run.sh image 可进一步核对）。
+# 启动前确认目标镜像确实存在：避免把「镜像不存在」误报成 docker run 的含糊错误。
+# 两个 tag 都只提供运行时 + 依赖层，源码 / .env / logs 一律由 -v 挂载提供；
+# 用 ./run.sh image 可进一步核对镜像来源与 User / Entrypoint / Cmd。
 require_image() {
     local tag="$1"
     docker image inspect "$tag" >/dev/null 2>&1 || {
@@ -105,7 +106,7 @@ require_project() {
        && -d "${PROJECT_DIR}/app" ]] || {
         echo "错误：${PROJECT_DIR} 不是完整的项目目录（缺 pyproject.toml / README.md / app/）。" >&2
         echo "      整个项目会挂载到 /app，请把 run.sh 放在项目根目录执行。" >&2
-        echo "      自包含归档 L3 已带完整源码，但 -v 会遮蔽它，宿主机仍须有完整项目目录。" >&2
+        echo "      镜像（含自包含归档 L3）只提供运行时与依赖，源码一律由 -v 提供；宿主机须有完整项目目录。" >&2
         exit 1
     }
     if [[ ! -f "${PROJECT_DIR}/.env" ]]; then
@@ -264,7 +265,7 @@ print_tips() {
 项目挂载：  ${PROJECT_DIR} -> /app（可写；改源码 / .env 后重启容器生效）
 安全选项：  seccomp=unconfined
 健康检查：  ./run.sh health          或 curl -s http://127.0.0.1:${PORT}/health
-镜像核对：  ./run.sh image           （确认 Entrypoint 为 docker-entrypoint.sh，即自包含镜像）
+镜像核对：  ./run.sh image           （核对镜像来源；User 一律由 --user 覆盖）
 流式问答：  curl -N -X POST http://127.0.0.1:${PORT}/ask \\
             -H 'Content-Type: application/json' -d '{"question":"怎么重置密码"}'
 相似检索：  curl -s -X POST http://127.0.0.1:${PORT}/getSimilarQA \\

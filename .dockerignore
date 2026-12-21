@@ -1,39 +1,7 @@
-# 凭据与本机覆盖文件：绝不进入构建上下文
-.env
-.env.*
-*.pem
-*.key
-
-# VCS / IDE
-.git
-.gitignore
-.idea
-.vscode
-
-# Python 缓存与构建产物
-__pycache__/
-*.py[cod]
-*.egg-info/
-.venv
-venv
-.pytest_cache/
-.ruff_cache/
-.mypy_cache/
-.coverage
-htmlcov/
-dist/
-build/
-logs/
-*.log
-
-# 测试与根级说明文档：镜像不需要
-# （Dockerfile 只 COPY pyproject.toml / README.md / app/，app 内模块 README 保留）
-tests/
-
-# 交付 / 运行脚本与镜像包
-run.sh
-how_to_run.txt
-*.tar
-*.tar.gz
-*.patch
-*.zip
+# 构建上下文白名单：镜像只负责装依赖，唯一需要的文件是 requirements.lock.txt。
+# Dockerfile 由 docker 客户端特殊处理（总会发给 daemon），这里显式列出只为口径可读。
+# 源码 / .env / 凭据 / 日志 / 测试 / 锁以外文档一律不发给 daemon，
+# 因为镜像内 /app 是空挂载点，实际运行内容全部由 -v <项目根>:/app 提供。
+*
+!Dockerfile
+!requirements.lock.txt
