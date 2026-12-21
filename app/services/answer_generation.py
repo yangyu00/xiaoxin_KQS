@@ -7,7 +7,7 @@ from langgraph.config import get_stream_writer
 from app.core import clock
 from app.core.messages import OUT_OF_SCOPE
 from app.core.prompt_render import render_blocks
-from app.core.stream_events import answer_chunk_event, emit, emit_processing, form_table_event
+from app.core.stream_events import answer_chunk_event, emit, emit_match_info, form_table_event
 from app.core.tracing import request_id
 from app.data_acquisition.party_interfaces.api_code_extend import (
     DEFAULT_API_CODE_EXTEND_URL,
@@ -100,17 +100,18 @@ class AnswerGenerationService:
         access_key = first_match.get("access_key")
         api_code = first_match.get("api_code", "未调用接口")
         api_code = "未调用接口" if not api_code else api_code
-        cached_phone = "无缓存电话" if not cached_phone else cached_phone
         api_code_extend = await get_api_code_extend(
             api_code, client=self._client, url=self._api_code_extend_url
         )
 
         writer = get_stream_writer()
-        emit_processing(
+        emit_match_info(
             writer,
-            "messages",
             NodeName.ANSWER_GENERATION,
-            f"知识ID: {access_key}, 查询接口: {api_code} {api_code_extend}, 缓存电话：{cached_phone}",
+            access_key=access_key,
+            api_code=api_code,
+            cached_phone=cached_phone,
+            api_code_extend=api_code_extend,
             rid=request_id(),
         )
         if matched_index is None:

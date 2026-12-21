@@ -54,6 +54,53 @@ def emit_processing(
     emit(emitter, processing_event(event_type, current_node, output, rid=rid))
 
 
+# ---- 命中信息：知识ID / 查询接口 / 缓存电话 ----
+
+NO_API_CODE = "未调用接口"
+NO_CACHED_PHONE = "无缓存电话"
+MULTI_API_INTERFACE = "多接口"
+
+
+def match_info_text(
+    access_key: Any,
+    api_code: Any,
+    cached_phone: Any,
+    *,
+    api_code_extend: str = "",
+) -> str:
+    """构造前端 messages 事件的三项命中信息，单接口 / 多接口共用一份口径。
+
+    ``api_code_extend`` 只给单接口分支的扩展说明用；为空时不留多余空格，
+    多接口分支直接传 ``MULTI_API_INTERFACE``，不查询、也不拼接扩展说明。
+    """
+    interface = str(api_code) if api_code else NO_API_CODE
+    if api_code_extend:
+        interface = f"{interface} {api_code_extend}"
+    phone = str(cached_phone) if cached_phone else NO_CACHED_PHONE
+    knowledge_id = access_key if access_key is not None else ""
+    return f"知识ID: {knowledge_id}, 查询接口: {interface}, 缓存电话：{phone}"
+
+
+def emit_match_info(
+    emitter: Emitter,
+    current_node: str,
+    *,
+    access_key: Any,
+    api_code: Any,
+    cached_phone: Any,
+    api_code_extend: str = "",
+    rid: str | None = None,
+) -> None:
+    """在最终 answer_chunk 之前发一条 messages 命中信息事件。"""
+    emit_processing(
+        emitter,
+        "messages",
+        current_node,
+        match_info_text(access_key, api_code, cached_phone, api_code_extend=api_code_extend),
+        rid=rid,
+    )
+
+
 # ---- /ask 冻结事件形状的集中构造 ----
 
 

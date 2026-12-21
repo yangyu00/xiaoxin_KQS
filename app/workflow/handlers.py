@@ -8,7 +8,13 @@ from loguru import logger
 
 from app.agents.event_adapter import EventAdapter
 from app.core.messages import ATTACHMENT_FAILED, NO_MATCH, OUT_OF_SCOPE
-from app.core.stream_events import attachment_judge_event, emit, emit_processing
+from app.core.stream_events import (
+    MULTI_API_INTERFACE,
+    attachment_judge_event,
+    emit,
+    emit_match_info,
+    emit_processing,
+)
 from app.core.tasks import set_time_info, spawn, take_time_info
 from app.core.tracing import request_id
 from app.domain.names import NodeName as N
@@ -319,13 +325,29 @@ async def multi_api(state: GraphState, ctx: AppContext) -> StatePatch:
       的早退语义返回 OUT_OF_SCOPE；
     - 主备选择、熔断记账与首事件前失败补切由 GovernanceMiddleware 在
       ``awrap_model_call`` 内完成，节点层不触碰 breaker；
-    - 所有事件经 EventAdapter 翻成冻结的 /ask 事件形状。
+    - 所有事件经 EventAdapter 翻成冻结的 /ask 事件形状；
+    - 首个 answer_chunk 之前先发一条 messages 命中信息（知识ID / 多接口 / 缓存电话），
+      与普通分支的 answer_generation 共用同一构造口径。
     """
     agent_input = ctx.exec_agent.build_agent_input(state)
     if not agent_input["main_sop"]:
         return {"final_answer": OUT_OF_SCOPE, "needs_redirection": False, "redirection_uri": ""}
 
-    adapter = EventAdapter(get_stream_writer())
+    writer = get_stream_writer()
+    matched_qa = state.get("matched_qa") or []
+    first_match = matched_qa[0] if matched_qa and isinstance(matched_qa[0], dict) else {}
+    # 与普通分支一致：最终答案（answer_chunk）之前先发三项命中信息；
+    # 多接口的「查询接口」固定展示为「多接口」，不查 api_code_extend。
+    emit_match_info(
+        writer,
+        N.MULTI_API,
+        access_key=first_match.get("access_key") or state.get("access_key"),
+        api_code=MULTI_API_INTERFACE,
+        cached_phone=state.get("cached_phone"),
+        rid=request_id(),
+    )
+
+    adapter = EventAdapter(writer)
     try:
         async for mode, chunk in ctx.exec_agent.astream(agent_input):
             if not adapter.consume(mode, chunk):
