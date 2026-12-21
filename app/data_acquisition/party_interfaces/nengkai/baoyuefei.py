@@ -23,12 +23,10 @@ async def get_subsid_by_tel(tel, gbase_pool):
         pool = await gbase_pool.connect()
         async with pool.acquire() as conn:
             async with conn.cursor() as cursor:
-                # 执行SQL查询
                 sql = """SELECT subsid FROM subscriber WHERE servnumber=%s AND active='1'"""
                 await cursor.execute(sql, (tel,))
                 result = await cursor.fetchone()
 
-                # 如果查询到结果，返回 subsid
                 if result:
                     return result.get('subsid')
                 else:
@@ -38,7 +36,6 @@ async def get_subsid_by_tel(tel, gbase_pool):
         return None
 
 
-# --- 主异步函数（薄适配）---
 async def get_baoyuefei_data(tel, subsid, CYCLE, client: NengkaiClient | None = None):
     if client is None:
         logger.error("能开包月费查询缺少 NengkaiClient 注入")

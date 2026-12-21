@@ -70,7 +70,6 @@ class ExecutorAgentRunner:
     def _compile(self, service: LLMService) -> CompiledStateGraph:
         # 模型对象恒为 LLMService.llm（SDK 重试已关闭）；重试与治理由
         # GovernanceMiddleware 的 CallPolicy.run / CallGovernor 承担。
-        # 兼容只暴露 .llm 的既有装配对象（契约测试 / 独立调用）。
         model = service.llm
         # GovernanceMiddleware 必须排在最前（first in list = outermost）。
         return create_agent(
@@ -122,8 +121,6 @@ class ExecutorAgentRunner:
     async def astream(
         self, agent_input: dict[str, Any], *, use_fallback: bool = False
     ) -> AsyncIterator[tuple[str, Any]]:
-        # use_fallback 保留为兼容参数：主备切换已下沉到治理中间件，
-        # 节点层与运行器都不再选图。
         agent = self._agents[False]
         async for mode, chunk in agent.astream(
             agent_input, stream_mode=["messages", "custom"]

@@ -102,7 +102,7 @@ class LLMService:
             half_open_max=self._cfg.cb_half_open_max,
         )
         # 治理状态机唯一实例：熔断记账、配额结算与日志口径与 Agent 链路同源。
-        # 注入本模块 logger，使既有日志捕获测试继续作用于 LLMService 调用方。
+        # 注入本模块 logger，使日志捕获测试作用于 LLMService 调用方。
         self._governor = CallGovernor(
             limiter=self._limiter, breaker=self._breaker, cfg=self._cfg,
             label=model, model=model, endpoint=base_url,

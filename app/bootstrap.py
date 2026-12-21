@@ -131,7 +131,7 @@ class AppContext:
             half_open_max=call_cfg.cb_half_open_max,
         )
         # Agent 链路的传输层重试次数由 AGENT_LLM_MAX_RETRIES 单独指定；
-        # 默认 0 与旧版「SDK 不重试」行为一致，开启后由同一份 CallPolicy 执行。
+        # 开启后由同一份 CallPolicy 执行。
         agent_cfg = replace(call_cfg, max_retries=call_cfg.agent_max_retries)
         answer_governor = CallGovernor(
             limiter=self.llm_limiter, breaker=answer_breaker, cfg=agent_cfg,
@@ -181,7 +181,7 @@ class AppContext:
                      limiter=self.llm_limiter, cache=self.llm_cache)
             )
             # agent 的备用模型由 GovernanceMiddleware 经 ModelRequest.override
-            # 在单次调用内切换，不再需要预编译第二张图或挂 callback。
+            # 在单次调用内切换。
             llm_exec.set_fallback(
                 _llm(ans_group.fallback_group(), call_cfg,
                      limiter=self.llm_limiter, cache=self.llm_cache,

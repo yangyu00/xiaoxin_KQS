@@ -157,13 +157,12 @@ class Settings:
 
     @cached_property
     def EXEC_LLM(self) -> LLMSettings:
-        """向后兼容的端点别名：Executor Agent 与答案生成共用 ANS_LLM 同一模型。
+        """端点别名：Executor Agent 与答案生成共用 ANS_LLM 同一模型。
 
         合并的是「模型端点 + 调用策略」（base_url / api_key / model / temperature、
         超时 / 限流 / 缓存 / 熔断），不是两条链路的处理逻辑：普通答案生成走
         ``AnswerGenerationService.invoke_stream``，多接口分支走 ``create_agent``。
-        保留该属性名可让装配代码与既有契约测试不感知重命名，但配置键组只剩
-        INT_LLM_* 与 ANS_LLM_* 两组。
+        配置键组为 INT_LLM_* 与 ANS_LLM_* 两组。
         """
         return self.ANS_LLM
 

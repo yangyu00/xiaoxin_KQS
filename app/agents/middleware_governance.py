@@ -1,11 +1,8 @@
 """Agent 链路的治理中间件：LangChain 1.x 的一等模型调用拦截点。
 
-取代 ``GovernanceCallbackHandler`` + ``AgentDispatcher`` 的双通道：
-
-- ``awrap_model_call`` 让 request / response **显式配对**，不再需要
-  ``run_id → 临时字典`` 与 TTL 清理，未成对回调的半开名额泄漏从根上消失；
-- 重试、退避、异常分类由同一份 ``CallPolicy`` 执行，与 ``LLMService.invoke_*``
-  链路同源；不再是「SDK 重试」与「CallPolicy.run」两套口径；
+- ``awrap_model_call`` 让 request / response **显式配对**，未成对回调的半开名额泄漏不会出现；
+- SDK 重试关闭；重试、退避、异常分类由同一份 ``CallPolicy`` 执行，与
+  ``LLMService.invoke_*`` 链路同源；
 - 熔断切换经 ``ModelRequest.override(model=...)`` 在单次调用内完成，
   不换整张编译图，也不需要节点层的只读预判。
 

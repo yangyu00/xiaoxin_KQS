@@ -219,5 +219,5 @@ class AnswerGenerationService:
         event = answer_chunk_event(
             NodeName.ANSWER_GENERATION, content, rid=request_id()
         )
-        event["type"] = event_type  # 逐字复刻原实现：类型由调用方传入（恒为 answer_chunk）
+        event["type"] = event_type  # 类型由调用方传入（恒为 answer_chunk）
         emit(writer, event)

@@ -5,7 +5,7 @@
 各调用点仍传入自己的 ``get_stream_writer()``，因此：
 
 - 事件字典的键与插入顺序逐字不变（routes.py 用 ``json.dumps`` 按插入序输出）；
-- 既有测试对模块级 ``get_stream_writer`` 的 patch 全部继续生效；
+- 测试对模块级 ``get_stream_writer`` 的 patch 生效；
 - 不新增事件类型、不改 current_node、不碰 NodeSpec.emit 白名单。
 
 ``emitter`` 是 ``get_stream_writer()`` 返回的可调用对象，由调用方传入，

@@ -1,12 +1,12 @@
-"""Agent 链路治理回调的兼容适配器（薄层）。
+"""Agent 链路治理回调适配器（薄层）。
 
-治理状态机已收敛到 ``app.infrastructure.llm.governance.CallGovernor``；
-本模块只把 LangChain 的 callback 生命周期翻译成 ``begin`` / ``succeed`` /
-``fail`` 三个调用，不再维护 run_id → 临时字典、日志格式与记账逻辑。
+治理状态机在 ``app.infrastructure.llm.governance.CallGovernor``；
+本模块把 LangChain 的 callback 生命周期翻译成 ``begin`` / ``succeed`` /
+``fail`` 三个调用。
 
-新装配的 Agent 图使用 ``app.agents.middleware_governance.GovernanceMiddleware``
-（``awrap_model_call`` 一等拦截点），本类保留供未迁移的调用上下文与既有
-契约测试使用；两条链路共用同一个 ``CallGovernor`` 实例。
+Agent 图的治理拦截点是 ``app.agents.middleware_governance.GovernanceMiddleware``
+（``awrap_model_call`` 一等拦截点）；本类供契约测试使用，两条链路共用同一个
+``CallGovernor`` 实例。
 """
 from __future__ import annotations
 

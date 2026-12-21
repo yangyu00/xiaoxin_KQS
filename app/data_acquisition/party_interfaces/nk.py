@@ -26,7 +26,6 @@ class NKClient:
                 tel = params.get("TELNUM")
                 cycle = params.get("CYCLE")
 
-                # 通过手机号查询 subsid
                 logger.info(f"正在通过手机号 {tel} 查询 subsid...")
                 subsid = await get_subsid_by_tel(tel, self.gbase)
 
@@ -39,12 +38,10 @@ class NKClient:
 
                 logger.info(f"查询到 subsid: {subsid}")
 
-                # 获取包月费数据
                 data = await get_baoyuefei_data(tel, subsid, cycle, client=self.nengkai)
 
             elif api_name == "balance":
                 tel = params.get("TELNUM")
-                # 获取最新余额数据
                 data = await get_balance_data(tel, client=self.nengkai)
 
             else:

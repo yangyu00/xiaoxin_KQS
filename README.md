@@ -110,7 +110,11 @@ python scripts/check_lock.py # CI / 构建前校验声明与锁一致
 
 事件形状：`messages` 含 `type / current_node / node_state / output / request_id`；`logs` 含 `type / current_node / node_duration / total_duration / request_id` 及 `NodeSpec.emit` 声明的状态字段；`answer_chunk` 含 `type / current_node / content / request_id`；`formTable` 含 `type / answerType / content`。事件恒定写入 LangGraph custom stream，由 `/ask` 与 `/getSimilarQA` 以 `stream_mode="custom"` 消费；`request_id` 与响应头 `X-Request-ID`、所有 loguru 日志一致。
 
+`logs` 另有两类形状：`emit_processing(writer, "logs", ...)`（`candidate_select` / `get_similar_qa` 的过程日志）发 `type / current_node / node_state / output / request_id`；`logs_content_event`（`app/agents/event_adapter.py` 把 agent 分支 `tool_monitor` / `redirection` 转成 logs 事件）发 `type / current_node / content / request_id`。
+
 `/getSimilarQA` 请求体 `SearchRequest`（`query` 必填、`region_num` 可选），响应 `SearchResponseData`：`query / results / total / search_time_ms`。`/ready` 返回 `checks`、`startup.degraded`、`llm_rate_limit`、`agent_governance`、`llm_cache` 三类 stats；编排系统应把它配成 readinessProbe，否则上游不可达的实例仍会接流量。
+
+`/ready` 就绪返回 200 与 `{"status": "ready", ...}`，未就绪返回 503 与 `{"status": "degraded", ...}`；`status` 与 `service` 字段同在上述 JSON 中（`app/api/routes.py`）。
 
 ## 配置约定
 
@@ -131,7 +135,7 @@ python scripts/check_lock.py # CI / 构建前校验声明与锁一致
 - `answer_llm` → `AnswerGenerationService` → `LLMService.invoke_stream`（普通生成链路）
 - `exec_llm` → `ExecutorAgentRunner` → `create_agent` + `GovernanceMiddleware`（Agent 链路）
 
-两者仍是两个 `LLMService` 实例，但共享 `answer_breaker` 与同一个 `CallGovernor`，同一端点不会出现分裂的熔断状态；备用端点由 `ANS_LLM_FALLBACK_*` 提供，两条链路各持一个 `LLMService`，Agent 备用链路挂独立 breaker 与独立 `CallGovernor`。`Settings.EXEC_LLM` 保留为 `ANS_LLM` 的兼容别名，不再有独立的 `EXEC_LLM_*` 配置键组。
+两者仍是两个 `LLMService` 实例，但共享 `answer_breaker` 与同一个 `CallGovernor`，同一端点不会出现分裂的熔断状态；备用端点由 `ANS_LLM_FALLBACK_*` 提供，两条链路各持一个 `LLMService`，Agent 备用链路挂独立 breaker 与独立 `CallGovernor`。`Settings.EXEC_LLM` 是 `ANS_LLM` 的别名，没有独立的 `EXEC_LLM_*` 配置键组。
 
 ### 调用策略（`LLM_CALL`，非凭据）
 
@@ -156,6 +160,8 @@ python scripts/check_lock.py # CI / 构建前校验声明与锁一致
 
 上述上游地址与凭据属外部依赖，由部署环境提供，本文档不列取值（属外部依赖：获取渠道 / 责任人：待部署方填写；缺失行为：上表三组必填项由 `Settings.validate()` 检查、缺一即在启动阶段抛 `RuntimeError`，其余键使用 `app/core/settings.py` 内声明的代码默认值，不阻断启动）。外部端点默认值集中在 `app/core/defaults.py`；请求级运行约束（`ASK_TIMEOUT_SECONDS`=600、`MAX_CONCURRENT_REQUESTS`=32、`WORKFLOW_RECURSION_LIMIT`=40 等）为代码内固定值，不占 72 键集合。
 
+能开 OpenAPI 与智策工号的键名：`ZHICE_STAFF_NO`、`NK_BALANCE_BASE_URL` / `NK_BALANCE_CLIENT_ID` / `NK_BALANCE_CLIENT_SECRET` / `NK_BAOYUEFEI_BASE_URL` / `NK_BAOYUEFEI_CLIENT_ID` / `NK_BAOYUEFEI_CLIENT_SECRET`（`app/core/settings.py` 的「外部固定上游」组，`.env.example` 第 74–79 行与第 63 行）。属外部依赖：获取渠道 / 责任人：待部署方填写，仓库不提供取值；缺失行为：除 `ZHICE_STAFF_NO` 默认 `00000000`（`app/core/defaults.py`）外均为空串默认值，不阻断启动，请求期该业务无法到达上游（推断：`InfoQueryService._safe_query` 把异常转成「查询失败: ...」/「执行异常: ...」文本回填 `ref_info`，见 `app/data_acquisition/party_interfaces/README.md`）。
+
 ## 架构与工作流
 
 ### 分层与装配
@@ -169,9 +175,9 @@ python scripts/check_lock.py # CI / 构建前校验声明与锁一致
 `CallGovernor`（`app/infrastructure/llm/governance.py`）是配额预扣/结算、熔断记账与成功失败日志口径的**唯一状态机**，`CallPolicy` 是重试/退避/异常分类的唯一执行器。两条链路只在各自时机调用 `begin` / `succeed` / `fail`：
 
 - `LLMService._call_with_retry` / `invoke_stream` 在 `_invoke_raw` 层配对；
-- `GovernanceMiddleware`（`app/agents/middleware_governance.py`）用 LangChain 1.x 的 `awrap_model_call` 一等拦截点配对，request / response 显式成对，不再需要 `run_id` 临时字典与 TTL 清理；主备切换经 `ModelRequest.override(model=...)` 在单次调用内完成，只编译一张 agent 图。
+- `GovernanceMiddleware`（`app/agents/middleware_governance.py`）用 LangChain 1.x 的 `awrap_model_call` 一等拦截点配对，request / response 显式成对；主备切换经 `ModelRequest.override(model=...)` 在单次调用内完成，只编译一张 agent 图。
 
-`app/agents/governance.py` 的 `GovernanceCallbackHandler` 退化为委托 `CallGovernor` 的兼容适配器，不再是生产装配路径。治理层不构造也不改写任何 custom stream 事件，SSE 形状仍由 `core/stream_events.py`、`make_node` 与 `EventAdapter` 决定。
+`app/agents/governance.py` 的 `GovernanceCallbackHandler` 委托 `CallGovernor`，不在生产装配路径中。治理层不构造也不改写任何 custom stream 事件，SSE 形状仍由 `core/stream_events.py`、`make_node` 与 `EventAdapter` 决定。
 
 ### 节点与链路
 
