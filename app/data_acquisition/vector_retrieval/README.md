@@ -72,7 +72,7 @@
 | `app/services/candidate_selection.py` | `过滤规则` | LLM 保留判断 |
 | `app/services/qa_matching.py` | `通用知识`、`查询sql/接口`、`多接口`、`跳转` | 注入业务常识、置 `needs_info_query` / `is_multi_api` / `needs_redirection` |
 | `app/services/stuff_matched_qa.py` | 同上（历史快捷询问路径） | 同上 |
-| `app/data_acquisition/party_interfaces/info_query.py` | `extract_full_code(metadata)` 的结果 | 分派 zc / nk / 多接口，回填 `ref_info` 与 `api_code` |
+| `app/services/info_query.py` | `extract_full_code(metadata)` 的结果 | 分派 zc / nk / 多接口，回填 `ref_info` 与 `api_code` |
 | `app/services/answer_generation.py` | `attachment_exists`、派生 `api_code` | 附件话术、`api_code_extend` 日志、`formTable`（`YESY_ZJYEBD` → answerType 2，`baoyuefei` → answerType 3） |
 | `app/workflow/routing.py` | 上述布尔状态 | 决定 `info_query` / `multi_api` / `redirection` 分支 |
 

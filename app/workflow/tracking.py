@@ -11,11 +11,12 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping
 from langgraph.config import get_stream_writer
 from loguru import logger
 
+from app.core.stream_events import emit_processing
 from app.core.tracing import request_id
 from app.domain.state import GraphState
 
 if TYPE_CHECKING:
-    from app.core.context import AppContext
+    from app.bootstrap import AppContext
 
 NodeHandler = Callable[[GraphState, "AppContext"], Awaitable[dict[str, Any]]]
 
@@ -50,13 +51,9 @@ def make_node(spec: NodeSpec, ctx: "AppContext") -> Callable:
         emit = get_stream_writer()
 
         if spec.description:
-            emit({
-                "type": "messages",
-                "current_node": spec.name,
-                "node_state": "processing",
-                "output": spec.description,
-                "request_id": request_id(),
-            })
+            emit_processing(
+                emit, "messages", spec.name, spec.description, rid=request_id()
+            )
 
         started = perf_counter()
         try:

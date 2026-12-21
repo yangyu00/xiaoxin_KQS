@@ -6,13 +6,13 @@ from typing import Any
 
 import httpx
 
+from app.core.defaults import QUERY_KNOWLEDGE_BY_IDS_URL as DEFAULT_QUERY_BY_IDS_URL
 from app.infrastructure.http import TimeoutPolicies
 
 from .keywords_client import get_ids, get_keywords
 from .models import QueryByIdsRequest
 
-# 仅用于独立调用 / 契约测试的本地占位值；生产地址由 AppContext 注入。
-DEFAULT_QUERY_BY_IDS_URL = "http://localhost:8001"
+# 独立调用 / 契约测试的占位值来自 app/core/defaults.py；生产地址由 AppContext 注入。
 
 MAX_CONCURRENT_KEYWORD_LOOKUPS = 8
 
@@ -166,12 +166,3 @@ class RetrievedAddService:
             )
 
         return result_qa, reasons
-
-    async def add_retrieved(
-        self,
-        user_query: str,
-        retrieved_qa: list[dict[str, Any]],
-    ) -> list[dict[str, Any]]:
-        """关键词 / 知识 ID 补回。"""
-        qa_list, _ = await self.add_retrieved_with_reasons(user_query, retrieved_qa)
-        return qa_list

@@ -17,13 +17,13 @@ from typing import Any
 import httpx
 from loguru import logger
 
+from app.core.defaults import DOC2MD_TIMEOUT as DEFAULT_DOC2MD_TIMEOUT
+from app.core.defaults import DOC2MD_URL as DEFAULT_DOC2MD_URL
 from app.core.tracing import request_id
 from app.infrastructure.http import TimeoutPolicies, get_shared_client
 from app.infrastructure.minio_client import MinioTools
 
-# 仅用于独立调用 / 测试的本地占位值；生产值由 AppContext 注入。
-DEFAULT_DOC2MD_URL = "http://localhost:23345/api/v1/convert"
-DEFAULT_DOC2MD_TIMEOUT = 360.0
+# 独立调用 / 测试的占位值来自 app/core/defaults.py；生产值由 AppContext 注入。
 
 # xls / xlsx 不在 doc2md-api 的支持集合内（其内置扩展名不含表格二进制格式），
 # 按当前口径跳过，避免 415 中断整批附件。

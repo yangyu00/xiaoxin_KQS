@@ -6,6 +6,7 @@ from typing import Any, Dict
 import httpx
 from langgraph.config import get_stream_writer
 
+from app.domain.names import NodeName as N
 from app.infrastructure.history_log import DEFAULT_HISTORY_LOG_URL, get_history_log
 
 
@@ -28,27 +29,26 @@ class SkipConnectionService:
         "error",
         "node_durations",
         "total_duration",
-        "time_info_handle",
         "history_id"
     }
 
     # 2. 定义白名单节点：只有这些节点的日志才会被用于状态恢复
     # 这确保了只恢复核心业务数据，忽略监控或调试信息
     ALLOWED_NODES = {
-        "attachment_data_extract",
-        "preprocess_query",
-        "rag_query",
-        "candidate_select",
-        "info_query",
-        "qa_match"
+        N.ATTACHMENT_DATA_EXTRACT,
+        N.PREPROCESS_QUERY,
+        N.RAG_QUERY,
+        N.CANDIDATE_SELECT,
+        N.INFO_QUERY,
+        N.QA_MATCH,
     }
 
     REWRITE_NODES = {
-        "attachment_data_extract",
-        "preprocess_query",
-        "rag_query",
-        "candidate_select",
-        "info_query",
+        N.ATTACHMENT_DATA_EXTRACT,
+        N.PREPROCESS_QUERY,
+        N.RAG_QUERY,
+        N.CANDIDATE_SELECT,
+        N.INFO_QUERY,
     }
 
     async def handle_historical_state(self, history_id: str) -> Dict[str, Any]:

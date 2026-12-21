@@ -1,7 +1,7 @@
 """外部 HTTP 调用的共享客户端工厂与超时策略。
 
-集中管理连接池与超时口径，避免每个服务各自 ``httpx.AsyncClient(...)`` /
-``aiohttp.ClientSession()``：
+集中管理连接池与超时口径，避免每个服务各自 ``httpx.AsyncClient(...)``
+或用另一套传输层另建会话：
 
 - ``create_async_client`` 供测试或独立进程构造专用客户端；
 - ``get_shared_client`` 是应用生命周期内唯一的共享连接池，由 ``AppContext``

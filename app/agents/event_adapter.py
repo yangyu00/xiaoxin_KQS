@@ -11,8 +11,9 @@ from collections.abc import Callable
 from typing import Any
 
 from app.core.tracing import request_id
+from app.domain.names import NodeName
 
-CURRENT_NODE = "multi_api"
+CURRENT_NODE = NodeName.MULTI_API
 REDIRECTION_KEYWORDS = ("账单", "流量", "家庭宽带", "余额溯源")
 
 Writer = Callable[[dict[str, Any]], None]

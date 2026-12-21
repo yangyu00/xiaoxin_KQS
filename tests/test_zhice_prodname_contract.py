@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL_FILE = ROOT / "app" / "agents" / "tools" / "get_zhice_info.py"
-PARAMS_FILE = ROOT / "app" / "data_acquisition" / "party_interfaces" / "parameters.py"
+PARAMS_FILE = ROOT / "app" / "services" / "parameters.py"
 PAYLOAD_FILE = ROOT / "app" / "domain" / "zhice_params.py"
 PROMPTS_FILE = ROOT / "app" / "agents" / "prompts.py"
 INJECTED_PARAMS = {"state"}

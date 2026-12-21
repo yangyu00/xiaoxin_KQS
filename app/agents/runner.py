@@ -28,8 +28,11 @@ class ExecutorAgentRunner:
             self._agents[True] = self._compile(exec_llm.fallback)
 
     def _compile(self, service: LLMService) -> CompiledStateGraph:
+        # agent_model() 与 LLMService.invoke_* 共用 CallPolicy 的构造口径；
+        # 兼容只暴露 .llm 的既有装配对象（契约测试 / 独立调用）。
+        model = service.agent_model() if hasattr(service, "agent_model") else service.llm
         return create_agent(
-            model=service.llm,
+            model=model,
             tools=TOOLS,
             middleware=[ExecutorMiddleware(self._settings)],
         )

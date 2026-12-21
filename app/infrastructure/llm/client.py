@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import random
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, TypeVar
@@ -40,6 +39,7 @@ from app.infrastructure.llm.errors import (
     LLMValidationError,
     is_retryable,
 )
+from app.infrastructure.llm.policy import CallPolicy, build_chat_kwargs
 from app.infrastructure.llm.ratelimit import LLMRateLimiter
 from app.infrastructure.llm.structured import schema_hint, schema_signature, validate_parsed
 
@@ -99,29 +99,13 @@ class LLMService:
         self._base_url = base_url
         self._temperature = temperature
         self._cfg = config or LLMCallConfig()
+        self._policy = CallPolicy(self._cfg)
+        self._callbacks = list(callbacks or [])
+        self._api_key = api_key
 
-        client_kwargs: dict[str, Any] = {
-            "base_url": base_url,
-            "model": model,
-            "api_key": api_key,
-            "temperature": temperature,
-            "timeout": self._cfg.timeout,
-            # 关掉 SDK 自带重试，全部重试由 _call_with_retry 统一执行，
-            # 否则一次上游抖动会被放大成「SDK 重试 × 本模块重试」次请求。
-            "max_retries": 0,
-            "model_kwargs": {"stream_options": {"include_usage": True}},
-            "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
-        }
-        if self._cfg.max_tokens is not None:
-            client_kwargs["max_tokens"] = self._cfg.max_tokens
-        if self._cfg.top_p is not None:
-            client_kwargs["top_p"] = self._cfg.top_p
-        if self._cfg.stop:
-            client_kwargs["stop"] = list(self._cfg.stop)
-        # EXEC_LLM 的 agent 链路需要挂载治理回调；INT/ANS 不传，行为不变。
-        if callbacks:
-            client_kwargs["callbacks"] = list(callbacks)
-        self.llm = ChatOpenAI(**client_kwargs)
+        # invoke_* 链路关掉 SDK 重试，全部重试由 CallPolicy.run 统一执行，
+        # 否则一次上游抖动会被放大成「SDK 重试 × 本模块重试」次请求。
+        self.llm = ChatOpenAI(**self._chat_kwargs(sdk_max_retries=0))
 
         self._limiter = limiter if limiter is not None else LLMRateLimiter(
             self._cfg.rpm, self._cfg.tpm
@@ -137,6 +121,30 @@ class LLMService:
             half_open_max=self._cfg.cb_half_open_max,
         )
         self._fallback: LLMService | None = None
+
+    def _chat_kwargs(self, *, sdk_max_retries: int) -> dict[str, Any]:
+        return build_chat_kwargs(
+            base_url=self._base_url,
+            model=self._model,
+            api_key=self._api_key,
+            temperature=self._temperature,
+            config=self._cfg,
+            callbacks=self._callbacks,
+            sdk_max_retries=sdk_max_retries,
+        )
+
+    def agent_model(self) -> ChatOpenAI:
+        """供 ``create_agent`` 使用的模型；与 ``self.llm`` 共用同一份构造口径。
+
+        ``create_agent`` 需要原生 ``bind_tools``，不能走 ``LLMService.invoke_*``，
+        因此这条链路没有 ``CallPolicy.run`` 包裹。SDK 层重试次数由同一策略对象
+        下发（默认 0，保持改造前行为），开启后与 ``invoke_*`` 链路的传输层重试
+        口径一致且互不叠加。
+        """
+        retries = self._policy.sdk_max_retries
+        if retries <= 0:
+            return self.llm
+        return ChatOpenAI(**self._chat_kwargs(sdk_max_retries=retries))
 
     def set_fallback(self, service: LLMService | None) -> None:
         """设置备用端点；备用端点自身不再设置 fallback，避免递归。"""
@@ -230,11 +238,22 @@ class LLMService:
     # ---- 传输层重试骨架 ----
 
     def _backoff(self, attempt: int) -> float:
-        base = min(
-            self._cfg.retry_backoff_base * (2 ** (attempt - 1)),
-            self._cfg.retry_backoff_max,
+        return self._policy.backoff(attempt)
+
+    def _on_retry(self, *, call_type: str, attempt: int, exception: Exception, delay: float) -> None:
+        logger.warning(
+            "LLM 调用重试 | 类型={} | 模型={} | 端点={} | 请求ID={} | 第{}/{}次 | "
+            "异常={}: {} | 退避={:.2f}s",
+            call_type,
+            self._model,
+            self._base_url,
+            request_id(),
+            attempt,
+            self._cfg.max_retries + 1,
+            type(exception).__name__,
+            exception,
+            delay,
         )
-        return base + random.uniform(0.0, self._cfg.retry_jitter)
 
     async def _call_with_retry(
         self,
@@ -244,45 +263,15 @@ class LLMService:
         system_prompt: str,
         user_input: str,
     ) -> tuple[T, int]:
-        """每次重试都通过工厂重新创建协程；不可重试异常直接上抛。"""
-        started = time.perf_counter()
-        attempt = 0
-        while True:
-            attempt += 1
-            try:
-                # 双保险：ChatOpenAI 的 timeout（request_timeout 别名）下发到 httpx，
-                # 这里再用 asyncio.timeout 兜住整体耗时，避免 SDK 版本差异导致超时失效。
-                async with asyncio.timeout(self._cfg.timeout):
-                    result = await make_coro()
-                return result, attempt
-            except Exception as exc:  # noqa: BLE001 - 统一做异常分类
-                duration_ms = (time.perf_counter() - started) * 1000
-                if attempt > self._cfg.max_retries or not is_retryable(exc):
-                    self._log_failure(
-                        call_type=call_type,
-                        system_prompt=system_prompt,
-                        user_input=user_input,
-                        reason="模型调用异常",
-                        exc=exc,
-                        attempt=attempt,
-                        duration_ms=duration_ms,
-                    )
-                    raise
-                delay = self._backoff(attempt)
-                logger.warning(
-                    "LLM 调用重试 | 类型={} | 模型={} | 端点={} | 请求ID={} | 第{}/{}次 | "
-                    "异常={}: {} | 退避={:.2f}s",
-                    call_type,
-                    self._model,
-                    self._base_url,
-                    request_id(),
-                    attempt,
-                    self._cfg.max_retries + 1,
-                    type(exc).__name__,
-                    exc,
-                    delay,
-                )
-                await asyncio.sleep(delay)
+        """委托 CallPolicy.run；重试口径与 agent 链路的 SDK 重试同源。"""
+        return await self._policy.run(
+            make_coro,
+            call_type=call_type,
+            system_prompt=system_prompt,
+            user_input=user_input,
+            on_failure=self._log_failure,
+            on_retry=self._on_retry,
+        )
 
     @staticmethod
     def _messages(system_prompt: str, user_input: str) -> list[Any]:

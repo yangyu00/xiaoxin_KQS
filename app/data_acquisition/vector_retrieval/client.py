@@ -8,12 +8,13 @@ import asyncio
 import httpx
 from loguru import logger
 
+from app.core.defaults import RAG_SERVICE_URL as DEFAULT_RAG_URL
 from app.infrastructure.http import TimeoutPolicies, create_async_client, get_shared_client
 
 from .models import QueryByIdsRequest, SearchResponseData
 
-# 仅用于独立调用 / RuleMatchService 缺省服务的本地占位值；生产地址由 AppContext 注入。
-DEFAULT_RAG_URL = "http://localhost:8001"
+# 独立调用 / RuleMatchService 缺省服务的占位值来自 app/core/defaults.py；
+# 生产地址由 AppContext 注入。
 
 
 class RAGService:

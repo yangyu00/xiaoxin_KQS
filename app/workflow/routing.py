@@ -9,64 +9,65 @@ from typing import Callable
 
 from langgraph.graph import END
 
+from app.domain.names import NodeName as N
 from app.domain.state import GraphState
 
 Route = Callable[[GraphState], str]
-ENTRY_NODE = "skip_connection"
+ENTRY_NODE = N.SKIP_CONNECTION
 
 
 def after_skip_connection(state: GraphState) -> str:
     if state.get("final_answer"):
-        return "answer_generation"
+        return N.ANSWER_GENERATION
     if state.get("history_id"):
-        return "stuff_matched_qa"
-    return "is_spec_answer"
+        return N.STUFF_MATCHED_QA
+    return N.IS_SPEC_ANSWER
 
 
 def after_matched(state: GraphState) -> str:
     """匹配完成后的公共分支（历史快捷路径与普通匹配路径共用）。"""
     if state.get("final_answer") is not None:
-        return "answer_generation"
+        return N.ANSWER_GENERATION
     if state.get("needs_redirection") is True:
-        return "redirection"
+        return N.REDIRECTION
 
     matched = state.get("matched_qa") or []
     if matched:
         if state.get("is_multi_api"):
-            return "multi_api" if state.get("after_info_query") else "info_query"
+            return N.MULTI_API if state.get("after_info_query") else N.INFO_QUERY
         if state.get("needs_info_query") is True:
-            return "info_query"
-    return "answer_generation"
+            return N.INFO_QUERY
+    return N.ANSWER_GENERATION
 
 
 def after_is_spec_answer(state: GraphState) -> str:
-    return "answer_generation" if state.get("final_answer") else "attachment_data_extract"
+    return N.ANSWER_GENERATION if state.get("final_answer") else N.ATTACHMENT_DATA_EXTRACT
 
 
 def after_attachment_data_extract(state: GraphState) -> str:
-    return "answer_generation" if state.get("final_answer") else "preprocess_query"
+    return N.ANSWER_GENERATION if state.get("final_answer") else N.PREPROCESS_QUERY
 
 
 def after_rag_query(state: GraphState) -> str:
-    return "answer_generation" if state.get("final_answer") is not None else "candidate_select"
+    return N.ANSWER_GENERATION if state.get("final_answer") is not None else N.CANDIDATE_SELECT
 
 
 def after_candidate_select(state: GraphState) -> str:
     if state.get("just_get_similar_qa"):
-        return "get_similar_qa"
+        return N.GET_SIMILAR_QA
     if state.get("final_answer") is not None:
-        return "answer_generation"
+        return N.ANSWER_GENERATION
     if state.get("candidate_qa"):
-        return "qa_match"
-    return "answer_generation"
+        return N.QA_MATCH
+    return N.ANSWER_GENERATION
 
 
 def after_info_query(state: GraphState) -> str:
-    return "multi_api" if state.get("is_multi_api") is True else "answer_generation"
+    return N.MULTI_API if state.get("is_multi_api") is True else N.ANSWER_GENERATION
 
 
 def after_multi_api(state: GraphState) -> str:
-    return "redirection" if state.get("needs_redirection") is True else END
+    return N.REDIRECTION if state.get("needs_redirection") is True else END
 
 
 @dataclass(frozen=True)
@@ -77,37 +78,41 @@ class ConditionalRoute:
 
 
 MATCH_BRANCHES = (
-    "redirection", "info_query", "multi_api", "answer_generation",
+    N.REDIRECTION, N.INFO_QUERY, N.MULTI_API, N.ANSWER_GENERATION,
 )
 
 CONDITIONAL_ROUTES: tuple[ConditionalRoute, ...] = (
     ConditionalRoute(
-        "skip_connection", after_skip_connection,
-        ("is_spec_answer", "stuff_matched_qa", "answer_generation"),
+        N.SKIP_CONNECTION, after_skip_connection,
+        (N.IS_SPEC_ANSWER, N.STUFF_MATCHED_QA, N.ANSWER_GENERATION),
     ),
-    ConditionalRoute("stuff_matched_qa", after_matched, MATCH_BRANCHES),
+    ConditionalRoute(N.STUFF_MATCHED_QA, after_matched, MATCH_BRANCHES),
     ConditionalRoute(
-        "is_spec_answer", after_is_spec_answer,
-        ("attachment_data_extract", "answer_generation"),
+        N.IS_SPEC_ANSWER, after_is_spec_answer,
+        (N.ATTACHMENT_DATA_EXTRACT, N.ANSWER_GENERATION),
     ),
     ConditionalRoute(
-        "attachment_data_extract", after_attachment_data_extract,
-        ("preprocess_query", "answer_generation"),
+        N.ATTACHMENT_DATA_EXTRACT, after_attachment_data_extract,
+        (N.PREPROCESS_QUERY, N.ANSWER_GENERATION),
     ),
-    ConditionalRoute("rag_query", after_rag_query, ("candidate_select", "answer_generation")),
     ConditionalRoute(
-        "candidate_select", after_candidate_select,
-        ("qa_match", "answer_generation", "get_similar_qa"),
+        N.RAG_QUERY, after_rag_query, (N.CANDIDATE_SELECT, N.ANSWER_GENERATION)
     ),
-    ConditionalRoute("qa_match", after_matched, MATCH_BRANCHES),
-    ConditionalRoute("info_query", after_info_query, ("multi_api", "answer_generation")),
-    ConditionalRoute("multi_api", after_multi_api, ("redirection", END)),
+    ConditionalRoute(
+        N.CANDIDATE_SELECT, after_candidate_select,
+        (N.QA_MATCH, N.ANSWER_GENERATION, N.GET_SIMILAR_QA),
+    ),
+    ConditionalRoute(N.QA_MATCH, after_matched, MATCH_BRANCHES),
+    ConditionalRoute(
+        N.INFO_QUERY, after_info_query, (N.MULTI_API, N.ANSWER_GENERATION)
+    ),
+    ConditionalRoute(N.MULTI_API, after_multi_api, (N.REDIRECTION, END)),
 )
 
 STATIC_EDGES: tuple[tuple[str, str], ...] = (
-    ("preprocess_query", "rag_query"),
-    ("answer_generation", "attachment_judge"),
-    ("get_similar_qa", END),
-    ("redirection", END),
-    ("attachment_judge", END),
+    (N.PREPROCESS_QUERY, N.RAG_QUERY),
+    (N.ANSWER_GENERATION, N.ATTACHMENT_JUDGE),
+    (N.GET_SIMILAR_QA, END),
+    (N.REDIRECTION, END),
+    (N.ATTACHMENT_JUDGE, END),
 )

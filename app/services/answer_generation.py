@@ -5,12 +5,15 @@ from datetime import datetime
 import httpx
 from langgraph.config import get_stream_writer
 
+from app.core.prompt_render import render_blocks
+from app.core.stream_events import emit, emit_processing
 from app.core.tracing import request_id
 from app.data_acquisition.party_interfaces.api_code_extend import (
     DEFAULT_API_CODE_EXTEND_URL,
     get_api_code_extend,
 )
 from app.data_acquisition.party_interfaces.nengkai.display import convert_units, rename_keys
+from app.domain.names import NodeName
 
 
 class AnswerGenerationService:
@@ -37,10 +40,10 @@ class AnswerGenerationService:
 - 【用户问题】：用户的具体咨询。
 """
         if has_additional_info:
-            system_prompt = system_prompt + """ 
+            system_prompt = render_blocks(system_prompt, """ 
 - 【用户所传附件信息】：用户导入的和问题相关的附件信息。
-"""
-        system_prompt = system_prompt + """
+""")
+        system_prompt = render_blocks(system_prompt, """
 - 【标准作业流程(SOP)】：可能包含判断逻辑、固定话术、操作步骤或数据展示要求。
 - 【用户数据】：用户的实际业务数据（账单、状态、归属地等）。
 - 【当前日期】：时间基准。
@@ -52,16 +55,16 @@ class AnswerGenerationService:
 1. **请务必使用 Markdown 语法进行排版，以提升阅读体验。**
 2. 如果SOP有输出数据需求，**输出的数据尽量以表格化的方式展示**
 3. 除非明确的代码片段，否则尽量不要使用代码块（```）包裹。
-"""
+""")
         if attachment_exists:
-            system_prompt = system_prompt + """ 
+            system_prompt = render_blocks(system_prompt, """ 
 4. 如果SOP有输出附件需求，**在回答的末尾要附加"见附件"**
-"""
-        system_prompt = system_prompt + """
+""")
+        system_prompt = render_blocks(system_prompt, """
 
 # Final Instruction
 现在，请根据上述逻辑，结合输入信息生成最终回复。
-"""
+""")
 
         return system_prompt
 
@@ -102,14 +105,13 @@ class AnswerGenerationService:
         )
 
         writer = get_stream_writer()
-        processing_event = {
-            "type": "messages",
-            "current_node": "answer_generation",
-            "node_state": "processing",
-            "output": f"知识ID: {access_key}, 查询接口: {api_code} {api_code_extend}, 缓存电话：{cached_phone}",
-            "request_id": request_id(),
-        }
-        writer(processing_event)
+        emit_processing(
+            writer,
+            "messages",
+            NodeName.ANSWER_GENERATION,
+            f"知识ID: {access_key}, 查询接口: {api_code} {api_code_extend}, 缓存电话：{cached_phone}",
+            rid=request_id(),
+        )
         if matched_index is None:
             msg = OUT_OF_SCOPE
             self._emit_stream_event("answer_chunk", msg)
@@ -223,10 +225,9 @@ class AnswerGenerationService:
             except Exception:
                 return  # 非流式环境，静默跳过
 
-        event = {
+        emit(writer, {
             "type": event_type,
-            "current_node": "answer_generation",
+            "current_node": NodeName.ANSWER_GENERATION,
             "content": content,
             "request_id": request_id(),
-        }
-        writer(event)
+        })

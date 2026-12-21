@@ -9,9 +9,10 @@ import anyio
 from loguru import logger
 from minio import Minio
 
+from app.core.defaults import MINIO_BUCKET as DEFAULT_BUCKET
 from app.core.settings import MinIOSettings
 
-DEFAULT_BUCKET = "xagent"
+# 默认桶名来自 app/core/defaults.py（无对应环境变量）。
 
 
 class MinioTools:

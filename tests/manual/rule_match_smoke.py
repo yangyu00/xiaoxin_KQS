@@ -30,9 +30,10 @@ def run_test(test_name, user_query, qa_list):
     # 2. 测试完整的 rule_match 流程
     try:
         import asyncio
-        result = asyncio.run(service.rule_match(qa_list, user_query))
-        print("匹配结果 (rule_match):")
+        result, reasons = asyncio.run(service.rule_match_with_reasons(qa_list, user_query))
+        print("匹配结果 (rule_match_with_reasons):")
         print(f"  完整返回: {result}")
+        print(f"  过程原因: {reasons}")
         # 简化输出：只打印匹配到的 index
         matched_indices = [item['index'] for item in result]
         print(f"  匹配到的索引: {matched_indices}")

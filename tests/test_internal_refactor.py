@@ -13,7 +13,7 @@ import app.workflow.handlers as handlers
 from app.agents._json import maybe_json
 from app.agents.dispatch import _maybe_json as dispatch_maybe_json
 from app.agents.middleware import _maybe_json as middleware_maybe_json
-from app.core.context import AppContext
+from app.bootstrap import AppContext
 from app.core.settings import Settings
 from app.data_acquisition.vector_retrieval.retrieved_add import RetrievedAddService
 from app.infrastructure.llm.config import LLMCallConfig

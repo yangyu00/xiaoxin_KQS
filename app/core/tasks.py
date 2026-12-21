@@ -17,17 +17,33 @@ from typing import Any
 from loguru import logger
 
 _tasks: ContextVar[set[asyncio.Task] | None] = ContextVar("request_tasks", default=None)
+_time_info: ContextVar[asyncio.Task | None] = ContextVar("time_info_task", default=None)
 
 
 def bind_request_tasks() -> set[asyncio.Task]:
-    """在 HTTP 层绑定一个共享注册表对象。
+    """在 HTTP 层绑定一个共享注册表对象，并清空本请求的时间预取槽。
 
     ContextVar 存的是**可变集合**：LangGraph 内部创建的子任务会复制该引用，
     子节点里 spawn 的任务因此能被 HTTP 层的 finally 统一看到并回收。
+    时间预取槽存的是同一个 Task 对象引用，同样随 context 复制到子节点，
+    但不需要进入 GraphState。
     """
     registry: set[asyncio.Task] = set()
     _tasks.set(registry)
+    _time_info.set(None)
     return registry
+
+
+def set_time_info(task: asyncio.Task | None) -> None:
+    """登记时间解析预取任务；只在本请求的 context 链内可见。"""
+    _time_info.set(task)
+
+
+def take_time_info() -> asyncio.Task | None:
+    """取出并清空时间解析预取任务，保证一次请求只收割一次。"""
+    task = _time_info.get()
+    _time_info.set(None)
+    return task
 
 
 def spawn(coro: Any) -> asyncio.Task:

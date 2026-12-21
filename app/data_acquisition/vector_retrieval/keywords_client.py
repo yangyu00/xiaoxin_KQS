@@ -1,7 +1,7 @@
 """关键词 / 知识 ID 查询：向量检索中间件的补充数据源。
 
-生产路径由 RetrievedAddService 注入共享 httpx 连接池；未注入时保留
-aiohttp 兼容路径（独立脚本 / 既有契约测试）。失败与空结果原因统一交调用方
+生产路径由 RetrievedAddService 注入共享 httpx 连接池；未注入时直接复用同一份
+共享连接池，不再为独立调用 / 测试另建传输层。失败与空结果原因统一交调用方
 输出过程日志，不再在本层打业务日志。
 """
 from __future__ import annotations
@@ -10,15 +10,14 @@ import asyncio
 import time
 from typing import Any
 
-import aiohttp
 import httpx
 from loguru import logger
 
-from app.infrastructure.http import TimeoutPolicies
+from app.core.defaults import KEYWORDS_URL as DEFAULT_KEYWORDS_URL
+from app.core.defaults import KNOWLEDGE_IDS_BY_KEYWORD_URL as DEFAULT_KNOWLEDGE_IDS_URL
+from app.infrastructure.http import TimeoutPolicies, get_shared_client
 
-# 仅用于独立调用 / 契约测试的本地占位值；生产地址由 AppContext 注入。
-DEFAULT_KEYWORDS_URL = "http://localhost:8005"
-DEFAULT_KNOWLEDGE_IDS_URL = "http://localhost:8005"
+# 独立调用 / 契约测试的占位值来自 app/core/defaults.py；生产地址由 AppContext 注入。
 
 # 关键词表 / 知识ID映射是低频变动数据；只缓存「成功且非空」的结果，
 # 避免把上游一次故障缓存成一整个 TTL 的空表。
@@ -47,20 +46,12 @@ async def _fetch_status_data(
     params: dict[str, Any] | None,
     client: httpx.AsyncClient | None,
 ) -> tuple[int, Any]:
-    """返回 (HTTP status, 解析后的 JSON)，屏蔽 httpx / aiohttp 两种传输层差异。"""
-    if client is not None:
-        response = await client.get(
-            url, params=params, timeout=TimeoutPolicies.KEYWORDS.timeout()
-        )
-        return response.status_code, response.json()
-
-    # 无注入时按 aiohttp 会话语义执行（保持可被 patch 的契约）
-    session = aiohttp.ClientSession()
-    try:
-        async with session.get(url, params=params) as response:
-            return response.status, await response.json()
-    finally:
-        await session.close()
+    """返回 (HTTP status, 解析后的 JSON)，统一走 httpx 共享连接池。"""
+    http_client = client or get_shared_client()
+    response = await http_client.get(
+        url, params=params, timeout=TimeoutPolicies.KEYWORDS.timeout()
+    )
+    return response.status_code, response.json()
 
 
 async def get_keywords(

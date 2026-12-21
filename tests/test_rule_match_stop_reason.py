@@ -40,16 +40,13 @@ ALL_REASONS = [REASON_EMPTY, REASON_STOP, REASON_PASS, REASON_SKIP_ID]
 KEPT_INDICES = [1, 2, 3]
 
 
-def test_rule_match_collects_all_exclusion_reasons_and_keeps_legacy_signature():
+def test_rule_match_collects_all_exclusion_reasons():
     service = RuleMatchService()
     filtered, reasons = asyncio.run(service.rule_match_with_reasons(QA_LIST, QUERY))
 
     assert reasons == ALL_REASONS
     assert all("因不符合" not in r for r in reasons)
     assert [item["index"] for item in filtered] == KEPT_INDICES
-
-    legacy = asyncio.run(service.rule_match(QA_LIST, QUERY))
-    assert [item["index"] for item in legacy] == KEPT_INDICES
 
 
 def test_no_exclusion_produces_no_reason():

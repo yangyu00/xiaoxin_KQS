@@ -16,14 +16,17 @@ from typing import Any, Dict
 import httpx
 from loguru import logger
 
+from app.core.defaults import (
+    INFO_QUERY_TIMEOUT as DEFAULT_ZC_TIMEOUT,
+    ZHICE_STAFF_NO as DEFAULT_STAFF_NO,
+    ZC_USER_INFO_API_URL as DEFAULT_ZC_URL,
+)
 from app.domain.zhice_params import build_zhice_payload
 from app.infrastructure.http import TimeoutPolicies, get_shared_client
 from app.infrastructure.redis_client import RedisClient
 
-# 仅用于独立调用的本地占位值；生产值由 AppContext 经 InfoQueryService 注入。
-DEFAULT_ZC_URL = "http://localhost:8002"
-DEFAULT_ZC_TIMEOUT = 300
-DEFAULT_STAFF_NO = "00000000"
+# 独立调用的占位值来自 app/core/defaults.py；生产值由 AppContext 经
+# InfoQueryService 注入。
 
 
 class ZCClient:

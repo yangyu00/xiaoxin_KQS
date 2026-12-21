@@ -25,8 +25,6 @@ class LLMCallConfig:
     retry_backoff_max: float = 8.0
     retry_jitter: float = 0.25
     max_tokens: int | None = None
-    top_p: float | None = None
-    stop: tuple[str, ...] = ()
 
     # 全局配额（0 = 不限）
     rpm: int = 0
@@ -48,3 +46,11 @@ class LLMCallConfig:
 
     # 结构化输出
     structured_prompt_hint: bool = True
+
+    # Agent（create_agent 裸 ChatOpenAI）链路的可选对齐开关。
+    # 由 Settings.LLM_CALL 统一装配，支持部署期用 -e / export 注入
+    # AGENT_LLM_MAX_RETRIES 与 AGENT_FALLBACK_ON_FIRST_ERROR；这两项刻意不列入
+    # .env / .env.example，77 键集合与 SELF_HOST 注入口径保持冻结。
+    # 默认全关 = 改造前行为，开启方式与影响见 tests/test_l2_contract_golden.py。
+    agent_max_retries: int = 0
+    agent_fallback_on_first_error: bool = False

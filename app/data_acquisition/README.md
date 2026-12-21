@@ -55,7 +55,7 @@ app/data_acquisition/
 
 - 新增 / 修改取数实现，只改 `app/data_acquisition/` 下对应模块；不要在 `app/services/` / `app/infrastructure/` 补回转发文件或同名实现。
 - 新增 `metadata` 键：先在 `vector_retrieval/README.md` 登记，解析函数放 `vector_retrieval/metadata.py`。
-- 新增 zc 参数：同步 `party_interfaces/parameters.py` 的参数字典、`party_interfaces/zc.py` 的 `businessInfo`，以及 agent 侧 `app/agents/tools/get_zhice_info.py`（`ZhiceQueryArgs` / 函数签名 / `params` / `_ZHICE_FIELDS`）、`app/domain/zhice_params.py` 的 `businessInfo` 与 `app/agents/prompts.py` 的工具参数列表（全量下发，不做按接口白名单裁剪；`tests/test_zhice_prodname_contract.py` 守护三处字段集合对齐）。
+- 新增 zc 参数：同步 `app/services/parameters.py` 的参数字典、`party_interfaces/zc.py` 的 `businessInfo`，以及 agent 侧 `app/agents/tools/get_zhice_info.py`（`ZhiceQueryArgs` / 函数签名 / `params` / `_ZHICE_FIELDS`）、`app/domain/zhice_params.py` 的 `businessInfo` 与 `app/agents/prompts.py` 的工具参数列表（全量下发，不做按接口白名单裁剪；`tests/test_zhice_prodname_contract.py` 守护三处字段集合对齐）。
 - 新增 nk 业务：在 `party_interfaces/nengkai/` 加实现文件、`party_interfaces/nk.py` 加分派分支、`party_interfaces/README.md` 登记专属入参与处理逻辑。
 - 两类模块之间只允许「B 依赖 A 的 metadata 解析结果」，不允许互相直接发起对方上游的 HTTP 调用。
 

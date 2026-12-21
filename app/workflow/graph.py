@@ -3,11 +3,15 @@
 工作流在 lifespan 注入依赖后由 ``create_workflow`` 构建，便于测试替换依赖。"""
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from langgraph.graph import StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
-from app.core.context import AppContext
 from app.domain.state import GraphState
+
+if TYPE_CHECKING:
+    from app.bootstrap import AppContext
 from app.workflow.nodes import build_nodes
 from app.workflow.routing import CONDITIONAL_ROUTES, ENTRY_NODE, STATIC_EDGES
 

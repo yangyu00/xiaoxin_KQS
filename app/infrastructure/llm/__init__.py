@@ -13,6 +13,7 @@ from app.infrastructure.llm.errors import (
     LLMValidationError,
     is_retryable,
 )
+from app.infrastructure.llm.policy import CallPolicy, build_chat_kwargs
 from app.infrastructure.llm.ratelimit import LLMRateLimiter
 from app.infrastructure.llm.structured import schema_hint, validate_parsed
 
@@ -30,4 +31,6 @@ __all__ = [
     "is_retryable",
     "schema_hint",
     "validate_parsed",
+    "CallPolicy",
+    "build_chat_kwargs",
 ]

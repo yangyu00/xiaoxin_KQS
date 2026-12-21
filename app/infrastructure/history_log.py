@@ -6,10 +6,11 @@ from typing import Any
 import httpx
 from loguru import logger
 
+from app.core.defaults import HISTORY_LOG_URL as DEFAULT_HISTORY_LOG_URL
 from app.infrastructure.http import TimeoutPolicies, get_shared_client
 
-# 仅用于独立调用 / 契约测试的本地占位值；生产地址一律由 AppContext 注入。
-DEFAULT_HISTORY_LOG_URL = "http://localhost:8005"
+# 独立调用 / 契约测试的占位值来自 app/core/defaults.py；
+# 生产地址一律由 AppContext 注入。
 
 
 async def get_history_log(

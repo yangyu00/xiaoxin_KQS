@@ -115,11 +115,6 @@ class RuleMatchService:
 
         return rule_filtered_qa_2, rule_excluded_reasons
 
-    async def rule_match(self, retrieved_qa: List[Dict], user_query: str) -> List[dict]:
-        """主匹配逻辑。"""
-        filtered, _ = await self.rule_match_with_reasons(retrieved_qa, user_query)
-        return filtered
-
     async def is_spec_answer(self, user_query: str) -> bool:
         """判断是否命中固定知识 ID 的停止匹配规则（规则带 TTL 缓存）。"""
         try:

@@ -151,7 +151,7 @@
 
 ## 三、GBase
 
-`GBasePool`（`gbase.py`，aiomysql + `DictCursor`，autocommit）由 `app/core/context.py` 装配、`AppContext.startup()` 尝试建连（失败非阻断）、`aclose()` 释放；`connect()` 幂等且并发安全，请求期 `get_subsid_by_tel` 与 `/ready` 的 `probe()` 会惰性重连。连接参数来自 `settings.GBASE`（`GBASE_HOST` / `PORT` / `USER` / `PASSWORD` / `DB`，默认 db `opera`、charset `utf8mb4`）。
+`GBasePool`（`gbase.py`，aiomysql + `DictCursor`，autocommit）由 `app/bootstrap.py` 装配、`AppContext.startup()` 尝试建连（失败非阻断）、`aclose()` 释放；`connect()` 幂等且并发安全，请求期 `get_subsid_by_tel` 与 `/ready` 的 `probe()` 会惰性重连。连接参数来自 `settings.GBASE`（`GBASE_HOST` / `PORT` / `USER` / `PASSWORD` / `DB`，默认 db `opera`、charset `utf8mb4`）。
 
 当前唯一使用点：`nengkai/baoyuefei.py::get_subsid_by_tel`
 

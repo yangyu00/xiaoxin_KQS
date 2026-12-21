@@ -1,45 +1,25 @@
 """节点业务处理函数：只描述「算什么」，不关心计时、事件与异常包装。"""
 from __future__ import annotations
 
-import asyncio
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from langgraph.config import get_stream_writer
 from loguru import logger
 
+from app.agents.dispatcher import AgentDispatcher
 from app.agents.event_adapter import EventAdapter
-from app.core.context import AppContext
 from app.core.messages import ATTACHMENT_FAILED, NO_MATCH, OUT_OF_SCOPE
-from app.core.tasks import spawn
+from app.core.stream_events import emit_processing
+from app.core.tasks import set_time_info, spawn, take_time_info
 from app.core.tracing import request_id
+from app.domain.names import NodeName as N
 from app.domain.state import GraphState
 from app.infrastructure.phone import extract_first_phone, is_valid_phone
 
+if TYPE_CHECKING:
+    from app.bootstrap import AppContext
+
 StatePatch = dict[str, Any]
-
-
-class _TimeInfoHandle:
-    """承载「时间解析 LLM」预取任务的句柄。
-
-    放进 GraphState 后，LangGraph 若对 state 做深拷贝，__deepcopy__ 会保持
-    同一个 Task 对象，避免把不可拷贝的 Task 拆散或复制。该字段不进入任何
-    emit 白名单，因此不会被写进 SSE 的 logs 事件做 JSON 序列化。
-    """
-
-    __slots__ = ("task",)
-
-    def __init__(self, task: asyncio.Task) -> None:
-        self.task = task
-
-    def __deepcopy__(self, memo: dict) -> "_TimeInfoHandle":
-        return self
-
-    def __del__(self) -> None:
-        try:
-            if not self.task.done():
-                self.task.cancel()
-        except Exception:  # noqa: BLE001 - 析构阶段不做任何传播
-            pass
 
 
 async def skip_connection(state: GraphState, ctx: AppContext) -> StatePatch:
@@ -146,9 +126,10 @@ async def preprocess_query(state: GraphState, ctx: AppContext) -> StatePatch:
     # 时间解析 LLM 只依赖本节点产出的 original_question / extracted_info.time /
     # create_time，不依赖检索、候选筛选与 QA 匹配结果。这里启动后台任务，使其与
     # rag_query / candidate_select / qa_match 重叠执行，由 info_query 节点收割。
+    # 句柄只写入 core.tasks 的请求级 contextvars 槽，不进入 GraphState：
+    # 状态保持为可序列化纯数据，任务回收仍由 cancel_request_tasks() 统一负责。
     # 无 time 描述时不发起 LLM 调用；
     # /getSimilarQA 只到 get_similar_qa 节点就结束，不会进入 info_query，也不预取。
-    time_info_handle = None
     if extracted_info.get("time") and not state.get("just_get_similar_qa"):
         async def _prefetch_time_info() -> dict | None:
             try:
@@ -162,7 +143,7 @@ async def preprocess_query(state: GraphState, ctx: AppContext) -> StatePatch:
                 logger.warning("时间范围预取失败，info_query 将回退本地解析: {}", exc)
                 return None
 
-        time_info_handle = _TimeInfoHandle(spawn(_prefetch_time_info()))
+        set_time_info(spawn(_prefetch_time_info()))
 
     return {
         "original_question": original_question,
@@ -170,7 +151,6 @@ async def preprocess_query(state: GraphState, ctx: AppContext) -> StatePatch:
         "cleaned_question": cleaned_question,
         "extracted_info": extracted_info,
         "cached_phone": cached_phone,
-        "time_info_handle": time_info_handle,
     }
 
 
@@ -203,22 +183,13 @@ async def candidate_select(state: GraphState, ctx: AppContext) -> StatePatch:
     # 由本节点统一写入 custom stream（服务层不直接依赖 stream）。
     writer = get_stream_writer()
     for reason in [*recall_reasons, *rule_excluded_reasons]:
-        writer({
-            "type": "logs",
-            "current_node": "candidate_select",
-            "node_state": "processing",
-            "output": reason,
-            "request_id": request_id(),
-        })
+        emit_processing(writer, "logs", N.CANDIDATE_SELECT, reason, rid=request_id())
     # 过程日志：「过滤结果」事件按同一形状交由 custom stream 输出。
     # 判断依据不入 GraphState（避免污染状态与下游节点），因此在这里单独发射。
-    writer({
-        "type": "logs",
-        "current_node": "candidate_select",
-        "node_state": "processing",
-        "output": f"过滤结果：{filtered_reasons}",
-        "request_id": request_id(),
-    })
+    emit_processing(
+        writer, "logs", N.CANDIDATE_SELECT,
+        f"过滤结果：{filtered_reasons}", rid=request_id(),
+    )
     selected, select_reasons = await ctx.candidate_selection.select_candidates_with_reasons(
         question,
         state["cleaned_question"],
@@ -227,13 +198,7 @@ async def candidate_select(state: GraphState, ctx: AppContext) -> StatePatch:
     )
     # 过程日志：LLM 择优的丢弃 / 截断原因与选中理由汇总。
     for reason in select_reasons:
-        writer({
-            "type": "logs",
-            "current_node": "candidate_select",
-            "node_state": "processing",
-            "output": reason,
-            "request_id": request_id(),
-        })
+        emit_processing(writer, "logs", N.CANDIDATE_SELECT, reason, rid=request_id())
     return {
         # 显式写回补回后的检索结果：LangGraph 做状态快照 / checkpoint 时语义依然正确。
         # retrieved_qa 不在本节点的 emit 白名单内，SSE logs 事件形状不变。
@@ -250,13 +215,7 @@ async def get_similar_qa(state: GraphState, ctx: AppContext) -> StatePatch:
     )
     writer = get_stream_writer()
     for reason in skip_reasons:
-        writer({
-            "type": "logs",
-            "current_node": "get_similar_qa",
-            "node_state": "processing",
-            "output": reason,
-            "request_id": request_id(),
-        })
+        emit_processing(writer, "logs", N.GET_SIMILAR_QA, reason, rid=request_id())
     return {"error": ""}
 
 
@@ -276,12 +235,11 @@ async def info_query(state: GraphState, ctx: AppContext) -> StatePatch:
     if cached_phone:
         extracted_info["phone"] = [cached_phone]
 
-    # 收割 preprocess_query 启动的时间解析预取任务。
+    # 收割 preprocess_query 启动的时间解析预取任务（请求级 contextvars 槽）。
     # 历史快捷路径（skip_connection → stuff_matched_qa）不经过 preprocess_query，
-    # 没有句柄时 time_info=None，enrich_qa_with_info 会本地解析。
+    # 槽为空时 time_info=None，enrich_qa_with_info 会本地解析。
     prefetched_time_info = None
-    handle = state.get("time_info_handle")
-    task = getattr(handle, "task", None)
+    task = take_time_info()
     if task is not None:
         try:
             prefetched_time_info = await task
@@ -313,7 +271,6 @@ async def info_query(state: GraphState, ctx: AppContext) -> StatePatch:
         "extracted_info": extracted_info,
         "after_info_query": True,
         "error": None,
-        "time_info_handle": None,
     }
 
 
@@ -362,9 +319,9 @@ async def multi_api(state: GraphState, ctx: AppContext) -> StatePatch:
 
     - main_sop / sop_cache 由本轮检索结果构造，缺失时按 KAS integrate_info
       的早退语义返回 OUT_OF_SCOPE；
-    - 熔断切换在节点层完成（callback 无法替换 model）：只读预判主端点是否放行，
-      不放行且有备用 agent 时切备用；无备用则仍走主链路，由 callback 的 check()
-      快速失败、make_node 的 on_error 兜底；
+    - 主备选择收敛到 AgentDispatcher（callback 无法替换 model）：只读预判主端点
+      是否放行，不放行且有备用 agent 时切备用；无备用则仍走主链路，由 callback
+      的 check() 快速失败、make_node 的 on_error 兜底；
     - 所有事件经 EventAdapter 翻成冻结的 /ask 事件形状。
     """
     agent_input = ctx.exec_agent.build_agent_input(state)
@@ -372,21 +329,15 @@ async def multi_api(state: GraphState, ctx: AppContext) -> StatePatch:
         return {"final_answer": OUT_OF_SCOPE, "needs_redirection": False, "redirection_uri": ""}
 
     # breaker.check() 只由治理回调在 on_llm_start 占用名额，并由 on_llm_end /
-    # on_llm_error 的 record_* 成对释放；节点层只读预判决定「走主还是切备用」，
-    # 绝不在这里二次 check。
+    # on_llm_error 的 record_* 成对释放；dispatcher 只读预判，绝不二次 check。
     # 备用 agent 挂独立 breaker，其成败不会闭合主端点的熔断状态。
-    use_fallback = not ctx.exec_llm.breaker.allows_probe() and ctx.exec_agent.has_fallback
-    if use_fallback:
-        logger.warning(
-            "LLM 主端点熔断，切换备用端点 | 请求ID={} | 主模型={} | 备用模型={}",
-            request_id(),
-            ctx.exec_llm._model,
-            ctx.exec_llm.fallback._model,
-        )
+    dispatcher = getattr(ctx, "agent_dispatcher", None)
+    if dispatcher is None:
+        dispatcher = AgentDispatcher.bind(ctx.exec_llm, ctx.exec_agent)
 
     adapter = EventAdapter(get_stream_writer())
     try:
-        async for mode, chunk in ctx.exec_agent.astream(agent_input, use_fallback=use_fallback):
+        async for mode, chunk in dispatcher.astream(agent_input):
             if not adapter.consume(mode, chunk):
                 break
     finally:

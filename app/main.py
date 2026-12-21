@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from loguru import logger
 
 from app.api.routes import router
-from app.core.context import AppContext
+from app.bootstrap import AppContext
 from app.core.logging import configure_logging, log_requests
 from app.core.settings import Settings, settings as default_settings
 from app.workflow.graph import create_workflow

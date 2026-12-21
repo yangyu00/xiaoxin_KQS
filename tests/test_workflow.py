@@ -6,7 +6,7 @@ import inspect
 
 from langgraph.graph import END
 
-from app.core.context import AppContext
+from app.bootstrap import AppContext
 from app.core.settings import Settings
 from app.domain.state import GraphState, initial_state
 from app.workflow import routing

@@ -77,9 +77,6 @@ def test_add_retrieved_keywords_empty_and_no_hit():
     assert got == base
     assert any("未命中关键词表中的任一关键词" in r for r in reasons)
 
-    with patch.object(ra_mod, "get_keywords", _empty):
-        legacy = asyncio.run(service.add_retrieved("停机", list(base)))
-    assert legacy == base
 
 
 def test_add_retrieved_full_path_records_hits_ids_dedup_and_added():
@@ -203,25 +200,16 @@ def test_keywords_client_non_200_and_non_list_result_are_reported():
     reasons = []
 
     class _Response:
-        status = 503
+        status_code = 503
 
-        async def json(self):
+        def json(self):
             return {"result": []}
 
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-    class _Session:
-        def get(self, *args, **kwargs):
+    class _Client:
+        async def get(self, *args, **kwargs):
             return _Response()
 
-        async def close(self):
-            return None
-
-    with patch.object(kc_mod.aiohttp, "ClientSession", lambda *a, **k: _Session()):
+    with patch.object(kc_mod, "get_shared_client", lambda: _Client()):
         out = asyncio.run(kc_mod.get_keywords(reasons=reasons))
     assert out == []
     assert any("HTTP 非200（status=503）" in r for r in reasons)
@@ -229,25 +217,16 @@ def test_keywords_client_non_200_and_non_list_result_are_reported():
     reasons2 = []
 
     class _Response2:
-        status = 200
+        status_code = 200
 
-        async def json(self):
+        def json(self):
             return {"result": {"ids": ["x"]}}
 
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-    class _Session2:
-        def get(self, *args, **kwargs):
+    class _Client2:
+        async def get(self, *args, **kwargs):
             return _Response2()
 
-        async def close(self):
-            return None
-
-    with patch.object(kc_mod.aiohttp, "ClientSession", lambda *a, **k: _Session2()):
+    with patch.object(kc_mod, "get_shared_client", lambda: _Client2()):
         out = asyncio.run(kc_mod.get_ids("停机", reasons=reasons2))
     assert out == []
     assert any("返回非列表" in r for r in reasons2)
@@ -316,9 +295,6 @@ def test_select_candidates_records_drops_truncation_and_reasons():
     assert any("映射不到 retrieved_qa" in r for r in reasons)
     assert any("截断排除的候选 2 项" in r and "6" in r and "7" in r for r in reasons)
     assert any("保留 5 条" in r and "r1" in r for r in reasons)
-
-    legacy = asyncio.run(service.select_candidates("q", "q", "q", qa_list))
-    assert len(legacy) == 5
 
 
 def test_get_similar_qa_returns_skip_reasons():

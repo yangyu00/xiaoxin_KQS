@@ -13,6 +13,7 @@ from typing import Any, Mapping
 
 from dotenv import load_dotenv
 
+from app.core import defaults
 from app.infrastructure.llm.config import LLMCallConfig
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -188,6 +189,12 @@ class Settings:
             cb_recovery_timeout=self._float("LLM_CB_RECOVERY_TIMEOUT", 30.0),
             cb_half_open_max=max(1, self._int("LLM_CB_HALF_OPEN_MAX", 1)),
             structured_prompt_hint=self._bool("LLM_STRUCTURED_PROMPT_HINT", True),
+            # Agent 链路对齐开关：可选 env 注入，刻意不列入 .env / .env.example，
+            # 因此 77 键集合与 SELF_HOST 注入口径保持冻结。默认全关 = 改造前行为。
+            agent_max_retries=max(0, self._int("AGENT_LLM_MAX_RETRIES", 0)),
+            agent_fallback_on_first_error=self._bool(
+                "AGENT_FALLBACK_ON_FIRST_ERROR", False
+            ),
         )
 
     @cached_property
@@ -245,7 +252,7 @@ class Settings:
     # ---- 外部固定上游（不随部署机变化，不写 ${SELF_HOST}）----
     @cached_property
     def ZHICE_STAFF_NO(self) -> str:
-        return self._str("ZHICE_STAFF_NO", "00000000")
+        return self._str("ZHICE_STAFF_NO", defaults.ZHICE_STAFF_NO)
 
     @cached_property
     def NK_BALANCE_BASE_URL(self) -> str:
@@ -274,45 +281,45 @@ class Settings:
     # ---- 外部服务端点 ----
     @cached_property
     def RAG_SERVICE_URL(self) -> str:
-        return self._str("RAG_SERVICE_URL", "http://localhost:8001")
+        return self._str("RAG_SERVICE_URL", defaults.RAG_SERVICE_URL)
 
     @cached_property
     def QUERY_KNOWLEDGE_BY_IDS_URL(self) -> str:
-        return self._str("QUERY_KNOWLEDGE_BY_IDS_URL", "http://localhost:8001")
+        return self._str("QUERY_KNOWLEDGE_BY_IDS_URL", defaults.QUERY_KNOWLEDGE_BY_IDS_URL)
 
     @cached_property
     def ZC_USER_INFO_API_URL(self) -> str:
-        return self._str("ZC_USER_INFO_API_URL", "http://localhost:8002")
+        return self._str("ZC_USER_INFO_API_URL", defaults.ZC_USER_INFO_API_URL)
 
     @cached_property
     def INFO_QUERY_TIMEOUT(self) -> int:
-        return self._int("INFO_QUERY_TIMEOUT", 300)
+        return self._int("INFO_QUERY_TIMEOUT", defaults.INFO_QUERY_TIMEOUT)
 
     @cached_property
     def API_CODE_EXTEND_URL(self) -> str:
-        return self._str("API_CODE_EXTEND_URL", "http://localhost:8005")
+        return self._str("API_CODE_EXTEND_URL", defaults.API_CODE_EXTEND_URL)
 
     @cached_property
     def HISTORY_LOG_URL(self) -> str:
-        return self._str("HISTORY_LOG_URL", "http://localhost:8005")
+        return self._str("HISTORY_LOG_URL", defaults.HISTORY_LOG_URL)
 
     @cached_property
     def KEYWORDS_URL(self) -> str:
-        return self._str("KEYWORDS_URL", "http://localhost:8005")
+        return self._str("KEYWORDS_URL", defaults.KEYWORDS_URL)
 
     @cached_property
     def KNOWLEDGE_IDS_BY_KEYWORD_URL(self) -> str:
-        return self._str("KNOWLEDGE_IDS_BY_KEYWORD_URL", "http://localhost:8005")
+        return self._str("KNOWLEDGE_IDS_BY_KEYWORD_URL", defaults.KNOWLEDGE_IDS_BY_KEYWORD_URL)
 
     @cached_property
     def DOC2MD_URL(self) -> str:
         """doc2md-api 单文件转换端点：POST multipart ``file``，取响应 ``markdown``。"""
-        return self._str("DOC2MD_URL", "http://localhost:23345/api/v1/convert")
+        return self._str("DOC2MD_URL", defaults.DOC2MD_URL)
 
     @cached_property
     def DOC2MD_TIMEOUT(self) -> float:
         """调用 doc2md-api 的客户端总超时（秒）。"""
-        return self._float("DOC2MD_TIMEOUT", 360.0)
+        return self._float("DOC2MD_TIMEOUT", defaults.DOC2MD_TIMEOUT)
 
     def validate(self) -> list[str]:
         """返回启动前缺失的配置项，由 lifespan 决定是否阻断。"""

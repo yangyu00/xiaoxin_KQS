@@ -1,6 +1,8 @@
 """甲方接口查询编排：按 metadata 分派 zc / nk / 多接口，并发取数并回填 ref_info。
 
-- 参数提取与组装 → ``parameters.py``
+业务编排属于 ``services`` 层，取数实现留在 ``data_acquisition/party_interfaces``：
+
+- 参数提取与组装 → ``services/parameters.py``
 - 智策中枢接口 → ``zc.py``
 - 能开接口 → ``nk.py``
 - GBase / 能开各业务 → ``gbase.py`` / ``nengkai/``
@@ -12,13 +14,17 @@ import httpx
 from loguru import logger
 
 from app.core.tasks import spawn
+from app.data_acquisition.party_interfaces.nengkai.client import NengkaiClient
+from app.data_acquisition.party_interfaces.nk import NKClient
+from app.data_acquisition.party_interfaces.zc import (
+    DEFAULT_STAFF_NO,
+    DEFAULT_ZC_TIMEOUT,
+    DEFAULT_ZC_URL,
+    ZCClient,
+)
 from app.domain.zhice_params import chart_of
 from app.infrastructure.redis_client import RedisClient
-
-from .nengkai.client import NengkaiClient
-from .nk import NKClient
-from .parameters import QueryParameterBuilder
-from .zc import DEFAULT_STAFF_NO, DEFAULT_ZC_TIMEOUT, DEFAULT_ZC_URL, ZCClient
+from app.services.parameters import QueryParameterBuilder
 
 
 class InfoQueryService:

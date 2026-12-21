@@ -9,6 +9,8 @@ from __future__ import annotations
 from string import Template
 from typing import Any
 
+from app.core.prompt_render import render_template
+
 SYSTEM_PROMPT_TEMPLATE = Template("""
 # 角色：智能电信业务处理专家
 
@@ -105,7 +107,9 @@ def build_system_prompt(main_sop: str, run_mode: str) -> str:
         if run_mode == "TEST"
         else ""
     )
-    return SYSTEM_PROMPT_TEMPLATE.safe_substitute(main_sop=main_sop or "", test_output=test_output)
+    return render_template(
+        SYSTEM_PROMPT_TEMPLATE, main_sop=main_sop or "", test_output=test_output
+    )
 
 
 def build_user_prompt(
@@ -114,7 +118,8 @@ def build_user_prompt(
     additional_info: str | None,
     zc_query_parameter: dict[str, Any],
 ) -> str:
-    return USER_PROMPT_TEMPLATE.safe_substitute(
+    return render_template(
+        USER_PROMPT_TEMPLATE,
         current_date=current_date,
         user_query=user_query,
         additional_info=additional_info or "",

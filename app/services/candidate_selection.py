@@ -238,16 +238,3 @@ class CandidateSelectionService:
             reasons.append("候选择优结果：未保留任何候选")
 
         return filtered, reasons
-
-    async def select_candidates(
-            self,
-            original_question: str,
-            cleaned_question: str,
-            minimal_question: str,
-            qa_list: List[Dict[str, Any]]
-    ) -> List[Dict[str, Any]]:
-        """LLM 择优。"""
-        filtered, _ = await self.select_candidates_with_reasons(
-            original_question, cleaned_question, minimal_question, qa_list
-        )
-        return filtered

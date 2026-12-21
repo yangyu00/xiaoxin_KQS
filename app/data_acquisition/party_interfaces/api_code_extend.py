@@ -12,10 +12,10 @@ from typing import Any
 import httpx
 from loguru import logger
 
+from app.core.defaults import API_CODE_EXTEND_URL as DEFAULT_API_CODE_EXTEND_URL
 from app.infrastructure.http import TimeoutPolicies, get_shared_client
 
-# 仅用于独立调用 / 测试的本地占位值；生产地址由 AppContext 注入。
-DEFAULT_API_CODE_EXTEND_URL = "http://localhost:8005"
+# 独立调用 / 测试的占位值来自 app/core/defaults.py；生产地址由 AppContext 注入。
 CACHE_TTL_SECONDS = 300.0
 CACHE_MAX_ENTRIES = 256
 

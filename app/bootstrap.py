@@ -1,5 +1,7 @@
-"""应用依赖容器。
+"""应用装配根（依赖容器）。
 
+放在 ``app`` 顶层而非 ``core``：装配根需要认识并组装各层，``core`` 只应提供
+被各层复用的底层能力，不应反向依赖 agents / services / data_acquisition。
 所有服务在 ``AppContext.__post_init__`` 一处装配，由 lifespan 统一创建与关闭，
 工作节点通过参数注入依赖。"""
 from __future__ import annotations
@@ -10,17 +12,18 @@ from dataclasses import dataclass, field
 import httpx
 from loguru import logger
 
+from app.agents.dispatcher import AgentDispatcher
 from app.agents.gateway import AgentGateway
 from app.agents.governance import GovernanceCallbackHandler
 from app.agents.runner import ExecutorAgentRunner
 from app.core.settings import Settings
 from app.data_acquisition.party_interfaces.gbase import GBasePool
-from app.data_acquisition.party_interfaces.info_query import InfoQueryService
 from app.data_acquisition.party_interfaces.nengkai.client import NengkaiClient
 from app.data_acquisition.vector_retrieval.client import RAGService
 from app.data_acquisition.vector_retrieval.retrieved_add import RetrievedAddService
 from app.infrastructure.http import aclose_shared_client, get_shared_client
 from app.infrastructure.llm import (
+    CallPolicy,
     CircuitBreaker,
     LLMCallConfig,
     LLMRateLimiter,
@@ -34,6 +37,7 @@ from app.services.attachment_data_extraction import AttachmentDataExtractService
 from app.services.attachment_judge import AttachmentJudgeService
 from app.services.candidate_selection import CandidateSelectionService
 from app.services.get_similar_qa import GetSimilarQAService
+from app.services.info_query import InfoQueryService
 from app.services.preprocess_query import PreprocessQueryService
 from app.services.qa_matching import QAMatchingService
 from app.services.redirection import RedirectionService
@@ -93,6 +97,7 @@ class AppContext:
     answer_generation: AnswerGenerationService = field(init=False)
     attachment_judge: AttachmentJudgeService = field(init=False)
     exec_agent: ExecutorAgentRunner = field(init=False)
+    agent_dispatcher: AgentDispatcher = field(init=False)
     agent_gateway: AgentGateway = field(init=False)
 
     redis: RedisClient = field(init=False)
@@ -249,6 +254,13 @@ class AppContext:
             nk=self.info_query.nk_client,
         )
         self.exec_agent = ExecutorAgentRunner(llm_exec, self.agent_gateway, self.settings)
+        # 主备选择与「首事件前失败补切」的唯一入口，与 LLMService 共用同一份
+        # CallPolicy；两个开关默认关闭，装配后行为与改造前一致。
+        self.agent_dispatcher = AgentDispatcher(
+            exec_llm=llm_exec,
+            runner=self.exec_agent,
+            policy=CallPolicy(call_cfg),
+        )
 
         # 启动期 LLM 预热失败的快照，由 /ready 的 startup.degraded 暴露；
         # GBase 不记入此处（有实时 probe + 惰性重连，见 startup()）。

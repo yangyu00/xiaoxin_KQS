@@ -14,7 +14,7 @@ from loguru import logger
 from pydantic import BaseModel
 
 from app.core import logging as logging_mod
-from app.core.context import AppContext
+from app.bootstrap import AppContext
 from app.core.settings import Settings
 from app.core.tracing import bind_request_id, clear_request_id, request_id
 from app.infrastructure.llm import (
