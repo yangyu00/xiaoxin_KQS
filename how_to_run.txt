@@ -1,0 +1,63 @@
+# how_to_run.txt · 启动速查
+
+项目以 Docker 容器常驻，**整个项目目录挂到 /app**；改代码 / .env 后重启容器生效，无需重建镜像。
+
+## 前置
+
+- 目标机有 docker CLI + daemon
+- 项目目录含 `app/`、`pyproject.toml`、`README.md`、`.env`（凭据不进镜像，运行时由 -v 注入）
+- 镜像：已导入 `xiaoxin-kqs:v2`（主交付归档），或联网自行 build
+
+## 配置（只需管两件事）
+
+- `.env` 对照 `.env.example` 填好必填项（INT/ANS LLM、MinIO、GBase 凭据），随整个项目挂载
+- `SELF_HOST`：`./run.sh` 自动探测部署机 IP 并以 `-e` 注入；多网卡用 `SELF_HOST=<部署机IP> ./run.sh`
+  （`MINIO_HOST` 为固定地址不随之变化；容器内 localhost 指向容器自身，本机上游不能写 127.0.0.1）
+
+## 启动
+
+离线部署先导入主交付归档：
+
+```bash
+docker load -i xiaoxin-kqs-v2.tar
+```
+
+最常用：
+
+```bash
+./run.sh             # = start，用已导入的 xiaoxin-kqs:v2 启动
+./run.sh load        # 导入归档后启动
+./run.sh build       # 联网态自行 docker build -t xiaoxin-kqs:src . 后启动
+./run.sh health / logs / stop / image / help
+```
+
+绕过 run.sh 的等价命令（须带齐参数）：
+
+```bash
+docker run -dit --name xiaoxin_kqs \
+  --user "$(id -u):$(id -g)" \
+  --security-opt seccomp=unconfined \
+  -p 23333:23333 -e SELF_HOST=<部署机IP> \
+  -v "$(pwd -P):/app" \
+  --restart unless-stopped \
+  xiaoxin-kqs:v2
+```
+
+固定策略：非 root 运行、`seccomp=unconfined`、整目录挂 `/app`、日志落 `/app/logs`（挂载卷内，删容器不丢）、`--restart unless-stopped`。
+
+## 自检
+
+- `GET /health` → `{"status":"healthy","service":"knowledge-qa-system"}`，HEALTHCHECK 与 run.sh 等待都用它
+- `GET /ready` 是聚合型就绪探针，上游不可达时 503，只作复核不判存活
+- `./run.sh health` 或 `curl -s http://127.0.0.1:23333/health`
+- `./run.sh image` 核对镜像来源；`docker exec -it xiaoxin_kqs /bin/bash` 进容器
+
+## 常见问题
+
+- **换服务器**：`.env` 的 `SELF_HOST` 留空，`./run.sh` 自动探测；多网卡 `SELF_HOST=<IP> ./run.sh`
+- **报找不到镜像**：先 `docker load -i xiaoxin-kqs-v2.tar`（或 `./run.sh build`）
+- **上游抖动会反复重启吗**：不会，启动期 GBase / LLM 预热非阻断，`/health` 只判进程存活
+- **改端口**：`PORT=23444 ./run.sh`（只改宿主映射，容器内固定监听 23333）
+- **其它**：`NO_HEALTH=1 ./run.sh` 跳过健康等待；`CONTAINER=my_kqs ./run.sh` 指定容器名
+
+完整口径与校验结论见 `部署交付说明.md`；全部模式与可覆盖变量见 `./run.sh help`。
