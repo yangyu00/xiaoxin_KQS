@@ -31,7 +31,7 @@ from app.core.log_context import clip_log_context
 from app.core.tracing import request_id
 from app.infrastructure.llm.cache import ResponseCache, make_cache_key
 from app.infrastructure.llm.circuit_breaker import CircuitBreaker
-from app.infrastructure.llm.config import LLMCallConfig
+from app.core.llm_call_config import LLMCallConfig
 from app.infrastructure.llm.errors import (
     CircuitOpenError,
     LLMContentError,

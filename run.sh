@@ -1,25 +1,7 @@
 #!/usr/bin/env bash
-# 小信知识问答系统（xiaoxin_KQS v2）一键运行
-#
-# 本项目的三条运行约束：
-#   1. 容器内进程 uid/gid = 执行本脚本的宿主机用户（--user "$(id -u):$(id -g)"）
-#   2. --security-opt seccomp=unconfined
-#   3. 整个项目目录直接 bind mount 到 /app
-#      宿主机文件属主本来就是运行者，与 --user 一致，源码 / 日志 / .env 都可直接改。
-#
-# 两个 tag 严格隔离：build 模式只用 BUILD_IMAGE_TAG，绝不覆盖已 load 的 IMAGE_TAG。
-#
-# 用法：
-#   ./run.sh              # 默认：直接用已导入的镜像启动（镜像需提前 docker load）
-#   ./run.sh load         # 导入 xiaoxin-kqs-v2.tar 后启动（离线主路径）
-#   ./run.sh build        # 从 Dockerfile 重建 xiaoxin-kqs:src 后启动（联网开发态）
-#   ./run.sh image        # 核对当前 IMAGE_TAG 的镜像配置（防止误跑源码重建镜像）
-#   ./run.sh health       # 查一次 /health
-#   ./run.sh logs         # 跟随容器日志
-#   ./run.sh stop         # 停止并删除容器
-#   ./run.sh help         # 帮助
-# 可覆盖：IMAGE_TAG / BUILD_IMAGE_TAG / ARCHIVE / CONTAINER / PORT /
-#         STARTUP_CHECK_SECONDS / NO_HEALTH / SELF_HOST
+# 小信知识问答系统一键运行。完整口径见 README；本脚本只保留运行逻辑。
+# 固定约束：--user "$(id -u):$(id -g)"、--security-opt seccomp=unconfined、
+# 整个项目目录挂载到 /app；build 与已导入镜像两个 tag 严格隔离，互不覆盖。
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -32,9 +14,9 @@ HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
 RUN_USER="${HOST_UID}:${HOST_GID}"
 
-IMAGE_TAG="${IMAGE_TAG:-xiaoxin-kqs:v2}"          # 主交付镜像（docker load 得到）
+IMAGE_TAG="${IMAGE_TAG:-xiaoxin-kqs:v2}"          # 已导入镜像（由部署方提供）
 BUILD_IMAGE_TAG="${BUILD_IMAGE_TAG:-xiaoxin-kqs:src}"  # 源码重建镜像，与主 tag 隔离
-ARCHIVE="${ARCHIVE:-xiaoxin-kqs-v2.tar}"          # 主交付归档文件名
+ARCHIVE="${ARCHIVE:-xiaoxin-kqs-v2.tar}"          # 导入用归档文件名（仓库不含）
 CONTAINER="${CONTAINER:-xiaoxin_kqs}"
 PORT="${PORT:-23333}"
 # 与镜像 HEALTHCHECK（start-period 20s + interval 30s × retries 3 = 110s）对齐
@@ -45,39 +27,21 @@ usage() {
     cat <<EOF
 用法: ./run.sh [start|load|build|image|health|logs|stop|help]
 
-  start   默认。直接用镜像 <IMAGE_TAG> 启动容器（镜像需提前 docker load -i <ARCHIVE>）
-  load    导入 <ARCHIVE>（默认 xiaoxin-kqs-v2.tar）后启动，离线主路径
-  build   docker build -t <BUILD_IMAGE_TAG> . 后用它启动（默认 xiaoxin-kqs:src；
-          需能拉取 python:3.12-slim 与语言包源；绝不覆盖 <IMAGE_TAG>）
-  image   打印 <IMAGE_TAG> 的 RepoTags / User / Entrypoint / Cmd，核对镜像来源
-  health  查询一次 http://127.0.0.1:${PORT}/health
-  logs    docker logs -f <CONTAINER>
-  stop    docker rm -f <CONTAINER>
+  start   默认。用已导入的镜像 <IMAGE_TAG> 启动（需提前 docker load）
+  load    导入 <ARCHIVE> 后启动（归档由部署方提供）
+  build   docker build -t <BUILD_IMAGE_TAG> . 后启动（默认 xiaoxin-kqs:src）
+  image   打印 <IMAGE_TAG> 的 RepoTags / User / Entrypoint / Cmd
+  health / logs / stop   查健康 / 跟日志 / 停止容器
   help    显示本帮助
 
-固定策略：
-  --user \$(id -u):\$(id -g)          容器内进程与运行者同 uid/gid（当前 ${RUN_USER}）
-  --security-opt seccomp=unconfined 关闭 seccomp 过滤
-  -v ${PROJECT_DIR}:/app             整个项目可写挂载，源码 / logs / .env 随项目进入容器
+固定策略：--user ${RUN_USER}、--security-opt seccomp=unconfined、-v ${PROJECT_DIR}:/app
 
-环境变量（均有默认值）：
-  IMAGE_TAG               主交付镜像标签，默认 xiaoxin-kqs:v2
-  BUILD_IMAGE_TAG         源码重建标签，默认 xiaoxin-kqs:src（与 IMAGE_TAG 不得相同）
-  ARCHIVE                 主交付归档，默认 xiaoxin-kqs-v2.tar
-  CONTAINER               容器名，默认 xiaoxin_kqs
-  PORT                    宿主机端口，默认 23333（容器内固定 23333）
-  STARTUP_CHECK_SECONDS   启动等待秒数，默认 120（与 HEALTHCHECK 口径对齐）
-  NO_HEALTH=1             启动后跳过 /health 等待
+可覆盖环境变量（均有默认值）：
+  IMAGE_TAG / BUILD_IMAGE_TAG / ARCHIVE / CONTAINER / PORT
+  STARTUP_CHECK_SECONDS(默认 120) / NO_HEALTH / SELF_HOST
 
-配置：项目根目录的 .env（随整个项目挂载，容器读 /app/.env）。
-     本机地址统一写 \${SELF_HOST}；MINIO_HOST 为固定地址，写死 IP、不写占位符。
-     ./run.sh 自动探测部署机 IP 并以 -e SELF_HOST 注入；.env 的 SELF_HOST 留空时
-     换服务器零改动，已填值时按填值优先且探测值不一致会告警。
-     多网卡/探测不准时用 SELF_HOST=<IP> ./run.sh 显式指定。字段模板见 .env.example。
-
-镜像准备：离线用 docker load -i xiaoxin-kqs-v2.tar（或 ./run.sh load）；
-         联网开发态用 ./run.sh build 生成 xiaoxin-kqs:src。
-         两条路径的镜像 tag 不同，互不覆盖。
+配置：.env 随整个项目挂载，容器读 /app/.env；本机地址写 \${SELF_HOST}，
+      MINIO_HOST 为固定地址。字段模板见 .env.example，详见 README。
 EOF
 }
 
@@ -87,13 +51,12 @@ need_docker() {
 }
 
 # 启动前确认目标镜像确实存在：避免把「镜像不存在」误报成 docker run 的含糊错误。
-# 两个 tag 都只提供运行时 + 依赖层，源码 / .env / logs 一律由 -v 挂载提供；
-# 用 ./run.sh image 可进一步核对镜像来源与 User / Entrypoint / Cmd。
+# 两个 tag 都只提供运行时 + 依赖层，源码 / .env / logs 一律由 -v 挂载提供。
 require_image() {
     local tag="$1"
     docker image inspect "$tag" >/dev/null 2>&1 || {
         echo "错误：本机找不到镜像 ${tag}。" >&2
-        echo "      离线主路径：docker load -i ${ARCHIVE}（或 ./run.sh load）；" >&2
+        echo "      导入镜像：docker load -i ${ARCHIVE}（或 ./run.sh load）；" >&2
         echo "      联网开发态：./run.sh build 生成 ${BUILD_IMAGE_TAG}。" >&2
         exit 1
     }
@@ -106,12 +69,12 @@ require_project() {
        && -d "${PROJECT_DIR}/app" ]] || {
         echo "错误：${PROJECT_DIR} 不是完整的项目目录（缺 pyproject.toml / README.md / app/）。" >&2
         echo "      整个项目会挂载到 /app，请把 run.sh 放在项目根目录执行。" >&2
-        echo "      镜像（含自包含归档 L3）只提供运行时与依赖，源码一律由 -v 提供；宿主机须有完整项目目录。" >&2
+        echo "      镜像只提供运行时与依赖，源码一律由 -v 提供；宿主机须有完整项目目录。" >&2
         exit 1
     }
     if [[ ! -f "${PROJECT_DIR}/.env" ]]; then
         echo "错误：找不到 ${PROJECT_DIR}/.env。" >&2
-        echo "      凭据不写入镜像（归档 L3 已排除 .env），随整个项目挂载后容器读 /app/.env；" >&2
+        echo "      .env 不写入镜像，随整个项目挂载后容器读 /app/.env；" >&2
         echo "      请从 .env.example 拷贝并填好后再运行。" >&2
         exit 1
     fi
@@ -179,7 +142,7 @@ detect_self_host() {
 
 do_load() {
     if [[ -f "${PROJECT_DIR}/${ARCHIVE}" ]]; then
-        echo "==> docker load -i ${ARCHIVE}（主交付自包含归档）"
+        echo "==> docker load -i ${ARCHIVE}（导入部署方提供的归档）"
         docker load -i "${PROJECT_DIR}/${ARCHIVE}"
     else
         echo "==> 项目目录未找到 ${ARCHIVE}，假定 ${IMAGE_TAG} 已由使用者手动导入"
@@ -188,8 +151,8 @@ do_load() {
 
 do_build() {
     if [[ "$BUILD_IMAGE_TAG" == "$IMAGE_TAG" ]]; then
-        echo "错误：源码重建 tag 与主交付镜像 tag 相同（${IMAGE_TAG}），" >&2
-        echo "      docker build -t 会覆盖已 load 的自包含镜像。" >&2
+        echo "错误：源码重建 tag 与已导入镜像 tag 相同（${IMAGE_TAG}），" >&2
+        echo "      docker build -t 会覆盖已导入的镜像。" >&2
         echo "      请恢复默认 BUILD_IMAGE_TAG=xiaoxin-kqs:src，或另指定不冲突的 tag。" >&2
         exit 1
     fi

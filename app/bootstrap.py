@@ -123,71 +123,80 @@ class AppContext:
             self.settings.INT_LLM, call_cfg,
             limiter=self.llm_limiter, cache=self.llm_cache,
         )
-        llm_ans = _llm(
-            self.settings.ANS_LLM, call_cfg,
-            limiter=self.llm_limiter, cache=self.llm_cache,
-        )
-        # EXEC_LLM 与主/备端点共享同一份额度与缓存，并用显式 breaker 把
-        # 治理回调与 LLMService 绑到同一个熔断实例上。
-        exec_group = self.settings.EXEC_LLM
-        exec_breaker = CircuitBreaker(
+        # ANS_LLM 同时服务「普通答案生成」与「多接口 Executor Agent」两条链路：
+        # 同一个模型端点 + 同一份 LLM_CALL 策略 + 同一份额度 / 缓存 / 熔断，
+        # 但处理逻辑不合并——前者走 invoke_stream，后者走 create_agent。
+        # 两条链路共用一个显式 breaker，避免同一端点出现分裂的熔断状态。
+        ans_group = self.settings.ANS_LLM
+        answer_breaker = CircuitBreaker(
             failure_threshold=call_cfg.cb_failure_threshold,
             recovery_timeout=call_cfg.cb_recovery_timeout,
             half_open_max=call_cfg.cb_half_open_max,
         )
-        exec_callback = GovernanceCallbackHandler(
+        llm_ans = _llm(
+            ans_group, call_cfg,
+            limiter=self.llm_limiter, cache=self.llm_cache,
+            breaker=answer_breaker,
+        )
+        answer_callback = GovernanceCallbackHandler(
             limiter=self.llm_limiter,
-            breaker=exec_breaker,
+            breaker=answer_breaker,
             cache=self.llm_cache,
-            model=exec_group.model_name,
-            endpoint=exec_group.base_url,
+            model=ans_group.model_name,
+            endpoint=ans_group.base_url,
+            label="ANS_LLM",
         )
         llm_exec = _llm(
-            exec_group, call_cfg,
+            ans_group, call_cfg,
             limiter=self.llm_limiter, cache=self.llm_cache,
-            breaker=exec_breaker, callbacks=[exec_callback],
+            breaker=answer_breaker, callbacks=[answer_callback],
         )
         # 备用 agent 必须自带独立 breaker 与治理回调：它与主 agent 共享 limiter / cache，
         # 但成败只记在备用 breaker 上。否则备用端点成功会误闭合主端点熔断，
         # 或备用链路完全脱离配额、熔断与调用日志。
-        exec_fallback_breaker = CircuitBreaker(
+        ans_fallback_breaker = CircuitBreaker(
             failure_threshold=call_cfg.cb_failure_threshold,
             recovery_timeout=call_cfg.cb_recovery_timeout,
             half_open_max=call_cfg.cb_half_open_max,
         )
-        exec_fallback_callback = GovernanceCallbackHandler(
+        ans_fallback_callback = GovernanceCallbackHandler(
             limiter=self.llm_limiter,
-            breaker=exec_fallback_breaker,
+            breaker=ans_fallback_breaker,
             cache=self.llm_cache,
-            model=exec_group.fallback_model_name,
-            endpoint=exec_group.fallback_base_url,
-            label="EXEC_LLM_FALLBACK",
+            model=ans_group.fallback_model_name,
+            endpoint=ans_group.fallback_base_url,
+            label="ANS_LLM_FALLBACK",
         )
-        for label, primary, group in (
-            ("INT_LLM", llm_int, self.settings.INT_LLM),
-            ("ANS_LLM", llm_ans, self.settings.ANS_LLM),
-            ("EXEC_LLM", llm_exec, exec_group),
-        ):
-            if group.has_fallback:
-                # executor 的备用端点会经 create_agent 直接跑 agent 链路，
-                # 治理回调必须挂在它构造出的 ChatOpenAI 上，不能靠 LLMService 自检。
-                fallback_kwargs = (
-                    {"breaker": exec_fallback_breaker, "callbacks": [exec_fallback_callback]}
-                    if label == "EXEC_LLM" else {}
-                )
-                primary.set_fallback(
-                    _llm(
-                        group.fallback_group(), call_cfg,
-                        limiter=self.llm_limiter, cache=self.llm_cache,
-                        **fallback_kwargs,
-                    )
-                )
-                logger.info("{} 已装配备用 LLM 端点：{}", label, group.fallback_model_name)
-            elif group.fallback_partial:
-                logger.warning(
-                    "{} 备用端点配置不完整（需 BASE_URL / API_KEY / MODEL_NAME 三项齐全），已忽略",
-                    label,
-                )
+
+        int_group = self.settings.INT_LLM
+        if int_group.has_fallback:
+            llm_int.set_fallback(
+                _llm(int_group.fallback_group(), call_cfg,
+                     limiter=self.llm_limiter, cache=self.llm_cache)
+            )
+            logger.info("INT_LLM 已装配备用 LLM 端点：{}", int_group.fallback_model_name)
+        elif int_group.fallback_partial:
+            logger.warning(
+                "INT_LLM 备用端点配置不完整（需 BASE_URL / API_KEY / MODEL_NAME 三项齐全），已忽略"
+            )
+
+        if ans_group.has_fallback:
+            llm_ans.set_fallback(
+                _llm(ans_group.fallback_group(), call_cfg,
+                     limiter=self.llm_limiter, cache=self.llm_cache)
+            )
+            # agent 的备用端点会经 create_agent 直接跑 agent 链路，治理回调必须
+            # 挂在它构造出的 ChatOpenAI 上，不能靠 LLMService 自检。
+            llm_exec.set_fallback(
+                _llm(ans_group.fallback_group(), call_cfg,
+                     limiter=self.llm_limiter, cache=self.llm_cache,
+                     breaker=ans_fallback_breaker, callbacks=[ans_fallback_callback])
+            )
+            logger.info("ANS_LLM 已装配备用 LLM 端点：{}", ans_group.fallback_model_name)
+        elif ans_group.fallback_partial:
+            logger.warning(
+                "ANS_LLM 备用端点配置不完整（需 BASE_URL / API_KEY / MODEL_NAME 三项齐全），已忽略"
+            )
 
         # ── 基础设施：进程内唯一，全部由本处构造并在 aclose() 释放 ──
         cfg = self.settings
@@ -196,7 +205,7 @@ class AppContext:
         self.minio = MinioTools(cfg.MINIO)
         self.gbase = GBasePool(cfg.GBASE, db_name=cfg.GBASE.db)
         self.nengkai = NengkaiClient(self.http, self.settings)
-        self.governance = exec_callback
+        self.governance = answer_callback
         self.intention_llm = llm_int
         self.answer_llm = llm_ans
         self.exec_llm = llm_exec
@@ -293,12 +302,12 @@ class AppContext:
         if not self.settings.WARMUP_ON_STARTUP:
             return
 
-        # 三个客户端的预热互不依赖，并发执行以缩短启动耗时；
+        # 两组端点（INT / ANS）的预热互不依赖，并发执行以缩短启动耗时；
+        # ANS 同时覆盖普通生成与 Agent 链路，无需第三次预热。
         # 走公共 API，使预热同样受超时/重试/限流/缓存与调用日志覆盖。
         clients = (
             ("INT_LLM", self.intention_llm),
             ("ANS_LLM", self.answer_llm),
-            ("EXEC_LLM", self.exec_llm),
         )
         results = await asyncio.gather(
             *(svc.invoke_text("连通性预热", "你好") for _, svc in clients),

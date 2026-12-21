@@ -5,7 +5,7 @@
 from app.infrastructure.llm.cache import ResponseCache
 from app.infrastructure.llm.circuit_breaker import CircuitBreaker, CircuitState
 from app.infrastructure.llm.client import LLMService
-from app.infrastructure.llm.config import LLMCallConfig
+from app.core.llm_call_config import LLMCallConfig
 from app.infrastructure.llm.errors import (
     CircuitOpenError,
     LLMContentError,

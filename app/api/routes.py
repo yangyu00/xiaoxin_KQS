@@ -170,7 +170,6 @@ async def get_similar_qa(payload: SearchRequest, request: Request):
 _DEGRADED_CLIENT_ATTRS = {
     "INT_LLM": "intention_llm",
     "ANS_LLM": "answer_llm",
-    "EXEC_LLM": "exec_llm",
 }
 
 
@@ -235,7 +234,7 @@ async def readiness_check(request: Request):
         "gbase": await ctx.gbase.probe(),
         "redis": await ctx.redis.ping(),
     }
-    # 启动期三个 LLM 预热失败不阻断进程，但必须体现到就绪状态，
+    # 启动期两组 LLM 端点预热失败不阻断进程，但必须体现到就绪状态，
     # 否则编排系统会把「上游还没恢复」的实例接入流量。
     # 不每次 /ready 实时探测 LLM：只在降级快照 TTL 到期时按标签重探一次，
     # 成功自动清除、失败刷新时间戳（见 _refresh_startup_degraded）。

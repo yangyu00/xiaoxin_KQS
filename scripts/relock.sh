@@ -7,8 +7,8 @@
 #   UV_DEFAULT_INDEX=https://mirrors.cloud.tencent.com/pypi/simple ./scripts/relock.sh
 #
 # 需要 uv >= 0.8（https://docs.astral.sh/uv/）。
-# --python-version 3.12 与 Dockerfile 的 python:3.12-slim、主交付归档的
-# Python 3.12.12 运行时保持一致，保证锁定的版本组合就是实际安装的组合。
+# --python-version 3.12 与 Dockerfile 的 python:3.12-slim 口径一致，
+# 保证锁定的版本组合就是实际安装的组合。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

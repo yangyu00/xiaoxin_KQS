@@ -160,7 +160,7 @@ def test_state_and_env_key_sets_are_frozen():
         for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines()
         if line and not line.startswith("#") and "=" in line
     }
-    assert len(keys) == 77
+    assert len(keys) == 72
     assert "SELF_HOST" in keys
 
 
@@ -220,7 +220,8 @@ def _service(config: LLMCallConfig) -> LLMService:
     )
 
 
-def test_alignment_switches_are_optional_env_only():
+def test_alignment_switches_are_declared_in_env_templates():
+    """两个 Agent 开关键名必须可从配置模板发现，默认值仍为全关。"""
     from app.core.settings import Settings
 
     cfg = Settings({
@@ -231,11 +232,14 @@ def test_alignment_switches_are_optional_env_only():
     assert cfg.LLM_CALL.agent_fallback_on_first_error is True
     assert Settings({}).LLM_CALL.agent_max_retries == 0
     assert Settings({}).LLM_CALL.agent_fallback_on_first_error is False
-    # 两个开关不进入 .env / .env.example 的 77 键集合
     for name in (".env", ".env.example"):
-        text = (ROOT / name).read_text(encoding="utf-8")
-        assert "AGENT_LLM_MAX_RETRIES" not in text
-        assert "AGENT_FALLBACK_ON_FIRST_ERROR" not in text
+        lines = (ROOT / name).read_text(encoding="utf-8").splitlines()
+        keys = {
+            line.split("=", 1)[0].strip() for line in lines
+            if line.strip() and not line.lstrip().startswith("#") and "=" in line
+        }
+        assert "AGENT_LLM_MAX_RETRIES" in keys
+        assert "AGENT_FALLBACK_ON_FIRST_ERROR" in keys
 
 
 def test_context_shares_one_policy_object_between_links():
@@ -247,12 +251,19 @@ def test_context_shares_one_policy_object_between_links():
         "INT_LLM_API_KEY": "x", "INT_LLM_MODEL_NAME": "m",
         "ANS_LLM_BASE_URL": "http://localhost:1/v1",
         "ANS_LLM_API_KEY": "x", "ANS_LLM_MODEL_NAME": "m",
-        "EXEC_LLM_BASE_URL": "http://localhost:1/v1",
-        "EXEC_LLM_API_KEY": "x", "EXEC_LLM_MODEL_NAME": "m",
         "MINIO_ACCESS_KEY": "x", "MINIO_SECRET_KEY": "x",
         "GBASE_USER": "x", "GBASE_PASSWORD": "x", "RUN_MODE": "PROD",
     }
     ctx = AppContext(Settings(env))
+    # ANS 与 EXEC 是同一模型端点的两条调用链路：端点身份、调用策略、
+    # 熔断器、配额与缓存全部共享，处理逻辑仍各自独立。
+    assert ctx.settings.EXEC_LLM is ctx.settings.ANS_LLM
+    assert ctx.exec_llm._model == ctx.answer_llm._model
+    assert ctx.exec_llm._cfg is ctx.answer_llm._cfg
+    assert ctx.exec_llm.breaker is ctx.answer_llm.breaker
+    assert ctx.exec_llm.limiter is ctx.answer_llm.limiter
+    assert ctx.exec_llm.cache is ctx.answer_llm.cache
+    assert ctx.governance.breaker is ctx.answer_llm.breaker
     assert ctx.agent_dispatcher._policy.cfg is ctx.exec_llm._cfg
     assert ctx.exec_llm._policy.cfg is ctx.exec_llm._cfg
     assert (

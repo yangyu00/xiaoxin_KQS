@@ -1,7 +1,12 @@
-"""LLM 调用参数（非凭据）。
+"""LLM 调用参数（非凭据）：配置领域的纯数据结构。
+
+放在 ``core`` 而非 ``infrastructure``：``Settings`` 需要据此构造配置视图，
+若定义落在能力域，底座就会反向依赖能力域。``infrastructure`` 单向引用本模块，
+由 ``AppContext`` 把 ``Settings.LLM_CALL`` 注入所有 LLM 客户端。
 
 与 ``LLMSettings`` 分离：后者是端点身份（model / api_key / base_url / temperature），
-本对象是调用策略，三类模型共用一份，由 ``AppContext`` 从 ``Settings.LLM_CALL`` 装配。
+本对象是调用策略。INT 与 ANS 两组端点共用一份；ANS 同时服务普通答案生成与
+Executor Agent 两条链路，因此两条链路的超时、限流、缓存、熔断口径天然一致。
 """
 from __future__ import annotations
 
@@ -48,9 +53,8 @@ class LLMCallConfig:
     structured_prompt_hint: bool = True
 
     # Agent（create_agent 裸 ChatOpenAI）链路的可选对齐开关。
-    # 由 Settings.LLM_CALL 统一装配，支持部署期用 -e / export 注入
-    # AGENT_LLM_MAX_RETRIES 与 AGENT_FALLBACK_ON_FIRST_ERROR；这两项刻意不列入
-    # .env / .env.example，77 键集合与 SELF_HOST 注入口径保持冻结。
-    # 默认全关；开启方式与影响见 tests/test_l2_contract_golden.py。
+    # 由 Settings.LLM_CALL 从 .env / .env.example 的
+    # AGENT_LLM_MAX_RETRIES 与 AGENT_FALLBACK_ON_FIRST_ERROR 装配，默认全关；
+    # 开启方式与影响见 tests/test_l2_contract_golden.py。
     agent_max_retries: int = 0
     agent_fallback_on_first_error: bool = False

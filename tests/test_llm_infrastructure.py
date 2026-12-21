@@ -25,7 +25,7 @@ from app.infrastructure.llm import (
     LLMService,
 )
 from app.infrastructure.llm import client as client_mod
-from app.infrastructure.llm.config import LLMCallConfig
+from app.core.llm_call_config import LLMCallConfig
 from app.infrastructure.llm.errors import is_retryable
 from app.workflow import tracking as tracking_mod
 
@@ -93,9 +93,6 @@ FULL_ENV = {
     "ANS_LLM_BASE_URL": "http://localhost:1/v1",
     "ANS_LLM_API_KEY": "x",
     "ANS_LLM_MODEL_NAME": "m",
-    "EXEC_LLM_BASE_URL": "http://localhost:1/v1",
-    "EXEC_LLM_API_KEY": "exec-key",
-    "EXEC_LLM_MODEL_NAME": "exec-model",
     "RUN_MODE": "PROD",
 }
 

@@ -1,8 +1,8 @@
-"""EXEC_LLM 的治理回调：让 agent 的原生 tool_calls 链路接入 KQS 统一治理。
+"""ANS_LLM（Agent 链路）的治理回调：让 tool_calls 链路接入 KQS 统一治理。
 
 为什么需要它：LLMService 不是 BaseChatModel，且其 invoke_* 会把响应压成
 str / JSON / 文本 chunk，丢掉 tool_calls，不能直接传给 create_agent。
-因此 create_agent 用 exec_llm.llm（LLMService 内部构造的 ChatOpenAI），
+因此 create_agent 用 exec_llm.llm（与 answer_llm 同一模型端点的 ChatOpenAI），
 再由本回调在 LangChain callback 生命周期里复用同一份 limiter / breaker /
 cache 实例，并重放与 LLMService 同口径的成功 / 失败日志。
 
@@ -71,7 +71,7 @@ class GovernanceCallbackHandler(_BaseCallbackHandler):
         cache: Any = None,
         model: str = "",
         endpoint: str = "",
-        label: str = "EXEC_LLM",
+        label: str = "ANS_LLM",
     ) -> None:
         self.limiter = limiter
         self.breaker = breaker

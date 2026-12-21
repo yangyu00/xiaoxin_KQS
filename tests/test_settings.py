@@ -14,9 +14,6 @@ FULL_ENV = {
     "ANS_LLM_BASE_URL": "http://localhost:1/v1",
     "ANS_LLM_API_KEY": "ans-key",
     "ANS_LLM_MODEL_NAME": "answer-model",
-    "EXEC_LLM_BASE_URL": "http://localhost:1/v1",
-    "EXEC_LLM_API_KEY": "exec-key",
-    "EXEC_LLM_MODEL_NAME": "exec-model",
     "RUN_MODE": "PROD",
     "MINIO_ACCESS_KEY": "minio-key",
     "MINIO_SECRET_KEY": "minio-secret",
@@ -39,6 +36,18 @@ def test_groups_are_typed_and_immutable():
 
 def test_full_config_passes_validation():
     assert Settings(FULL_ENV).validate() == []
+
+
+def test_exec_llm_is_an_alias_of_ans_llm():
+    """答案生成与 Executor Agent 共用同一模型端点，不再有独立 EXEC_LLM_* 键组。"""
+    cfg = Settings(FULL_ENV)
+    assert cfg.EXEC_LLM is cfg.ANS_LLM
+    assert cfg.EXEC_LLM.model_name == "answer-model"
+    # 校验只按两组端点报缺项
+    cfg_without = Settings({k: v for k, v in FULL_ENV.items()
+                            if not k.startswith("ANS_LLM_")})
+    assert any("ANS_LLM" in p for p in cfg_without.validate())
+    assert not any("EXEC_LLM" in p for p in cfg_without.validate())
 
 
 def test_missing_secrets_are_reported_never_defaulted():

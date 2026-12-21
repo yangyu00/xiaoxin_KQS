@@ -19,7 +19,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
-from app.infrastructure.llm.config import LLMCallConfig
+from app.core.llm_call_config import LLMCallConfig
 from app.infrastructure.llm.errors import is_retryable
 
 T = TypeVar("T")

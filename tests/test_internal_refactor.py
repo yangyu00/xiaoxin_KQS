@@ -16,7 +16,7 @@ from app.agents.middleware import _maybe_json as middleware_maybe_json
 from app.bootstrap import AppContext
 from app.core.settings import Settings
 from app.data_acquisition.vector_retrieval.retrieved_add import RetrievedAddService
-from app.infrastructure.llm.config import LLMCallConfig
+from app.core.llm_call_config import LLMCallConfig
 from app.resources.spec_ids import SPEC_IDS
 from app.services.rule_match import SPEC_IDS as RULE_SPEC_IDS
 
@@ -27,9 +27,6 @@ FULL_ENV = {
     "ANS_LLM_BASE_URL": "http://localhost:1/v1",
     "ANS_LLM_API_KEY": "x",
     "ANS_LLM_MODEL_NAME": "m",
-    "EXEC_LLM_BASE_URL": "http://localhost:1/v1",
-    "EXEC_LLM_API_KEY": "x",
-    "EXEC_LLM_MODEL_NAME": "exec-model",
     "MINIO_HOST": "134.84.27.98",
     "MINIO_ACCESS_KEY": "x",
     "MINIO_SECRET_KEY": "x",

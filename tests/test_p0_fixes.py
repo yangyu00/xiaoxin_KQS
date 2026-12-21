@@ -25,12 +25,9 @@ FULL_ENV = {
     "ANS_LLM_BASE_URL": "http://localhost:1/v1",
     "ANS_LLM_API_KEY": "x",
     "ANS_LLM_MODEL_NAME": "m",
-    "EXEC_LLM_BASE_URL": "http://localhost:1/v1",
-    "EXEC_LLM_API_KEY": "x",
-    "EXEC_LLM_MODEL_NAME": "exec-model",
-    "EXEC_LLM_FALLBACK_BASE_URL": "http://localhost:2/v1",
-    "EXEC_LLM_FALLBACK_API_KEY": "x",
-    "EXEC_LLM_FALLBACK_MODEL_NAME": "exec-fallback",
+    "ANS_LLM_FALLBACK_BASE_URL": "http://localhost:2/v1",
+    "ANS_LLM_FALLBACK_API_KEY": "x",
+    "ANS_LLM_FALLBACK_MODEL_NAME": "ans-fallback",
     "MINIO_HOST": "134.84.27.98",
     "MINIO_ACCESS_KEY": "x",
     "MINIO_SECRET_KEY": "x",
@@ -103,7 +100,7 @@ def test_multi_api_switches_to_fallback_without_consuming_half_open_slot():
     seen = []
 
     class _Fallback:
-        _model = "exec-fallback"
+        _model = "ans-fallback"
 
     class _ExecLLM:
         _model = "exec-model"
@@ -140,11 +137,18 @@ def test_exec_fallback_agent_has_independent_breaker():
     assert ctx.exec_agent.has_fallback
     assert ctx.exec_llm.fallback.breaker is not ctx.exec_llm.breaker
     assert ctx.governance.breaker is ctx.exec_llm.breaker
+    # 合并后 answer_llm 与 exec_llm 指向同一模型端点、共享熔断与调用策略，
+    # 但仍是两个 LLMService 实例（invoke_stream 与 create_agent 各自独立）。
+    assert ctx.exec_llm is not ctx.answer_llm
+    assert ctx.exec_llm._model == ctx.answer_llm._model
+    assert ctx.exec_llm._cfg is ctx.answer_llm._cfg
+    assert ctx.exec_llm.breaker is ctx.answer_llm.breaker
+    assert ctx.answer_llm.fallback is not None
     callbacks = ctx.exec_llm.fallback.llm.callbacks or []
     assert any(
         isinstance(cb, GovernanceCallbackHandler)
         and cb.breaker is ctx.exec_llm.fallback.breaker
-        and cb.label == "EXEC_LLM_FALLBACK"
+        and cb.label == "ANS_LLM_FALLBACK"
         for cb in callbacks
     )
 

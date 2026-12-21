@@ -15,7 +15,7 @@ from typing import Any
 from dotenv import load_dotenv
 
 from app.core import defaults
-from app.infrastructure.llm.config import LLMCallConfig
+from app.core.llm_call_config import LLMCallConfig
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(BASE_DIR / ".env", override=False)
@@ -157,16 +157,15 @@ class Settings:
 
     @cached_property
     def EXEC_LLM(self) -> LLMSettings:
-        """Executor Agent 专用端点；与 INT/ANS 共用同一份 LLM_CALL 策略与治理实例。"""
-        return LLMSettings(
-            model_name=self._str("EXEC_LLM_MODEL_NAME", ""),
-            api_key=self._str("EXEC_LLM_API_KEY", ""),
-            base_url=self._str("EXEC_LLM_BASE_URL", ""),
-            temperature=self._float("EXEC_LLM_TEMPERATURE", 0.1),
-            fallback_model_name=self._str("EXEC_LLM_FALLBACK_MODEL_NAME", ""),
-            fallback_api_key=self._str("EXEC_LLM_FALLBACK_API_KEY", ""),
-            fallback_base_url=self._str("EXEC_LLM_FALLBACK_BASE_URL", ""),
-        )
+        """向后兼容的端点别名：Executor Agent 与答案生成共用 ANS_LLM 同一模型。
+
+        合并的是「模型端点 + 调用策略」（base_url / api_key / model / temperature、
+        超时 / 限流 / 缓存 / 熔断），不是两条链路的处理逻辑：普通答案生成走
+        ``AnswerGenerationService.invoke_stream``，多接口分支走 ``create_agent``。
+        保留该属性名可让装配代码与既有契约测试不感知重命名，但配置键组只剩
+        INT_LLM_* 与 ANS_LLM_* 两组。
+        """
+        return self.ANS_LLM
 
     @cached_property
     def LLM_CALL(self) -> LLMCallConfig:
@@ -190,8 +189,8 @@ class Settings:
             cb_recovery_timeout=self._float("LLM_CB_RECOVERY_TIMEOUT", 30.0),
             cb_half_open_max=max(1, self._int("LLM_CB_HALF_OPEN_MAX", 1)),
             structured_prompt_hint=self._bool("LLM_STRUCTURED_PROMPT_HINT", True),
-            # Agent 链路对齐开关：可选 env 注入，刻意不列入 .env / .env.example，
-            # 因此 77 键集合与 SELF_HOST 注入口径保持冻结。默认全关。
+            # Agent 链路对齐开关：键名列入 .env / .env.example（72 键集合），
+            # 与其余配置项一样可被部署期发现与覆盖，默认全关。
             agent_max_retries=max(0, self._int("AGENT_LLM_MAX_RETRIES", 0)),
             agent_fallback_on_first_error=self._bool(
                 "AGENT_FALLBACK_ON_FIRST_ERROR", False
@@ -328,7 +327,6 @@ class Settings:
         for label, group in (
             ("INT_LLM", self.INT_LLM),
             ("ANS_LLM", self.ANS_LLM),
-            ("EXEC_LLM", self.EXEC_LLM),
         ):
             if not group.base_url or not group.api_key or not group.model_name:
                 problems.append(f"{label} 的 BASE_URL / API_KEY / MODEL_NAME 未配置完整")

@@ -1,4 +1,4 @@
-"""EXEC_LLM 共享治理：配额预扣/结算/退还、熔断、日志口径。"""
+"""ANS_LLM 共享治理：配额预扣/结算/退还、熔断、日志口径。"""
 from __future__ import annotations
 
 import asyncio
