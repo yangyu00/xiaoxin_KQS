@@ -173,7 +173,7 @@ class InfoQueryService:
             try:
                 task_results = await asyncio.gather(*api_tasks.values(), return_exceptions=True)
 
-                for (api_code, _task_obj), result in zip(api_tasks.items(), task_results, strict=False):
+                for (api_code, _task_obj), result in zip(api_tasks.items(), task_results, strict=True):
                     if isinstance(result, Exception):
                         logger.error(f"并发查询 {api_code} 时发生未捕获异常: {result}")
                         api_results[api_code] = f"并发异常: {str(result)}"

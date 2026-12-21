@@ -146,12 +146,34 @@ async def get_similar_qa(payload: SearchRequest, request: Request):
     slots = _request_slots()
     await slots.acquire()
 
-    try:
-        async for event in _workflow(request).astream(
+    async def _collect() -> None:
+        nonlocal results
+        stream = _workflow(request).astream(
             state, stream_mode="custom", config=_workflow_config()
-        ):
-            if isinstance(event, dict) and event.get("type") == "get_similar_qa":
-                results = event.get("search_results", [])
+        )
+        try:
+            async for event in stream:
+                if isinstance(event, dict) and event.get("type") == "get_similar_qa":
+                    results = event.get("search_results", [])
+        finally:
+            aclose = getattr(stream, "aclose", None)
+            if aclose is not None:
+                try:
+                    await aclose()
+                except Exception as exc:  # noqa: BLE001 - 清理阶段尽力而为
+                    logger.debug("关闭相似QA工作流流失败: {}", exc)
+
+    try:
+        # 非流式接口无 SSE 心跳，改由端到端上限收尾，避免慢上游把请求永久挂住。
+        await asyncio.wait_for(
+            _collect(), timeout=defaults.GET_SIMILAR_QA_TIMEOUT_SECONDS
+        )
+    except TimeoutError:
+        # 保留已收集到的结果，响应模型与字段形状不变。
+        logger.warning(
+            "/getSimilarQA 端到端超时（{}s），返回已收集结果",
+            defaults.GET_SIMILAR_QA_TIMEOUT_SECONDS,
+        )
     finally:
         cancelled = await cancel_request_tasks()
         if cancelled:

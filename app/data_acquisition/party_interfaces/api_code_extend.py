@@ -5,7 +5,6 @@
 """
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 import httpx
@@ -13,16 +12,15 @@ from loguru import logger
 
 from app.core.defaults import API_CODE_EXTEND_URL as DEFAULT_API_CODE_EXTEND_URL
 from app.infrastructure.http import TimeoutPolicies, get_shared_client
-from app.infrastructure.ttl_cache import MISSING, TTLCache
+from app.infrastructure.ttl_cache import TTLCache
 
 # 独立调用 / 测试的占位值来自 app/core/defaults.py；生产地址由 AppContext 注入。
 CACHE_TTL_SECONDS = 300.0
 CACHE_MAX_ENTRIES = 256
 
-# 与 keywords_client / rule_match 共用同一份 TTL+LRU 口径；_cache_lock 仍负责
-# 「同一 key 的并发请求合并为一次上游调用」（singleflight）。
+# 与 keywords_client / rule_match 共用同一份 TTL+LRU 口径；同 key 的并发取数由
+# TTLCache.get_or_fetch 合并，不再用一把全局锁把不同 optionKey 的首次取数串行化。
 _cache = TTLCache(ttl=CACHE_TTL_SECONDS, max_entries=CACHE_MAX_ENTRIES)
-_cache_lock = asyncio.Lock()
 
 
 def clear_cache() -> None:
@@ -41,14 +39,8 @@ async def get_api_code_extend(
     ``url`` 由调用方注入；缓存键带上 url，避免换环境后沿用旧地址的结果。
     """
     cache_key = f"{url}|{option_key}"
-    cached = _cache.get(cache_key)
-    if cached is not MISSING:
-        return cached
 
-    async with _cache_lock:
-        cached = _cache.get(cache_key)
-        if cached is not MISSING:
-            return cached
+    async def _load() -> str:
         value = await _fetch(option_key, client, url)
         if not value:
             # 失败 / 无数据 / 非 200 不写入 TTL 缓存，与 keywords_client 口径一致：
@@ -57,6 +49,8 @@ async def get_api_code_extend(
             return value
         _cache.put(cache_key, value)
         return value
+
+    return await _cache.get_or_fetch(cache_key, _load)
 
 
 async def _fetch(

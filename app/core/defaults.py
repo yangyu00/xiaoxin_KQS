@@ -37,6 +37,11 @@ ASK_TIMEOUT_SECONDS = 600.0
 MAX_CONCURRENT_REQUESTS = 32
 # LangGraph 单轮步数上限（14 节点 + 少量重复执行留余量），避免异常路由绕圈。
 WORKFLOW_RECURSION_LIMIT = 40
+# Executor Agent 子图的递归上限：显式注入，不再依赖框架默认值；
+# 与外层同值同源，但独立常量便于按子图工具循环轮数单独调整。
+AGENT_RECURSION_LIMIT = 40
+# /getSimilarQA 非流式接口的端到端上限（秒）：到点返回已收集结果，不抛异常。
+GET_SIMILAR_QA_TIMEOUT_SECONDS = 120.0
 # 启动期 LLM 预热降级快照的有效期；到期后由 /ready 做一次轻量重探决定是否自愈。
 STARTUP_DEGRADED_TTL_SECONDS = 300.0
 # 重探的单次上限，避免慢上游拖住编排系统的健康检查。

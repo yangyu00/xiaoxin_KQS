@@ -4,9 +4,14 @@
 实现一套状态机：它们只在各自的时机调用 ``begin`` / ``succeed`` / ``fail``，
 语义全部由本模块统一。
 
-``Ticket`` 是唯一携带「已占用半开名额 / 已预扣 token / 日志上下文」的对象；
-任何未成对的 Ticket 都能经 ``settle_stale`` 按失败结算，避免回调生命周期
-（取消 / 流式中断 / TTL 清理）泄漏半开名额与 token 额度。
+``Ticket`` 是唯一携带「已占用半开名额 / 已预扣 token / 日志上下文」的对象。
+``begin(key=...)`` 登记到 ``_tickets``，既让 ``stats()`` 反映真实在途调用，也让
+``stale_keys`` / ``settle_stale`` 能对未成对票据（回调生命周期异常）按失败结算，
+避免泄漏半开名额与 token 额度。
+
+生产链路刻意不做 TTL 自动结算：超过 ENTRY_TTL_SECONDS 的长流式调用仍可能正常
+收尾，自动按失败结算会误记熔断失败、且真实 usage 无法结算。正常的取消 / 异常
+路径由 ``begin`` 与 ``succeed`` / ``fail`` 的成对调用保证（见各调用点的 try 块）。
 """
 from __future__ import annotations
 

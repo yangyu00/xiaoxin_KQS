@@ -16,6 +16,7 @@ from app.agents.gateway import AgentGateway
 from app.agents.middleware import ExecutorMiddleware
 from app.agents.middleware_governance import GovernanceMiddleware
 from app.agents.tools import TOOLS
+from app.core import defaults
 from app.core.settings import Settings
 from app.infrastructure.llm.circuit_breaker import CircuitBreaker
 from app.infrastructure.llm.client import LLMService
@@ -65,7 +66,8 @@ class ExecutorAgentRunner:
             fallback_governor=self.fallback_governor,
             fallback_model=self.fallback_model,
         )
-        self._agents: dict[bool, CompiledStateGraph] = {False: self._compile(exec_llm)}
+        # 主备切换在单次模型调用内完成，只编译一张 agent 图。
+        self._agent: CompiledStateGraph = self._compile(exec_llm)
 
     def _compile(self, service: LLMService) -> CompiledStateGraph:
         # 模型对象恒为 LLMService.llm（SDK 重试已关闭）；重试与治理由
@@ -119,10 +121,12 @@ class ExecutorAgentRunner:
         }
 
     async def astream(
-        self, agent_input: dict[str, Any], *, use_fallback: bool = False
+        self, agent_input: dict[str, Any]
     ) -> AsyncIterator[tuple[str, Any]]:
-        agent = self._agents[False]
-        async for mode, chunk in agent.astream(
-            agent_input, stream_mode=["messages", "custom"]
+        # 子图与外层工作流各自显式给出递归上限，避免依赖框架默认值（默认 25 步）。
+        async for mode, chunk in self._agent.astream(
+            agent_input,
+            stream_mode=["messages", "custom"],
+            config={"recursion_limit": defaults.AGENT_RECURSION_LIMIT},
         ):
             yield mode, chunk

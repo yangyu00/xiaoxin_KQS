@@ -156,6 +156,12 @@ do_build() {
         echo "      请恢复默认 BUILD_IMAGE_TAG=xiaoxin-kqs:src，或另指定不冲突的 tag。" >&2
         exit 1
     fi
+    # 构建前置：声明与锁一致性由离线脚本校验，避免依赖表改了却没重生成锁文件。
+    if command -v python >/dev/null 2>&1; then
+        python scripts/check_lock.py
+    else
+        python3 scripts/check_lock.py
+    fi
     echo "==> docker build -t ${BUILD_IMAGE_TAG} .（源码重建，不覆盖 ${IMAGE_TAG}）"
     docker build -t "$BUILD_IMAGE_TAG" .
 }

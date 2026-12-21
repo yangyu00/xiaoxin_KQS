@@ -178,7 +178,8 @@ class AppContext:
         if ans_group.has_fallback:
             llm_ans.set_fallback(
                 _llm(ans_group.fallback_group(), call_cfg,
-                     limiter=self.llm_limiter, cache=self.llm_cache)
+                     limiter=self.llm_limiter, cache=self.llm_cache,
+                     breaker=ans_fallback_breaker)
             )
             # agent 的备用模型由 GovernanceMiddleware 经 ModelRequest.override
             # 在单次调用内切换。

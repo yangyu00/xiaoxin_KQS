@@ -30,6 +30,7 @@ xiaoxin_KQS/
 ├── tests/                 # 纯逻辑单测（无需外部服务）
 │   └── manual/            # 需外部服务的手动连通性脚本，不进 pytest 收集
 ├── scripts/               # check_lock.py / relock.sh
+├── .github/workflows/ci.yml # 锁一致性校验 + 纯逻辑单测
 ├── pyproject.toml
 ├── requirements.lock.txt / requirements-dev.lock.txt
 ├── Dockerfile             # 运行时 + 依赖载体（源码由 -v 挂载）
@@ -44,10 +45,11 @@ xiaoxin_KQS/
 
 ### 快速开始
 
-Python >= 3.11（镜像用 3.12-slim），依赖由 `pip install -e ".[dev]"` 安装：
+Python >= 3.11（镜像用 3.12-slim），本地开发可用 `pip install -e ".[dev]"`；需要版本组合与镜像完全一致时改用锁文件同步：
 
 ```bash
-pip install -e ".[dev]"
+pip install -e ".[dev]"                  # 按 pyproject 声明范围解析
+# 或：uv pip sync requirements-dev.lock.txt   # 与镜像按 hash 安装的组合一致
 uvicorn app.main:app --host 0.0.0.0 --port 23333
 ```
 
@@ -59,8 +61,10 @@ uvicorn app.main:app --host 0.0.0.0 --port 23333
 
 ```bash
 ./scripts/relock.sh          # 重生成两份锁文件
-python scripts/check_lock.py # CI / 构建前校验声明与锁一致
+python scripts/check_lock.py # 离线校验声明与锁一致
 ```
+
+`check_lock.py` 由 `.github/workflows/ci.yml` 与 `./run.sh build` 的构建前置步骤调用；`relock.sh` 末尾也自动跑一次。
 
 ### 启动前置与顺序
 
@@ -187,10 +191,16 @@ python scripts/check_lock.py # CI / 构建前校验声明与锁一致
 
 投机预取（如时间范围解析）由 `core/tasks.py` 用 contextvars 可变字典登记后台任务，HTTP 层在 `finally` 统一取消回收；句柄不进 `GraphState`，状态保持可序列化纯数据。
 
+### 缓存、子图与治理票据
+
+- 进程内 TTL+LRU 缓存统一由 `app/infrastructure/ttl_cache.py` 提供，`get_or_fetch` 按 key 合并并发取数（与 `llm/cache.py` 口径一致）。`api_code_extend` 不再用一把模块级锁把不同 optionKey 的首次取数串行化，`keywords_client` 改为按 key 分锁。**关键词召回链路刻意不启用 singleflight**：失败 / 空结果原因需由每个调用方各自 `_note` 到 `reasons`，合并并发会改变 `candidate_select` 过程日志条数。
+- `ExecutorAgentRunner` 只编译一张 agent 图（`_agent`），并显式注入 `AGENT_RECURSION_LIMIT`，不再依赖框架默认 25 步；主备切换经 `ModelRequest.override` 在单次模型调用内完成。ANS 两条链路的备用端点共用独立 `CircuitBreaker`。
+- `CallGovernor.begin` 在生产三条链路都传入 `key`，`/ready` 的 `agent_governance` stats 反映真实在途调用；`_invoke_raw` 把结算放进 try 块，取消 / 异常均成对释放名额与额度。**TTL 自动结算刻意不启用**：超过 `ENTRY_TTL_SECONDS` 的长流式调用仍可能正常收尾，自动按失败结算会误记熔断失败并让真实 usage 无法结算；`stale_keys` / `settle_stale` 保留为显式运维入口。
+
 ### 已知约束（长期运行需关注）
 
 - 单进程内存态：`_REQUEST_SLOTS`、限流 / 缓存 / 熔断 / 降级快照 / 连接池均为进程内对象，水平扩展需外置或明确单实例约束。
-- 超时没有统一预算：`ASK_TIMEOUT_SECONDS` 到点只发 `[DONE]`，而单层 LLM/RAG/DOC2MD 耗时可叠加；`/getSimilarQA` 无端到端超时与心跳。
+- 超时没有统一预算：`ASK_TIMEOUT_SECONDS` 到点只发 `[DONE]`，而单层 LLM/RAG/DOC2MD 耗时可叠加；`/getSimilarQA` 由 `GET_SIMILAR_QA_TIMEOUT_SECONDS` 收尾并返回已收集结果（非流式接口无心跳）。
 - 容器 HEALTHCHECK 固定探 `/health`；`/ready` 的治理状态与降级自愈需编排系统显式接入。
 - 时间口径是 naive `datetime.now()`，依赖容器本地时区（`Dockerfile` 固定 `TZ=Asia/Shanghai`），与上游 `YYYY-MM-DD HH:mm:ss` 字符串一致。
 
@@ -200,5 +210,7 @@ python scripts/check_lock.py # CI / 构建前校验声明与锁一致
 python scripts/check_lock.py   # 锁文件一致性
 python -m pytest -q            # 29 个纯逻辑单测文件 / 267 个用例，不连外部服务
 ```
+
+CI 跑同样的两步；`./run.sh build` 的构建前置跑第一步。
 
 `tests/manual/` 由 `pyproject.toml` 的 `norecursedirs` 排除，不会被误收集去连真实服务；其中 `llm_connectivity.py` 与 `sql_api_connectivity.py` 直接调用 `os.getenv`，按 `tests/.env` 而非仓库根 `.env` 读取。

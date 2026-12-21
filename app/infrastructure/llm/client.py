@@ -220,9 +220,12 @@ class LLMService:
     ) -> tuple[str, dict[str, int] | None, float, int]:
         messages = self._messages(system_prompt, user_input)
         estimate = self._estimate_tokens(system_prompt, user_input)
+        # 登记票据供 stats() 观测在途调用；成功 / 失败 / 取消都按同一 key 成对结算。
+        key = object()
         ticket = await self._governor.begin(
             estimate, LogContext(call_type=call_type, system_prompt=system_prompt,
-                                 user_input=user_input)
+                                 user_input=user_input),
+            key=key,
         )
         started = time.perf_counter()
         try:
@@ -232,21 +235,18 @@ class LLMService:
                 system_prompt=system_prompt,
                 user_input=user_input,
             )
+            usage = _usage_of(response)
+            duration_ms = (time.perf_counter() - started) * 1000
+            await self._governor.succeed(
+                ticket, usage=usage, attempt=attempts,
+                duration_ms=duration_ms, key=key,
+            )
+            return _content_of(response), usage, duration_ms, attempts
         except BaseException:
             # CallPolicy.run 已通过 on_failure 打完整上下文日志；这里只做状态结算。
-            await self._governor.fail(ticket, logged=True)
+            # succeed 已 settled 时 fail 幂等返回，不会重复记失败。
+            await self._governor.fail(ticket, logged=True, key=key)
             raise
-        usage = _usage_of(response)
-        await self._governor.succeed(
-            ticket, usage=usage, attempt=attempts,
-            duration_ms=(time.perf_counter() - started) * 1000,
-        )
-        return (
-            _content_of(response),
-            usage,
-            (time.perf_counter() - started) * 1000,
-            attempts,
-        )
 
     # ---- 内容解析与结构化校验 ----
 
@@ -547,10 +547,12 @@ class LLMService:
     ) -> AsyncIterator[str]:
         """流式调用公共入口：治理配对统一由 CallGovernor 完成，不缓存。"""
         estimate = self._estimate_tokens(system_prompt, user_input)
+        key = object()
         try:
             ticket = await self._governor.begin(
                 estimate, LogContext(call_type="astream", system_prompt=system_prompt,
-                                     user_input=user_input)
+                                     user_input=user_input),
+                key=key,
             )
         except CircuitOpenError:
             if self._fallback is not None:
@@ -569,10 +571,11 @@ class LLMService:
                 yield chunk
         except BaseException:
             # _stream_chunks 已写完整失败日志；这里只成对结算。
-            await self._governor.fail(ticket, logged=True)
+            await self._governor.fail(ticket, logged=True, key=key)
             raise
         else:
             # _stream_chunks 已写成功日志，避免重复 info。
             await self._governor.succeed(
-                ticket, usage=stats["usage"], attempt=stats["attempts"], log=False
+                ticket, usage=stats["usage"], attempt=stats["attempts"],
+                log=False, key=key,
             )

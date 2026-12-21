@@ -4,7 +4,8 @@
 
 - 过期判定与 LRU 淘汰（基于 OrderedDict，max_entries=0 表示不限条目数）；
 - 值可以是空串 / 空列表等合法假值，用 ``MISSING`` 哨兵与「未命中」区分；
-- ``__iter__`` 迭代未过期的键，便于排障与既有契约测试观察缓存内容。
+- ``__iter__`` 迭代未过期的键，便于排障与既有契约测试观察缓存内容；
+- ``get_or_fetch`` 按 key 合并并发取数（singleflight），与 ``llm/cache.py`` 口径一致。
 
 只缓存「成功且非空」的策略仍由各调用点决定，本组件不替业务做判断。
 注意这是**进程内**缓存，多实例部署时各实例各有一份；跨实例共享请看
@@ -12,9 +13,10 @@
 """
 from __future__ import annotations
 
+import asyncio
 import time
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from typing import Any
 
 MISSING = object()
@@ -25,6 +27,7 @@ class TTLCache:
         self.ttl = max(0.0, float(ttl))
         self.max_entries = max(0, int(max_entries))
         self._store: OrderedDict[str, tuple[float, Any]] = OrderedDict()
+        self._inflight: dict[str, asyncio.Future] = {}
 
     def get(self, key: str) -> Any:
         """命中返回值（可能是空串等假值），未命中 / 已过期返回 MISSING。"""
@@ -51,6 +54,39 @@ class TTLCache:
     def pop(self, key: str, default: Any = None) -> Any:
         entry = self._store.pop(key, None)
         return default if entry is None else entry[1]
+
+    async def get_or_fetch(self, key: str, fetch: Callable[[], Awaitable[Any]]) -> Any:
+        """按 key 合并并发取数（singleflight），口径与 ResponseCache 一致。
+
+        只负责「同 key 只打一次上游」与失败不缓存；是否 put（成功且非空）由
+        ``fetch`` 自行决定，保持「只缓存成功且非空」的策略仍在各调用点。
+        Future 仅在本进程事件循环内有效，不进入 GraphState / SSE。
+        """
+        cached = self.get(key)
+        if cached is not MISSING:
+            return cached
+
+        existing = self._inflight.get(key)
+        if existing is not None:
+            return await existing
+
+        future: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._inflight[key] = future
+        try:
+            value = await fetch()
+        except BaseException as exc:
+            if not future.done():
+                future.set_exception(exc)
+            # 读取一次异常，避免无等待者时出现 "Future exception was never retrieved"
+            if future.done() and not future.cancelled():
+                future.exception()
+            raise
+        else:
+            if not future.done():
+                future.set_result(value)
+            return value
+        finally:
+            self._inflight.pop(key, None)
 
     def clear(self) -> None:
         self._store.clear()

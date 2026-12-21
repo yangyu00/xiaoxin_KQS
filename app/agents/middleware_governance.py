@@ -86,8 +86,10 @@ class GovernanceMiddleware(AgentMiddleware):
                        governor: CallGovernor) -> Any:
         """一次模型调用的完整治理配对；返回值原样交还 agent。"""
         parts = _prompts(request)
+        # 登记票据，使 /ready 的 agent_governance.stats() 反映真实在途调用。
+        key = object()
         ticket = await governor.begin(
-            estimate_tokens(parts), self._context(governor, parts)
+            estimate_tokens(parts), self._context(governor, parts), key=key
         )
         started = time.monotonic()
         try:
@@ -102,11 +104,11 @@ class GovernanceMiddleware(AgentMiddleware):
         except BaseException as exc:
             # CallPolicy.run 已通过 on_failure 写完整上下文日志。
             # 这里仍用 BaseException：取消/中断也必须成对释放名额与额度。
-            await governor.fail(ticket, exc=exc, logged=True)
+            await governor.fail(ticket, exc=exc, logged=True, key=key)
             raise
         await governor.succeed(
             ticket, usage=usage_of(response), attempt=attempts,
-            duration_ms=(time.monotonic() - started) * 1000,
+            duration_ms=(time.monotonic() - started) * 1000, key=key,
         )
         return response
 

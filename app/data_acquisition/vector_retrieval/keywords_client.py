@@ -27,7 +27,23 @@ CACHE_MAX_ENTRIES = 256
 # 换环境后不会沿用旧地址的结果。
 _keywords_cache = TTLCache(ttl=CACHE_TTL_SECONDS, max_entries=1)
 _ids_cache = TTLCache(ttl=CACHE_TTL_SECONDS, max_entries=CACHE_MAX_ENTRIES)
-_cache_lock = asyncio.Lock()
+# put 阶段按 key 分锁，避免不同 keyword 的首次取数被一把全局锁串行化。
+# 这里刻意不启用 singleflight：失败 / 空结果原因由每个调用方各自 _note 到
+# reasons，合并并发会改变 candidate_select 过程日志条数（SSE 内容契约）。
+_locks: dict[str, asyncio.Lock] = {}
+
+
+def _lock_for(key: str) -> asyncio.Lock:
+    """取 key 专属锁；只回收未被持有的多余锁，避免字典无限增长。"""
+    lock = _locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _locks[key] = lock
+    if len(_locks) > 2 * CACHE_MAX_ENTRIES:
+        for stale_key, stale_lock in list(_locks.items()):
+            if stale_key != key and not stale_lock.locked():
+                _locks.pop(stale_key, None)
+    return lock
 
 
 def clear_cache() -> None:
@@ -75,7 +91,7 @@ async def get_keywords(
                 if not values:
                     _note(reasons, "关键词表接口返回空列表，未补充候选")
                 else:
-                    async with _cache_lock:
+                    async with _lock_for(cache_key):
                         _keywords_cache.put(cache_key, list(values))
                 return values
             logger.warning("keywords 返回成功但 result 为空: {}", data)
@@ -136,7 +152,7 @@ async def get_ids(
         if not result_value:
             _note(reasons, f"关键词「{keyword}」未查到知识ID")
         else:
-            async with _cache_lock:
+            async with _lock_for(cache_key):
                 _ids_cache.put(cache_key, list(result_value))
         return result_value
     except Exception as exc:  # noqa: BLE001

@@ -1,4 +1,4 @@
-"""ExecutorAgentRunner：真实 create_agent 编译、备用端点预编译、agent 输入构造。
+"""ExecutorAgentRunner：真实 create_agent 编译、单张图复用、agent 输入构造。
 
 需 LangChain / LangGraph 1.x；不连接任何外部服务。
 """
@@ -48,18 +48,18 @@ def _runner():
 def test_create_agent_compiles_with_middleware_hooks():
     runner = _runner()
     assert runner.has_fallback is False
-    nodes = set(runner._agents[False].get_graph().nodes.keys())
+    nodes = set(runner._agent.get_graph().nodes.keys())
     assert "model" in nodes and "tools" in nodes
     assert "ExecutorMiddleware.before_model" in nodes
     assert "ExecutorMiddleware.after_model" in nodes
     assert "ExecutorMiddleware.after_agent" in nodes
 
 
-def test_fallback_agent_is_precompiled():
+def test_compile_builds_an_independent_graph():
     runner = _runner()
-    primary = runner._agents[False]
+    primary = runner._agent
     fallback = _Service()
-    # 直接验证「两组 agent 启动时各编译一次」的装配语义
+    # 生产只编译一张图；_compile 仍可被独立调用构造新图（不复用主图）
     compiled = runner._compile(fallback)
     assert compiled is not primary
     assert "model" in compiled.get_graph().nodes

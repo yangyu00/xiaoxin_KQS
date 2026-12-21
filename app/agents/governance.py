@@ -69,11 +69,8 @@ class GovernanceCallbackHandler(_BaseCallbackHandler):
 
     async def prune(self) -> int:
         """回收超期未成对回调；统一按失败结算，名额与额度都不泄漏。"""
-        now = time.monotonic()
-        stale = [
-            key for key, ticket in self.governor._tickets.items()
-            if now - ticket.started > ENTRY_TTL_SECONDS
-        ]
+        # TTL 判定复用治理内核，避免两处各写一份过期口径。
+        stale = self.governor.stale_keys(now=time.monotonic(), ttl=ENTRY_TTL_SECONDS)
         for key in stale:
             ticket = self.governor._tickets.get(key)
             if ticket is not None:
