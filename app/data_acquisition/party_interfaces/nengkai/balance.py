@@ -20,6 +20,6 @@ async def get_balance_data(
         return {"error": "Failed to get data from balance 能开 API"}
     try:
         return await client.query_balance(str(tel))
-    except Exception as exc:  # noqa: BLE001 - 与融合前一致，失败返回 error 字典
+    except Exception as exc:  # noqa: BLE001 - 失败返回 error 字典
         logger.error("能开余额查询失败: {}", exc)
         return {"error": "Failed to get data from balance 能开 API"}

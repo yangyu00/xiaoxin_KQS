@@ -26,7 +26,7 @@ xiaoxin_kqs/
 ├── app/
 │   ├── main.py                  # create_app() 工厂：只组装
 │   ├── api/                     # HTTP 契约：schemas.py / routes.py
-│   ├── core/                    # settings / context / logging / tracing / messages / tasks / log_context / llm_governance
+│   ├── core/                    # settings / context / logging / tracing / messages / tasks / log_context
 │   ├── data_acquisition/        # 数据获取层：两类取数按来源分模块（见其 README）
 │   │   ├── vector_retrieval/    #   A：Milvus 中间件 / 向量检索，含 metadata 契约
 │   │   └── party_interfaces/    #   B：甲方接口 zc / nk / GBase，含参数提取
@@ -142,9 +142,11 @@ docker run -dit --name xiaoxin_kqs -p 23333:23333 \
 
 上面是联网重建路径；离线部署改用主交付归档 `docker load -i xiaoxin-kqs-v2.tar` +
 `./run.sh`（使用 `xiaoxin-kqs:v2`），启动参数两条路径相同，仅镜像 tag 不同。
+主交付归档属外部依赖：获取渠道 / 责任人：待部署方填写（仓库不含该归档）；
+缺失时该离线路径不可执行，改用 `./run.sh build` 联网重建。
 
 一键运行用 `./run.sh`（镜像需提前手动 `docker load -i <归档>.tar` 导入，脚本直接用已有镜像启动）或 `./run.sh build`
-（自行构建并启动），详见 `how_to_run.txt`。脚本默认参数可由 `IMAGE_TAG` / `CONTAINER` / `PORT` / `NO_HEALTH` 环境变量覆盖（`NO_HEALTH=1` 启动后跳过 `/health` 等待）。三条固定约束：
+（自行构建并启动），详见 `how_to_run.txt`。脚本默认参数可由 `IMAGE_TAG`（默认 `xiaoxin-kqs:v2`）/ `BUILD_IMAGE_TAG`（默认 `xiaoxin-kqs:src`）/ `ARCHIVE`（默认 `xiaoxin-kqs-v2.tar`）/ `CONTAINER`（默认 `xiaoxin_kqs`）/ `PORT`（默认 `23333`）/ `STARTUP_CHECK_SECONDS`（默认 `120`）/ `NO_HEALTH` / `SELF_HOST` 环境变量覆盖（`NO_HEALTH=1` 启动后跳过 `/health` 等待）。三条固定约束：
 容器内进程 uid/gid 与执行脚本的用户一致、`--security-opt seccomp=unconfined`、
 整个项目目录直接挂载到 `/app`（可写）。
 
@@ -335,7 +337,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | 数据获取层 | `app/data_acquisition` | 两类取数实现：向量检索（metadata） / 甲方接口（zc / nk / GBase） | core / domain / infrastructure |
 | 基础设施层 | `app/infrastructure` | Redis、MinIO、HTTP、文件与号码工具、`llm/` 大模型客户端 | core |
 | 领域层 | `app/domain` | `GraphState`（状态定义）；检索协议模型归 `vector_retrieval/models.py` | 无 |
-| 核心层 | `app/core` | 配置、依赖容器、日志、全链路 `request_id`、统一话术、agent 治理回调 | 无 |
+| 核心层 | `app/core` | 配置、依赖容器、日志、全链路 `request_id`、统一话术 | 无 |
 
 分层依赖方向：`api → workflow → services / agents / data_acquisition → infrastructure / domain → core`，
 下层不反向依赖上层。`AppContext` 是唯一的装配点：14 个业务服务、两类取数客户端、
@@ -530,13 +532,12 @@ curl -s http://127.0.0.1:23333/ready                # 就绪探针验收
 替换只在 `is_multi_api=True` 分支生效：`qa_match` 或 `stuff_matched_qa` 依据
 `app/data_acquisition/vector_retrieval/metadata.py` 的「多接口」键置位；`info_query`
 遇到 `接口-多接口` 短路为 `"多接口类型"`、不实调接口，因此**不会重复查智策/能开**。
-`GraphState`（34 键）、14 个 `NodeSpec`、9 条条件边、5 条静态边、`make_node` 全部零变更。
 
 ### 节点内链路
 
 ```
 multi_api 节点
- ├─ main_sop / sop_cache ← 本轮 retrieved_qa / matched_qa（省掉原 integrate_info 的重复请求）
+ ├─ main_sop / sop_cache ← 本轮 retrieved_qa / matched_qa
  ├─ create_agent(model=exec_llm.llm, tools=TOOLS, middleware=[ExecutorMiddleware])
  │    ├─ get_knowledge     按 ID 取动态 SOP；action: call_tool 确定性执行
  │    ├─ get_zhice_info    智策中枢（复用 ZCClient 的 Redis 缓存 + 入参归一化）
@@ -556,10 +557,10 @@ multi_api 节点
 | `app/domain/zhice_params.py` | 智策入参归一化 / 请求体构造 / 余额趋势图，零依赖纯函数 |
 | `app/domain/rule_conditions.py` | 「关键匹配 / 停止匹配」条件规则解析的唯一实现，零依赖纯函数，A 侧规则过滤与 agent 侧知识条件共用 |
 
-能开 HTTP 客户端合流到
+能开 HTTP 客户端在
 `app/data_acquisition/party_interfaces/nengkai/client.py`：共享 `AppContext.http`、
 凭据来自 `Settings`、token 按 `client_id` 缓存、余额与包月费对称重试 `MAX_ATTEMPTS` 次；
-原 `nengkai/balance.py` / `baoyuefei.py` 保留同名薄适配与展示转换函数，普通分支不受影响。
+`nengkai/balance.py` / `baoyuefei.py` 提供薄适配与展示转换函数。
 
 ### 行为差异（部署前需回归）
 

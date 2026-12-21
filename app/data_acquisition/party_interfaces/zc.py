@@ -90,7 +90,7 @@ class ZCClient:
             )
             response.raise_for_status()
             body = response.json()
-            # 上游业务失败码：两条链路统一识别，不再把 {"code": "-1"} 当成功结果回填。
+            # 上游业务失败码：两条链路统一把 {"code": "-1"} 判为业务失败。
             if str(body.get("code")) == "-1":
                 raise RuntimeError(str(body.get("msg") or "智策上游返回失败"))
 

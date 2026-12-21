@@ -135,7 +135,7 @@ class InfoQueryService:
                 # 全量 12 项参数直接交给 ZCClient.query：按 api_code 的时间归一化、
                 # businessInfo 组装、缓存键与错误码检查都在客户端内部统一处理。
                 # 注意 zc_query_parameter 本身保持未归一的原始口径（写进 SSE logs /
-                # 传给 agent 的那份），与改造前一致。
+                # 传给 agent 的那份）。
                 task = spawn(
                     self._safe_query(
                         self.zc_client.query,

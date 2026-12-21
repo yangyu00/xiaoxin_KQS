@@ -48,6 +48,6 @@ async def get_baoyuefei_data(tel, subsid, CYCLE, client: NengkaiClient | None = 
         data = await client.query_baoyuefei(str(tel), str(subsid), str(CYCLE))
         result = data.get("result") or {}
         return result.get("BUSIINFOS") or []
-    except Exception as exc:  # noqa: BLE001 - 与融合前一致，失败返回 error 字典
+    except Exception as exc:  # noqa: BLE001 - 失败返回 error 字典
         logger.error("能开包月费查询失败: {}", exc)
         return {"error": "Failed to get data from baoyuefei 能开 API"}

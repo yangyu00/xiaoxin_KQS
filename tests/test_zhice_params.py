@@ -77,7 +77,6 @@ class TestBuildPayload(unittest.TestCase):
         info = payload["businessInfo"]
         self.assertEqual(info["prodname"], "5元包电提醒+手机报")
         self.assertEqual(info["prodid"], "from-llm")
-        # time_tj 只用于推导时间窗，按上游契约不进 businessInfo
         self.assertNotIn("time_tj", info)
 
     def test_missing_prodname_is_empty_string(self):

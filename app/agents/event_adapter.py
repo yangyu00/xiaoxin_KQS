@@ -104,7 +104,7 @@ class EventAdapter:
         return True
 
     def finish(self) -> None:
-        """流结束后按融合前时序发射 formTable。"""
+        """流结束后发射 formTable。"""
         if self.form_table is not None:
             self._emit(self.form_table)
 

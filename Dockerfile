@@ -61,7 +61,6 @@ RUN python -m compileall -q app \
 # --user "$(id -u):$(id -g)" + -v "$(pwd):/app" 不是同一身份。用本镜像且带整个项目
 # bind mount 时，必须像 run.sh 那样显式 --user 覆盖；否则容器以 app 身份运行、
 # /app 属主是宿主机运行者，/app/logs/app.log 会不可写。
-# 主交付镜像 config.User=0:0，同样依赖 --user 在运行时覆盖为非 root。
 USER app
 
 # API_PORT / API_HOST 默认值来自 app/core/settings.py

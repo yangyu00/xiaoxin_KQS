@@ -235,8 +235,7 @@ async def candidate_select(state: GraphState, ctx: AppContext) -> StatePatch:
             "request_id": request_id(),
         })
     return {
-        # 显式写回补回后的检索结果：不再依赖「state 里的列表是同一个对象」这种
-        # 可变副作用，LangGraph 做状态快照 / checkpoint 时语义依然正确。
+        # 显式写回补回后的检索结果：LangGraph 做状态快照 / checkpoint 时语义依然正确。
         # retrieved_qa 不在本节点的 emit 白名单内，SSE logs 事件形状不变。
         "retrieved_qa": enriched,
         "candidate_qa": selected,

@@ -53,7 +53,7 @@ class RuleMatchService:
         """
         主匹配逻辑，并额外返回规则过滤阶段所有「被排除候选」的原因。
 
-        重构后过程日志统一由调用方（workflow/handlers.py）写入 custom stream，
+        过程日志统一由调用方（workflow/handlers.py）写入 custom stream，
         这里只负责收集原因；每条原因写明排除类别与候选 q，文案按命中语义明确化。
         条件规则的解析与匹配复用 app/domain/rule_conditions.py，与 agent 侧同口径。
         """
@@ -116,7 +116,7 @@ class RuleMatchService:
         return rule_filtered_qa_2, rule_excluded_reasons
 
     async def rule_match(self, retrieved_qa: List[Dict], user_query: str) -> List[dict]:
-        """主匹配逻辑；保持原有返回类型，兼容既有调用方。"""
+        """主匹配逻辑。"""
         filtered, _ = await self.rule_match_with_reasons(retrieved_qa, user_query)
         return filtered
 
