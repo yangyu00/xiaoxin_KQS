@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import datetime
-import json
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -20,18 +19,10 @@ from langgraph.runtime import Runtime
 from langgraph.typing import ContextT
 from loguru import logger
 
+from app.agents._json import maybe_json as _maybe_json
 from app.agents.prompts import build_system_prompt, build_user_prompt
 from app.agents.state import ExecutorCustomState
 from app.core.settings import Settings
-
-
-def _maybe_json(content: Any) -> Any:
-    if isinstance(content, str):
-        try:
-            return json.loads(content)
-        except json.JSONDecodeError:
-            return content
-    return content
 
 
 class ExecutorMiddleware(AgentMiddleware):

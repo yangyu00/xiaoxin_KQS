@@ -32,7 +32,7 @@ tests/
 
 # 交付 / 运行脚本与镜像包
 run.sh
-how_to_run
+how_to_run.txt
 *.tar
 *.tar.gz
 *.patch

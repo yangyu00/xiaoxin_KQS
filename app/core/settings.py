@@ -13,6 +13,8 @@ from typing import Any, Mapping
 
 from dotenv import load_dotenv
 
+from app.infrastructure.llm.config import LLMCallConfig
+
 BASE_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(BASE_DIR / ".env", override=False)
 
@@ -60,30 +62,6 @@ class LLMSettings:
             base_url=self.fallback_base_url,
             temperature=self.temperature,
         )
-
-
-@dataclass(frozen=True, slots=True)
-class LLMCallSettings:
-    """调用策略（非凭据）：超时、重试、配额、缓存、熔断，三类模型共用。"""
-
-    timeout: float
-    stream_read_timeout: float
-    max_retries: int
-    retry_backoff_base: float
-    retry_backoff_max: float
-    retry_jitter: float
-    max_tokens: int | None
-    rpm: int
-    tpm: int
-    rate_limit_max_wait: float
-    cache_enabled: bool
-    cache_ttl: float
-    cache_max_entries: int
-    content_retries: int
-    cb_failure_threshold: int
-    cb_recovery_timeout: float
-    cb_half_open_max: int
-    structured_prompt_hint: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,8 +167,8 @@ class Settings:
         )
 
     @cached_property
-    def LLM_CALL(self) -> LLMCallSettings:
-        return LLMCallSettings(
+    def LLM_CALL(self) -> LLMCallConfig:
+        return LLMCallConfig(
             timeout=self._float("LLM_TIMEOUT", 60.0),
             stream_read_timeout=self._float("LLM_STREAM_READ_TIMEOUT", 60.0),
             max_retries=max(0, self._int("LLM_MAX_RETRIES", 2)),

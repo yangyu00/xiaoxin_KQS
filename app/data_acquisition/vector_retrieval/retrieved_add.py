@@ -53,8 +53,13 @@ class RetrievedAddService:
         user_query: str,
         retrieved_qa: list[dict[str, Any]],
     ) -> tuple[list[dict[str, Any]], list[str]]:
-        """关键词 / 知识 ID 补回，并返回整条召回链路的过程原因。"""
+        """关键词 / 知识 ID 补回，并返回整条召回链路的过程原因。
+
+        不原地修改传入的 ``retrieved_qa``：返回一份新列表，由调用方（工作流节点）
+        显式写回 GraphState，避免依赖「状态里的列表恰好是同一个对象」这种可变副作用。
+        """
         reasons: list[str] = []
+        result_qa = list(retrieved_qa)
         inject = {"client": self._client} if self._client is not None else {}
         keyword_inject = (
             {**inject, "url": self._keywords_url}
@@ -69,7 +74,7 @@ class RetrievedAddService:
         if not all_keywords:
             if not reasons:
                 reasons.append("关键词召回：关键词表为空，未补充候选")
-            return retrieved_qa, reasons
+            return result_qa, reasons
 
         keywords_list = [k for k in all_keywords if k in user_query]
         if not keywords_list:
@@ -77,7 +82,7 @@ class RetrievedAddService:
                 f"关键词召回：原始问题未命中关键词表中的任一关键词"
                 f"（共 {len(all_keywords)} 个），未补充候选"
             )
-            return retrieved_qa, reasons
+            return result_qa, reasons
 
         reasons.append(f"关键词召回：命中关键词 {keywords_list}")
         missed = len(all_keywords) - len(keywords_list)
@@ -114,10 +119,10 @@ class RetrievedAddService:
 
         if not ids:
             reasons.append("关键词召回：命中关键词均未查到知识ID，未补充候选")
-            return retrieved_qa, reasons
+            return result_qa, reasons
 
         request_payload = QueryByIdsRequest(ids=ids)
-        access_key_set = {item["access_key"] for item in retrieved_qa}
+        access_key_set = {item["access_key"] for item in result_qa}
 
         added = 0
         try:
@@ -139,8 +144,8 @@ class RetrievedAddService:
                 metadata = dict(item_data.get("metadata", {}) or {})
                 answer = metadata.pop("content", "")
 
-                base_idx_len = len(retrieved_qa)
-                retrieved_qa.append({
+                base_idx_len = len(result_qa)
+                result_qa.append({
                     "index": base_idx_len + 1,
                     "access_key": access_key,
                     "question": item_data.get("text", ""),
@@ -160,7 +165,7 @@ class RetrievedAddService:
                 f"关键词召回：按知识ID查询失败（{type(exc).__name__}: {exc}），未补充候选"
             )
 
-        return retrieved_qa, reasons
+        return result_qa, reasons
 
     async def add_retrieved(
         self,

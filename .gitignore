@@ -24,7 +24,7 @@ build/
 logs/
 *.log
 
-# IDE（原仓库误提交的 .idea/ 已移除）
+# IDE 配置不入库（本机 .idea/ 不随仓库交付）
 .idea/
 .vscode/
 .DS_Store

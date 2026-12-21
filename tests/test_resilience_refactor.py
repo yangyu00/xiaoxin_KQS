@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import routes
-from app.core.llm_governance import GovernanceCallbackHandler
+from app.agents.governance import GovernanceCallbackHandler
 from app.core.log_context import clip_log_context
 from app.core.tasks import bind_request_tasks, cancel_request_tasks, spawn
 from app.infrastructure.http import TimeoutPolicies
@@ -195,6 +195,6 @@ def test_governance_prune_and_stats():
     )
     asyncio.run(handler.on_llm_start({}, ["x"], run_id=uuid4()))
     assert handler.stats()["prompts"] == 1
-    with patch("app.core.llm_governance.ENTRY_TTL_SECONDS", -1):
+    with patch("app.agents.governance.ENTRY_TTL_SECONDS", -1):
         assert handler.prune() == 1
     assert handler.stats() == {"precharged": 0, "started": 0, "prompts": 0}

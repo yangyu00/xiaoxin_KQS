@@ -11,9 +11,9 @@ import httpx
 from loguru import logger
 
 from app.agents.gateway import AgentGateway
+from app.agents.governance import GovernanceCallbackHandler
 from app.agents.runner import ExecutorAgentRunner
-from app.core.llm_governance import GovernanceCallbackHandler
-from app.core.settings import LLMCallSettings, Settings
+from app.core.settings import Settings
 from app.data_acquisition.party_interfaces.gbase import GBasePool
 from app.data_acquisition.party_interfaces.info_query import InfoQueryService
 from app.data_acquisition.party_interfaces.nengkai.client import NengkaiClient
@@ -44,7 +44,7 @@ from app.services.stuff_matched_qa import StuffMatchedQAService
 
 def _llm(
     group,
-    call_cfg: LLMCallSettings,
+    call_cfg: LLMCallConfig,
     *,
     limiter: LLMRateLimiter,
     cache: ResponseCache,
@@ -56,25 +56,7 @@ def _llm(
         model=group.model_name,
         api_key=group.api_key,
         temperature=group.temperature,
-        config=LLMCallConfig(
-            timeout=call_cfg.timeout,
-            stream_read_timeout=call_cfg.stream_read_timeout,
-            max_retries=call_cfg.max_retries,
-            retry_backoff_base=call_cfg.retry_backoff_base,
-            retry_backoff_max=call_cfg.retry_backoff_max,
-            retry_jitter=call_cfg.retry_jitter,
-            max_tokens=call_cfg.max_tokens,
-            rpm=call_cfg.rpm,
-            tpm=call_cfg.tpm,
-            cache_enabled=call_cfg.cache_enabled,
-            cache_ttl=call_cfg.cache_ttl,
-            cache_max_entries=call_cfg.cache_max_entries,
-            content_retries=call_cfg.content_retries,
-            cb_failure_threshold=call_cfg.cb_failure_threshold,
-            cb_recovery_timeout=call_cfg.cb_recovery_timeout,
-            cb_half_open_max=call_cfg.cb_half_open_max,
-            structured_prompt_hint=call_cfg.structured_prompt_hint,
-        ),
+        config=call_cfg,
         limiter=limiter,
         cache=cache,
         callbacks=callbacks,

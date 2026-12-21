@@ -31,6 +31,7 @@ class LLMCallConfig:
     # 全局配额（0 = 不限）
     rpm: int = 0
     tpm: int = 0
+    rate_limit_max_wait: float = 60.0
 
     # 响应缓存 / 并发幂等
     cache_enabled: bool = True

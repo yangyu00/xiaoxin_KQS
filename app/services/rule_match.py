@@ -8,9 +8,9 @@ from loguru import logger
 
 from app.data_acquisition.vector_retrieval.client import RAGService
 from app.domain.rule_conditions import check_match, clean_and_transform_text, parse_condition
+from app.resources.spec_ids import SPEC_IDS
 
-# 「停止匹配」规则来自固定知识 ID，低频变动；缓存后不再每请求做一次串行 HTTP
-SPEC_IDS = ("202607071721250166",)
+# 缓存后不再每请求做一次串行 HTTP
 SPEC_CACHE_TTL_SECONDS = 300.0
 
 

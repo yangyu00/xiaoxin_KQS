@@ -7,7 +7,7 @@ import importlib
 from unittest.mock import patch
 
 from app.core.context import AppContext
-from app.core.llm_governance import GovernanceCallbackHandler
+from app.agents.governance import GovernanceCallbackHandler
 from app.core.settings import Settings
 from app.infrastructure.llm.circuit_breaker import CircuitBreaker, CircuitState
 from app.infrastructure.llm.errors import CircuitOpenError

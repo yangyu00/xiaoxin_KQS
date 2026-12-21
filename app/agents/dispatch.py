@@ -14,17 +14,10 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from app.agents._json import maybe_json as _maybe_json
+
 ToolHandler = Callable[[dict[str, Any], dict[str, Any]], Awaitable[str]]
 Monitor = Callable[[dict[str, Any]], None]
-
-
-def _maybe_json(content: Any) -> Any:
-    if isinstance(content, str):
-        try:
-            return json.loads(content)
-        except json.JSONDecodeError:
-            return content
-    return content
 
 
 def normalize_actions(actions: Any) -> list[dict[str, Any]]:

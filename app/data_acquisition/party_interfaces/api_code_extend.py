@@ -49,6 +49,11 @@ async def get_api_code_extend(
         if cached and cached[0] > now:
             return cached[1]
         value = await _fetch(option_key, client, url)
+        if not value:
+            # 失败 / 无数据 / 非 200 不写入 TTL 缓存，与 keywords_client 口径一致：
+            # 避免把上游一次故障缓存成一整个 TTL 的空说明。
+            _cache.pop(cache_key, None)
+            return value
         if len(_cache) >= CACHE_MAX_ENTRIES:
             _cache.pop(next(iter(_cache)))
         _cache[cache_key] = (time.monotonic() + CACHE_TTL_SECONDS, value)

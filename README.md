@@ -254,7 +254,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 ## 配置约定
 
 - 应用主体的环境变量只在 `app/core/settings.py` 读取，业务代码不调用 `os.getenv`；`tests/manual/llm_connectivity.py` 与 `sql_api_connectivity.py` 例外，直接调用 `os.getenv`。
-- `.idea/` 随包存在（9 个文件）；`.env.example` 是换环境时的字段模板。
+- `.idea/` 不随仓库交付（见 `.gitignore`）；`.env.example` 是换环境时的字段模板。
 
 
 必填配置与缺失行为（`Settings.validate()` 逐项检查，缺一即在启动阶段抛
@@ -357,7 +357,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | `circuit_breaker.py` | `CircuitBreaker`：连续失败熔断、冷却后半开试探；由 `client.py` 决定是否切备用端点 |
 | `structured.py` | pydantic / JSON Schema 本地校验、Schema 提示注入、缓存签名 |
 
-SDK 自带重试由 `max_retries=0` 显式关闭，避免与本模块重试叠加上游压力；`max_retries` 只计首次失败后的传输层重试，`content_retries` 独立计内容级重试，退避为指数增长叠加随机抖动。`timeout` 作为整体请求超时下发给端点，`LLM_STREAM_READ_TIMEOUT` 约束流式单个 chunk 的等待上限。INT / ANS / EXEC 三个模型各装配一个 `LLMService` 实例，共用一份 `Settings.LLM_CALL` 策略与同一份共享 limiter / cache；启动预热也走 `invoke_text`，同样受策略与调用日志覆盖。EXEC 的 agent 链路不把 `LLMService` 当 model 传（其 `invoke_*` 会吞掉 `tool_calls`），而是用 `exec_llm.llm` 保留原生 `bind_tools`，再由 `app/core/llm_governance.py` 的 `GovernanceCallbackHandler` 在 callback 生命周期里复用同一份 limiter / breaker / cache 并重放同口径成功失败日志；熔断切换放节点层。流式失败日志中的「已生成内容」由客户端统一记录，`answer_generation` 的流式生成与失败上下文日志由客户端处理。`candidate_selection` 的局部 `Semaphore(8)` 作为单请求并发上限，与全局 RPM / TPM 配额形成两层防护。`GovernanceCallbackHandler` 另提供 `prune()` / `stats()`，并在 `finally` 中无条件回收临时条目，取消 / 重试 / 流式中断不会留下悬挂条目。
+SDK 自带重试由 `max_retries=0` 显式关闭，避免与本模块重试叠加上游压力；`max_retries` 只计首次失败后的传输层重试，`content_retries` 独立计内容级重试，退避为指数增长叠加随机抖动。`timeout` 作为整体请求超时下发给端点，`LLM_STREAM_READ_TIMEOUT` 约束流式单个 chunk 的等待上限。INT / ANS / EXEC 三个模型各装配一个 `LLMService` 实例，共用一份 `Settings.LLM_CALL` 策略与同一份共享 limiter / cache；启动预热也走 `invoke_text`，同样受策略与调用日志覆盖。EXEC 的 agent 链路不把 `LLMService` 当 model 传（其 `invoke_*` 会吞掉 `tool_calls`），而是用 `exec_llm.llm` 保留原生 `bind_tools`，再由 `app/agents/governance.py` 的 `GovernanceCallbackHandler` 在 callback 生命周期里复用同一份 limiter / breaker / cache 并重放同口径成功失败日志；熔断切换放节点层。流式失败日志中的「已生成内容」由客户端统一记录，`answer_generation` 的流式生成与失败上下文日志由客户端处理。`candidate_selection` 的局部 `Semaphore(8)` 作为单请求并发上限，与全局 RPM / TPM 配额形成两层防护。`GovernanceCallbackHandler` 另提供 `prune()` / `stats()`，并在 `finally` 中无条件回收临时条目，取消 / 重试 / 流式中断不会留下悬挂条目。
 
 ### 全链路请求标识
 
@@ -539,7 +539,7 @@ multi_api 节点
 | `app/agents/runner.py` | 构造 agent 输入、`astream(["messages","custom"])`；不引入第二张编译子图；备用端点 agent 启动预编译，熔断时节点层二选一 |
 | `app/agents/dispatch.py` | `action: call_tool` 的确定性执行，结果并入 `tool_result`；`tool_parameters` 支持单 dict 或 list；每次实调发 `tool_monitor` |
 | `app/agents/gateway.py` | 工具访问 KQS 既有 `RAGService` / `ZCClient` / `NKClient` 的门面，不新建 httpx 客户端与 GBase 连接池 |
-| `app/core/llm_governance.py` | EXEC 组治理回调：`on_llm_start` 熔断检查 + 配额预扣，`on_llm_end` 按真实 usage 结算 + 成功日志，`on_llm_error` 全额退还 + 失败上下文日志（不含 api_key） |
+| `app/agents/governance.py` | EXEC 组治理回调：`on_llm_start` 熔断检查 + 配额预扣，`on_llm_end` 按真实 usage 结算 + 成功日志，`on_llm_error` 全额退还 + 失败上下文日志（不含 api_key） |
 | `app/domain/zhice_params.py` | 智策入参归一化 / 请求体构造 / 余额趋势图，零依赖纯函数 |
 | `app/domain/rule_conditions.py` | 「关键匹配 / 停止匹配」条件规则解析的唯一实现，零依赖纯函数，A 侧规则过滤与 agent 侧知识条件共用 |
 

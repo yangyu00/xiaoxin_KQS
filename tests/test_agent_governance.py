@@ -5,7 +5,7 @@ import asyncio
 import unittest
 from uuid import uuid4
 
-from app.core.llm_governance import (
+from app.agents.governance import (
     GovernanceCallbackHandler,
     estimate_tokens,
     usage_of,
