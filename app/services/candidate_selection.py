@@ -1,10 +1,9 @@
 import asyncio
-from typing import List, Dict, Any
-
+from typing import Any
 
 # 结构化输出契约：模型必须返回候选数组，元素含整数索引与理由。
 # 校验失败由 LLMService 做内容级重试，耗尽后走调用方既有的空结果兜底。
-_CANDIDATE_SELECTION_SCHEMA: Dict[str, Any] = {
+_CANDIDATE_SELECTION_SCHEMA: dict[str, Any] = {
     "type": "array",
     "items": {
         "type": "object",
@@ -48,8 +47,8 @@ class CandidateSelectionService:
             )
 
     async def del_candidates(
-            self, original_question: str, qa_list: List[Dict[str, Any]]
-    ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+            self, original_question: str, qa_list: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """
         根据 metadata 中的“过滤规则”筛选 qa_list。
         返回 (保留条目, 过滤判断依据列表)，由调用方决定如何输出过程日志。
@@ -61,7 +60,7 @@ class CandidateSelectionService:
         keep = [True] * len(qa_list)
         pending: list[tuple[int, Any]] = []
         # 逐条记录「过滤规则」的 LLM 判断依据（含 retain / reason / q）
-        filtered_reasons: List[Dict[str, Any]] = []
+        filtered_reasons: list[dict[str, Any]] = []
 
         for position, item in enumerate(qa_list):
             filter_rule = item.get("metadata", {}).get("过滤规则")
@@ -85,7 +84,7 @@ class CandidateSelectionService:
             results = await asyncio.gather(
                 *(task for _, task in pending), return_exceptions=True
             )
-            for (position, _), result in zip(pending, results):
+            for (position, _), result in zip(pending, results, strict=False):
                 q = qa_list[position].get("question", "")
                 if isinstance(result, BaseException):
                     # 调用 LLM 出错，为了安全起见仍保留；但把降级依据记下来。
@@ -110,22 +109,22 @@ class CandidateSelectionService:
                     })
                 keep[position] = False
 
-        return [item for item, ok in zip(qa_list, keep) if ok], filtered_reasons
+        return [item for item, ok in zip(qa_list, keep, strict=False) if ok], filtered_reasons
 
     async def select_candidates_with_reasons(
             self,
             original_question: str,
             cleaned_question: str,
             minimal_question: str,
-            qa_list: List[Dict[str, Any]]
-    ) -> tuple[List[Dict[str, Any]], List[str]]:
+            qa_list: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], list[str]]:
         """
         LLM 择优，并返回候选被丢弃 / 被截断的原因与选中理由汇总。
 
         选中条目里的 reason 已随节点 logs 事件的 candidate_qa 字段结构化输出，
         这里再补一条可读汇总，并补齐此前完全静默的丢弃与截断分支。
         """
-        reasons: List[str] = []
+        reasons: list[str] = []
         # 构造上下文
         context = f"原始用户问题：{original_question}\n脱敏后用户问题：{cleaned_question}\n问题摘要：{minimal_question}\n\n候选 QA 对:\n"
 

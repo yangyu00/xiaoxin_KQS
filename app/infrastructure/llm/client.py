@@ -414,7 +414,7 @@ class LLMService:
                 # 交给 _execute 统一收口：不缓存、计熔断失败、再转成公共 API 的兜底值。
                 raise LLMContentExhaustedError(
                     f"内容级重试耗尽：{last_reason}", exhausted
-                )
+                ) from exc
             self._log_success(
                 call_type=call_type,
                 attempt=transport_attempts,
@@ -644,7 +644,15 @@ class LLMService:
             raise
 
         estimate = self._estimate_tokens(system_prompt, user_input)
-        precharged = await self._limiter.acquire(estimate)
+        try:
+            # check() 已占用半开名额；acquire 在配额等待超时时抛错，此前不会走到
+            # 下方 except BaseException 的成对记账，必须单独回收，否则熔断半开
+            # 名额永久泄漏、主端点无法自愈（与 GovernanceCallbackHandler.on_llm_start
+            # 的 checked 记账口径一致）。
+            precharged = await self._limiter.acquire(estimate)
+        except BaseException:
+            self._breaker.record_failure()
+            raise
         stats: dict[str, Any] = {"usage": None, "attempts": 0}
         try:
             async for chunk in self._stream_chunks(system_prompt, user_input, stats):

@@ -17,33 +17,51 @@ from typing import Any
 from loguru import logger
 
 _tasks: ContextVar[set[asyncio.Task] | None] = ContextVar("request_tasks", default=None)
-_time_info: ContextVar[asyncio.Task | None] = ContextVar("time_info_task", default=None)
+_TIME_INFO_KEY = "time_info"
+_time_slots_var: ContextVar[dict[str, asyncio.Task] | None] = ContextVar(
+    "time_info_slots", default=None
+)
+
+
+def _time_slots() -> dict[str, asyncio.Task]:
+    """取得请求级共享的可变槽位容器（与 _tasks 同一套 context 传递策略）。
+
+    ContextVar 存的是**可变字典**：LangGraph 内部创建的子任务复制的是引用，
+    因此在某个子节点写入的预取 Task，另一个子节点（info_query）与 HTTP 层
+    都能看到。若改用 ``_var.set(task)`` 替换值，写入只留在子任务的 context 副本里，
+    父 / 兄弟节点读不到，预取会白做并在请求结束时被取消。
+    """
+    slots = _time_slots_var.get()
+    if slots is None:
+        slots = {}
+        _time_slots_var.set(slots)
+    return slots
 
 
 def bind_request_tasks() -> set[asyncio.Task]:
-    """在 HTTP 层绑定一个共享注册表对象，并清空本请求的时间预取槽。
+    """在 HTTP 层绑定共享注册表与共享时间预取槽容器。
 
-    ContextVar 存的是**可变集合**：LangGraph 内部创建的子任务会复制该引用，
+    ContextVar 存的是可变集合 / 字典：LangGraph 内部创建的子任务会复制该引用，
     子节点里 spawn 的任务因此能被 HTTP 层的 finally 统一看到并回收。
-    时间预取槽存的是同一个 Task 对象引用，同样随 context 复制到子节点，
-    但不需要进入 GraphState。
     """
     registry: set[asyncio.Task] = set()
     _tasks.set(registry)
-    _time_info.set(None)
+    _time_slots_var.set({})
     return registry
 
 
 def set_time_info(task: asyncio.Task | None) -> None:
-    """登记时间解析预取任务；只在本请求的 context 链内可见。"""
-    _time_info.set(task)
+    """登记时间解析预取任务；写入共享槽位，对本请求的 context 链可见。"""
+    slots = _time_slots()
+    if task is None:
+        slots.pop(_TIME_INFO_KEY, None)
+    else:
+        slots[_TIME_INFO_KEY] = task
 
 
 def take_time_info() -> asyncio.Task | None:
     """取出并清空时间解析预取任务，保证一次请求只收割一次。"""
-    task = _time_info.get()
-    _time_info.set(None)
-    return task
+    return _time_slots().pop(_TIME_INFO_KEY, None)
 
 
 def spawn(coro: Any) -> asyncio.Task:

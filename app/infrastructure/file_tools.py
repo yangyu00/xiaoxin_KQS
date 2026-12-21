@@ -132,7 +132,7 @@ class FileTools:
                     return_exceptions=True,
                 )
                 results = await asyncio.wait_for(gathered, timeout=BATCH_TIMEOUT_SECONDS)
-        except (asyncio.TimeoutError, TimeoutError):
+        except TimeoutError:
             logger.error("附件批量处理超过 {}s，已取消本批任务", BATCH_TIMEOUT_SECONDS)
             return {"status": False, "msg": "附件处理超时"}
         except Exception:  # noqa: BLE001 - 对外保持原有降级形态

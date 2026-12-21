@@ -3,10 +3,11 @@
 节点差异由 ``NodeSpec`` 声明，执行逻辑在 ``make_node`` 中只实现一份。"""
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from functools import wraps
 from time import perf_counter
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping
+from typing import TYPE_CHECKING, Any
 
 from langgraph.config import get_stream_writer
 from loguru import logger
@@ -32,6 +33,16 @@ class NodeSpec:
     error_prefix: str = ""
     on_error: Mapping[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        # on_error 的值要经 make_node 的 emit 白名单才会进 SSE logs 事件；
+        # 不在 emit 里的兜底键只会静默写进 GraphState，属于死配置。
+        outside = set(self.on_error) - set(self.emit)
+        if outside:
+            raise ValueError(
+                f"NodeSpec {self.name}: on_error 的 {sorted(outside)} 不在 emit 白名单内，"
+                "兜底值不会随 logs 事件下发，请在 emit 中声明或删除该兜底项"
+            )
+
 
 def _next_duration_key(name: str, durations: Mapping[str, float]) -> str:
     """同一节点可能被循环多次执行，用 #2/#3… 记录，无次数上限。"""
@@ -39,7 +50,7 @@ def _next_duration_key(name: str, durations: Mapping[str, float]) -> str:
     return name if used == 0 else f"{name}#{used + 1}"
 
 
-def make_node(spec: NodeSpec, ctx: "AppContext") -> Callable:
+def make_node(spec: NodeSpec, ctx: AppContext) -> Callable:
     """把 ``(state, ctx) -> patch`` 适配成 LangGraph 所需的 ``state -> patch``。
 
     节点事件无条件写入 LangGraph custom stream（`get_stream_writer()`）；

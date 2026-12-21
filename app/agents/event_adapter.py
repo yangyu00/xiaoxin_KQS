@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from app.core.stream_events import answer_chunk_event, logs_content_event
 from app.core.tracing import request_id
 from app.domain.names import NodeName
 
@@ -36,20 +37,10 @@ class EventAdapter:
 
     def emit_answer_chunk(self, content: Any) -> None:
         text = str(content)
-        self._emit({
-            "type": "answer_chunk",
-            "current_node": CURRENT_NODE,
-            "content": text,
-            "request_id": request_id(),
-        })
+        self._emit(answer_chunk_event(CURRENT_NODE, text, rid=request_id()))
 
     def emit_logs(self, content: Any) -> None:
-        self._emit({
-            "type": "logs",
-            "current_node": CURRENT_NODE,
-            "content": content,
-            "request_id": request_id(),
-        })
+        self._emit(logs_content_event(CURRENT_NODE, content, rid=request_id()))
 
     # ---- 主入口 ----
     def consume(self, mode: str, chunk: Any) -> bool:

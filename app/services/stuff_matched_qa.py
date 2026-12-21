@@ -1,7 +1,10 @@
-from typing import List, Dict, Any
+from typing import Any
+
 from app.data_acquisition.vector_retrieval.metadata import (
     extract_multi_api,
     extract_redirection,
+)
+from app.data_acquisition.vector_retrieval.metadata import (
     needs_info_query as metadata_needs_info_query,
 )
 
@@ -33,11 +36,11 @@ class StuffMatchedQAService:
 
     async def stuff_matched_qa(
             self,
-            retrieved_qa: List[Dict],
-            candidate_qa: List[Dict],
-            last_matched_qa: List[Dict],
+            retrieved_qa: list[dict],
+            candidate_qa: list[dict],
+            last_matched_qa: list[dict],
             history_id: str
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
 
         candidate_qa = self.filter_candidate_qa(last_matched_qa, candidate_qa)
 

@@ -5,13 +5,15 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+from app.core import clock
+
 
 def normalize_time_params(
     api_code: str, params: dict[str, Any], now: datetime | None = None
 ) -> dict[str, Any]:
     """按 api_code 修正起止时间；不修改入参，返回新字典。"""
     p = dict(params)
-    current = now or datetime.now()
+    current = now or clock.now()
 
     if api_code == "YESY_ZJYEBD":
         # 余额变动：查截至 endtime 往前 30 天

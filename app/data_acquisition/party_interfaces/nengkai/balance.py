@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any
 
 from loguru import logger
 
@@ -14,7 +14,7 @@ from .client import NengkaiClient
 
 async def get_balance_data(
     tel: Any, client: NengkaiClient | None = None
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     if client is None:
         logger.error("能开余额查询缺少 NengkaiClient 注入")
         return {"error": "Failed to get data from balance 能开 API"}

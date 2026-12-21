@@ -7,10 +7,9 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Optional
+from typing import Any
 
 from app.infrastructure.phone import build_phone_extraction_rule
-
 
 # prodname 专用硬编码正则（不经过任何提示词 / LLM）：按顺序尝试，命中即停。
 # 模式一：取「包[]」里 [] 中的内容（第一个出现的「包[]」）。
@@ -32,7 +31,7 @@ _SPECIAL_PRODID_PATTERN = re.compile(
 _INFO_KEYS = ("product", "time", "phone", "location", "privid", "prodid")
 
 # 结构化输出契约：一次调用产出全部预处理结果，校验失败由 LLMService 做内容级重试。
-_EXTRACT_SCHEMA: Dict[str, Any] = {
+_EXTRACT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": [
         "is_meaningless", "is_error_attachment", "error_message",
@@ -167,10 +166,10 @@ class PreprocessQueryService:
     async def extract_all(
         self,
         question: str,
-        additional_info: Optional[str] = None,
+        additional_info: str | None = None,
         *,
         skip_question_rewrite: bool = False,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """一次调用产出清洗 / 摘要 / 要素 / 编码 / 附件判断的完整结果。
 
         ``skip_question_rewrite`` 供「报错附件正文替换提问」的第二轮清洗使用：
@@ -204,12 +203,12 @@ class PreprocessQueryService:
         additional_info: str,
         text: str,
         skip_question_rewrite: bool,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """把模型输出（或内容级重试耗尽后的 {}）归一成稳定的内部结构。"""
         data = raw if isinstance(raw, dict) else {}
         info = data.get("extracted_info")
         info = info if isinstance(info, dict) else {}
-        extracted_info: Dict[str, Any] = {
+        extracted_info: dict[str, Any] = {
             key: _as_list(info.get(key)) for key in _INFO_KEYS
         }
         privid_list = extracted_info["privid"]
@@ -255,9 +254,9 @@ class PreprocessQueryService:
     async def clean_question(
         self,
         original_question: str,
-        additional_info: Optional[str],
+        additional_info: str | None,
         is_error_attachment: bool,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """返回清洗 / 摘要 / 要素视图。"""
         result = await self.extract_all(
             original_question, additional_info,
@@ -271,13 +270,13 @@ class PreprocessQueryService:
         }
 
     async def get_prodid(
-        self, original_question: str, additional_info: Optional[str]
-    ) -> Dict[str, Any]:
+        self, original_question: str, additional_info: str | None
+    ) -> dict[str, Any]:
         """prodid 已由结构化抽取给出。"""
         result = await self.extract_all(original_question, additional_info)
         return {"prodid": result["extracted_info"]["prodid"]}
 
-    async def is_error_attachment(self, additional_info: Optional[str]) -> Dict[str, Any]:
+    async def is_error_attachment(self, additional_info: str | None) -> dict[str, Any]:
         """无附件时直接短路，不产生 LLM 调用。"""
         if not additional_info:
             return {"is_error": False, "error_message": ""}
@@ -289,7 +288,7 @@ class PreprocessQueryService:
 
     # ---- 纯正则补充（不调用 LLM）----
 
-    async def extract_err_info(self, original_question: str, additional_info: Optional[str]) -> str:
+    async def extract_err_info(self, original_question: str, additional_info: str | None) -> str:
         all_text = str(original_question) + "。" + str(additional_info)
         if not all_text or "自定义错误提示：" not in all_text:
             return ""
@@ -307,7 +306,7 @@ class PreprocessQueryService:
         msg = re.sub(r'\[[^\u4e00-\u9fff]*\]\s*$', '', msg)
         return msg.strip()
 
-    async def extract_inv_id(self, original_question: str, additional_info: Optional[str]) -> str:
+    async def extract_inv_id(self, original_question: str, additional_info: str | None) -> str:
         """提取"资源序号"后间隔 1-2 个任意字符的多位连续数字。"""
         all_text = str(original_question) + "。" + str(additional_info)
         if not all_text or "资源序号" not in all_text:
@@ -315,7 +314,7 @@ class PreprocessQueryService:
         match = re.search(r'资源序号\D{0,2}(\d{5,})', all_text)
         return match.group(1) if match else ""
 
-    async def extract_prodname(self, original_question: str, additional_info: Optional[str]) -> str:
+    async def extract_prodname(self, original_question: str, additional_info: str | None) -> str:
         """提取产品名称：只走硬编码正则，不经过任何提示词 / LLM。
 
         按顺序尝试「包[]」→「奖品[]」→「产品[]」，命中即停；均未命中返回 ""。

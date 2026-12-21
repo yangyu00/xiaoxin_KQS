@@ -6,10 +6,11 @@ from __future__ import annotations
 import os
 import re
 import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from dotenv import load_dotenv
 
@@ -245,8 +246,8 @@ class Settings:
 
     @cached_property
     def RUN_MODE(self) -> str:
-        """TEST 会给 Executor 系统提示追加工具调用分析语句；生产必须为 PROD。"""
-        mode = self._str("RUN_MODE", "TEST").strip().upper()
+        """默认 PROD；TEST 会给 Executor 系统提示追加工具调用分析语句。"""
+        mode = self._str("RUN_MODE", "PROD").strip().upper()
         return mode if mode in _RUN_MODES else "TEST"
 
     # ---- 外部固定上游（不随部署机变化，不写 ${SELF_HOST}）----

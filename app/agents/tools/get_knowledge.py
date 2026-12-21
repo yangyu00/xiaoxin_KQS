@@ -15,10 +15,10 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 from app.agents.dispatch import run_actions
-from app.domain.rule_conditions import check_match, parse_condition
 from app.agents.tools._json import dumps
 from app.agents.tools.get_nengkai_info import get_nengkai_info_impl
 from app.agents.tools.get_zhice_info import get_zhice_info_impl
+from app.domain.rule_conditions import check_match, parse_condition
 
 
 class KnowledgeQueryArgs(BaseModel):

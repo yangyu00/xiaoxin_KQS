@@ -2,10 +2,10 @@
 
 甲方接口模块（B 侧）只依赖本模块解析出的接口编码，不直接读取 metadata 原文。
 """
-from typing import Dict, Optional, Tuple, Any
+from typing import Any
 
 
-def extract_redirection(qa: Dict) -> Tuple[bool, Optional[str]]:
+def extract_redirection(qa: dict) -> tuple[bool, str | None]:
     """从 QA 条目的 metadata 中提取跳转信息。"""
     jump_target = qa.get("metadata", {}).get("跳转")
     if jump_target:
@@ -13,7 +13,7 @@ def extract_redirection(qa: Dict) -> Tuple[bool, Optional[str]]:
     return False, None
 
 
-def extract_multi_api(qa: Dict) -> bool:
+def extract_multi_api(qa: dict) -> bool:
     """判断 QA 条目的 metadata 是否含「多接口」键，返回 bool。"""
     is_multi_api = qa.get("metadata", {}).get("多接口", None)
     if is_multi_api is not None:
@@ -21,12 +21,12 @@ def extract_multi_api(qa: Dict) -> bool:
     return False
 
 
-def needs_info_query(qa: Dict) -> bool:
+def needs_info_query(qa: dict) -> bool:
     """metadata 含非空的「查询sql/接口」时，需要进入 info_query 节点查业务数据。"""
     return bool(qa.get("metadata", {}).get("查询sql/接口"))
 
 
-def extract_full_code(metadata: Dict[str, Any]) -> Optional[str]:
+def extract_full_code(metadata: dict[str, Any]) -> str | None:
     """从 metadata 中提取 '接口-XXXX' 或 '能开-XXXX' 格式的完整标识。
 
     - 「查询sql/接口」以前缀 ``接口-`` / ``能开-`` 开头：原样返回，如 ``接口-ABDDYC``。

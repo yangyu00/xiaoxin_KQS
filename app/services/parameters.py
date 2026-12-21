@@ -9,10 +9,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from loguru import logger
 
+from app.core import clock
 from app.data_acquisition.vector_retrieval.metadata import extract_full_code
 from app.infrastructure.phone import extract_first_phone
 
@@ -20,7 +21,7 @@ from app.infrastructure.phone import extract_first_phone
 class QueryParameterBuilder:
 
     @staticmethod
-    def extract_phone(extracted_info: Optional[Dict]) -> Optional[str]:
+    def extract_phone(extracted_info: dict | None) -> str | None:
         """
         从 extracted_info (dict) 中提取手机号。
         - 若 extracted_info 为 None，返回 None；
@@ -49,8 +50,8 @@ class QueryParameterBuilder:
         return None
 
     @staticmethod
-    def resolve_phone(cached_phone: Optional[str], extracted_info: Dict,
-                      original_question: str) -> Tuple[Optional[str], Dict]:
+    def resolve_phone(cached_phone: str | None, extracted_info: dict,
+                      original_question: str) -> tuple[str | None, dict]:
         """号码口径统一：cached_phone > extracted_info.phone > 原始问题正则兜底，并回写 extracted_info。"""
         state_phone = cached_phone.strip() if isinstance(cached_phone, str) else cached_phone
         if not state_phone:
@@ -66,16 +67,16 @@ class QueryParameterBuilder:
         return resolved_phone, extracted_info
 
     @staticmethod
-    def build_retrieved_map(retrieved_qa: List[Dict]) -> Dict[int, Dict]:
+    def build_retrieved_map(retrieved_qa: list[dict]) -> dict[int, dict]:
         """构建 index -> retrieved_qa_item 的映射"""
         return {item["index"]: item for item in retrieved_qa}
 
     @staticmethod
-    def collect_api_groups(qa_list: List[Dict], index_key: str,
-                           retrieved_map: Dict[int, Dict]) -> Tuple[Dict[str, List[Dict]], Dict[int, str]]:
+    def collect_api_groups(qa_list: list[dict], index_key: str,
+                           retrieved_map: dict[int, dict]) -> tuple[dict[str, list[dict]], dict[int, str]]:
         """按匹配条目的 metadata 解析接口编码，建立 api_to_items 与 index_to_api。"""
-        api_to_items: Dict[str, List[Dict]] = {}
-        index_to_api: Dict[int, str] = {}
+        api_to_items: dict[str, list[dict]] = {}
+        index_to_api: dict[int, str] = {}
 
         for item in qa_list:
             idx = item.get(index_key)
@@ -90,7 +91,7 @@ class QueryParameterBuilder:
         return api_to_items, index_to_api
 
     @staticmethod
-    def validate_and_correct_time(time_data: Dict[str, str]) -> Dict[str, str]:
+    def validate_and_correct_time(time_data: dict[str, str]) -> dict[str, str]:
         """
         校验并修正时间数据，确保开始时间和结束时间不超过当前系统时间。
         如果时间在未来，则进行修正。
@@ -103,7 +104,7 @@ class QueryParameterBuilder:
         """
         # 创建副本以避免修改原始输入
         corrected_data = time_data.copy()
-        current_time = datetime.now()
+        current_time = clock.now()
 
         # 校验并修正 starttime
         if "starttime" in corrected_data and corrected_data["starttime"]:
@@ -128,14 +129,14 @@ class QueryParameterBuilder:
         return corrected_data
 
     async def parse_time_range(self, llm_client, original_question: str,
-                               extracted_info: Optional[Dict],
-                               create_time: Optional[str]) -> Dict[str, str]:
+                               extracted_info: dict | None,
+                               create_time: str | None) -> dict[str, str]:
         """
         从 extracted_info (dict) 中提取时间。
         调用大模型解析时间范围
         """
         # 1. 获取当前时间、确定需提取的时间参数
-        now = datetime.now()
+        now = clock.now()
         current_datetime_str = now.strftime("%Y-%m-%d %H:%M:%S")
         fallback = {
             "starttime": "",
@@ -253,7 +254,7 @@ class QueryParameterBuilder:
         return result
 
     @staticmethod
-    def compute_cycle(time_info: Dict[str, str]) -> str:
+    def compute_cycle(time_info: dict[str, str]) -> str:
         """账期：starttime 所在月 1 号（YYYYMM01）；无 starttime 时取当月 1 号。"""
         cycle = ""
         if starttime := time_info.get("starttime", ""):
@@ -263,7 +264,7 @@ class QueryParameterBuilder:
             cycle = f"{dt.year:04d}{dt.month:02d}01"
 
         if not cycle:
-            now = datetime.now()
+            now = clock.now()
             # 构造当月1号的日期对象
             first_day_of_month = datetime(now.year, now.month, 1)
             cycle = first_day_of_month.strftime('%Y%m%d')
@@ -271,9 +272,9 @@ class QueryParameterBuilder:
         return cycle
 
     @staticmethod
-    def build_zc_query_parameter(*, user_id: Optional[str], cached_phone: Optional[str],
-                                 region_num: Optional[str], time_info: Dict[str, str],
-                                 extracted_info: Dict, cycle: str) -> Dict[str, Any]:
+    def build_zc_query_parameter(*, user_id: str | None, cached_phone: str | None,
+                                 region_num: str | None, time_info: dict[str, str],
+                                 extracted_info: dict, cycle: str) -> dict[str, Any]:
         """智策参数（全量提取，供 zc 与多接口服务共用）。"""
         return {
             "operid": user_id if user_id is not None else "",
@@ -291,7 +292,7 @@ class QueryParameterBuilder:
         }
 
     @staticmethod
-    def build_nk_query_parameter(cached_phone: Optional[str], cycle: str) -> Dict[str, Any]:
+    def build_nk_query_parameter(cached_phone: str | None, cycle: str) -> dict[str, Any]:
         """能开参数：当前两个业务都只需要 TELNUM / CYCLE，具体业务内部再自行裁剪与补充。"""
         return {
             "TELNUM": cached_phone if cached_phone is not None else "",

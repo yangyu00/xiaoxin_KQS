@@ -11,16 +11,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any, Dict
+from typing import Any
 
 import httpx
 from loguru import logger
 
-from app.core.defaults import (
-    INFO_QUERY_TIMEOUT as DEFAULT_ZC_TIMEOUT,
-    ZHICE_STAFF_NO as DEFAULT_STAFF_NO,
-    ZC_USER_INFO_API_URL as DEFAULT_ZC_URL,
-)
+from app.core.defaults import INFO_QUERY_TIMEOUT as DEFAULT_ZC_TIMEOUT
+from app.core.defaults import ZC_USER_INFO_API_URL as DEFAULT_ZC_URL
+from app.core.defaults import ZHICE_STAFF_NO as DEFAULT_STAFF_NO
 from app.domain.zhice_params import build_zhice_payload
 from app.infrastructure.http import TimeoutPolicies, get_shared_client
 from app.infrastructure.redis_client import RedisClient
@@ -47,14 +45,14 @@ class ZCClient:
         self.api_client = client or get_shared_client()
 
     @staticmethod
-    def _cache_key(payload: Dict[str, Any]) -> str:
+    def _cache_key(payload: dict[str, Any]) -> str:
         """按最终请求体生成缓存键：归一化后的时间窗、staffNo、operid 全部参与摘要，换工号 / 编号不会串用结果。"""
         digest = hashlib.md5(
             json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
         ).hexdigest()
         return f"info_query:{digest}"
 
-    async def query(self, api_code: str, params: Dict[str, Any]) -> Dict[str, Any]:
+    async def query(self, api_code: str, params: dict[str, Any]) -> dict[str, Any]:
         """智策查询唯一入口（主链路 / Agent 链路共用）。
 
         ``params`` 为全量入参字典（含 ``time_tj``、``operid`` 等）；

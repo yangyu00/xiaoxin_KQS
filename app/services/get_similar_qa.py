@@ -1,20 +1,21 @@
-from typing import List, Dict
+
 from langgraph.config import get_stream_writer
 
+from app.core.stream_events import get_similar_qa_event
 from app.data_acquisition.vector_retrieval.models import SearchResultItem
 
 
 class GetSimilarQAService:
     async def get_similar_qa(
-            self, retrieved_qa: List[Dict], candidate_qa: List[Dict],
-    ) -> List[str]:
+            self, retrieved_qa: list[dict], candidate_qa: list[dict],
+    ) -> list[str]:
         """组装相似 QA 事件，并返回组装过程中被跳过候选的原因。
 
         返回值交给调用方（workflow/handlers.py）统一输出过程日志；
         事件本身由本服务写入 custom stream。
         """
         writer = get_stream_writer()
-        skip_reasons: List[str] = []
+        skip_reasons: list[str] = []
 
 
         retrieved_qa_map = {item['index']: item for item in retrieved_qa}
@@ -54,11 +55,5 @@ class GetSimilarQAService:
             search_results.append(search_result_item)
 
 
-        processing_event = {
-            "type": "get_similar_qa",
-            "search_results": search_results
-        }
-
-
-        writer(processing_event)
+        writer(get_similar_qa_event(search_results))
         return skip_reasons

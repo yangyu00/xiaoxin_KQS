@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import re
-from typing import Optional
 
 # 肯定白名单：SOP 要求写「见附件」，下列变体均视为等价引用。
 # 「见附件」已覆盖「详见附件 / 参见附件 / 请见附件 / 见附件1 / 见附件：」等写法；
@@ -39,7 +38,7 @@ class AttachmentJudgeService:
         self.llm_client = llm_client
 
     async def attachment_judge(self, attachment_exists: bool,
-                               final_answer: Optional[str]) -> bool:
+                               final_answer: str | None) -> bool:
         if not attachment_exists:
             return False
 

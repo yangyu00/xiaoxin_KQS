@@ -1,9 +1,8 @@
 """RAG 检索服务客户端：与独立向量检索服务通信，并把结果转成下游 QA 结构。"""
 from __future__ import annotations
 
-from typing import Any
-
 import asyncio
+from typing import Any
 
 import httpx
 from loguru import logger

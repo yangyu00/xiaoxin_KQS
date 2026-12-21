@@ -9,7 +9,7 @@ from loguru import logger
 from app.agents.dispatcher import AgentDispatcher
 from app.agents.event_adapter import EventAdapter
 from app.core.messages import ATTACHMENT_FAILED, NO_MATCH, OUT_OF_SCOPE
-from app.core.stream_events import emit_processing
+from app.core.stream_events import attachment_judge_event, emit, emit_processing
 from app.core.tasks import set_time_info, spawn, take_time_info
 from app.core.tracing import request_id
 from app.domain.names import NodeName as N
@@ -306,11 +306,10 @@ async def attachment_judge(state: GraphState, ctx: AppContext) -> StatePatch:
         attachment_exists=state.get("attachment_exists", False),
         final_answer=state.get("final_answer"),
     )
-    get_stream_writer()({
-        "type": "attachment_judge",
-        "access_key": state.get("access_key", ""),
-        "show_attachment": show_attachment,
-    })
+    emit(
+        get_stream_writer(),
+        attachment_judge_event(state.get("access_key", ""), show_attachment),
+    )
     return {"show_attachment": show_attachment}
 
 

@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-import time
-from typing import Dict, List
 
 from loguru import logger
 
 from app.data_acquisition.vector_retrieval.client import RAGService
 from app.domain.rule_conditions import check_match, clean_and_transform_text, parse_condition
+from app.infrastructure.ttl_cache import MISSING, TTLCache
 from app.resources.spec_ids import SPEC_IDS
 
 # 缓存后不再每请求做一次串行 HTTP
@@ -23,19 +22,19 @@ class RuleMatchService:
     ) -> None:
         self._rag = rag
         self._spec_cache_ttl = max(0.0, float(spec_cache_ttl))
-        self._spec_cache: tuple[float, str] | None = None
+        self._spec_cache = TTLCache(ttl=self._spec_cache_ttl, max_entries=1)
         self._spec_lock = asyncio.Lock()
 
     async def _stop_question(self) -> str:
         """取回并缓存固定知识 ID 对应的停止匹配规则文本。"""
-        cached = self._spec_cache
-        if cached and cached[0] > time.monotonic():
-            return cached[1]
+        cached = self._spec_cache.get("stop_question")
+        if cached is not MISSING:
+            return cached
 
         async with self._spec_lock:
-            cached = self._spec_cache
-            if cached and cached[0] > time.monotonic():
-                return cached[1]
+            cached = self._spec_cache.get("stop_question")
+            if cached is not MISSING:
+                return cached
             rag = self._rag or RAGService()
             try:
                 qa_list = await rag.spec_query(ids=list(SPEC_IDS))
@@ -44,12 +43,12 @@ class RuleMatchService:
             finally:
                 if self._rag is None:
                     await rag.close()
-            self._spec_cache = (time.monotonic() + self._spec_cache_ttl, question)
+            self._spec_cache.put("stop_question", question)
             return question
 
     async def rule_match_with_reasons(
-            self, retrieved_qa: List[Dict], user_query: str
-    ) -> tuple[List[dict], List[str]]:
+            self, retrieved_qa: list[dict], user_query: str
+    ) -> tuple[list[dict], list[str]]:
         """
         主匹配逻辑，并额外返回规则过滤阶段所有「被排除候选」的原因。
 
@@ -60,7 +59,7 @@ class RuleMatchService:
         rule_filtered_qa_1 = []
         rule_filtered_qa_2 = []
         # 规则过滤阶段各类「排除候选」的原因，供调用方输出过程日志
-        rule_excluded_reasons: List[str] = []
+        rule_excluded_reasons: list[str] = []
         ############### 第一步，排除无意义的qa，一般情况下，就是q为“。。。”的qa ###############
         for item in retrieved_qa:
             matched_question = item.get("question", "")

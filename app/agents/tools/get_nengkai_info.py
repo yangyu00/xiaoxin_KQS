@@ -4,7 +4,6 @@ impl 与 @tool 薄壳分离，供确定性分发直接调用。
 """
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Annotated, Any
 
 from langchain.tools import tool
@@ -14,6 +13,8 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 from app.agents.tools._json import dumps
+from app.core import clock
+from app.core.stream_events import form_table_event
 from app.data_acquisition.party_interfaces.nengkai.display import extract_busiinfos, to_display
 
 
@@ -39,7 +40,7 @@ async def get_nengkai_info_impl(params: dict[str, Any], state: dict[str, Any]) -
         if api_name == "baoyuefei":
             query_params["CYCLE"] = str(
                 nk_params.get("CYCLE")
-                or datetime.now().replace(day=1).strftime("%Y%m%d")
+                or clock.now().replace(day=1).strftime("%Y%m%d")
             )
         result = await gateway.query_nengkai(api_name, query_params)
         if not result.get("success"):
@@ -51,7 +52,7 @@ async def get_nengkai_info_impl(params: dict[str, Any], state: dict[str, Any]) -
         if api_name == "baoyuefei":
             # NKClient 返回的是 BUSIINFOS 列表；图表与展示转换与 KAS 一致
             items = extract_busiinfos({"result": {"BUSIINFOS": data}})
-            get_stream_writer()({"type": "formTable", "answerType": 3, "content": items})
+            get_stream_writer()(form_table_event(3, items))
             return dumps({"code": 0, "msg": "success", "data": to_display(items)})
         return dumps({"code": 0, "msg": "success", "data": data})
     except Exception as exc:  # noqa: BLE001

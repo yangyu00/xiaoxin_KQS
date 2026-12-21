@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from typing import Any
 
 import httpx
@@ -14,12 +13,15 @@ from loguru import logger
 
 from app.core.defaults import API_CODE_EXTEND_URL as DEFAULT_API_CODE_EXTEND_URL
 from app.infrastructure.http import TimeoutPolicies, get_shared_client
+from app.infrastructure.ttl_cache import MISSING, TTLCache
 
 # 独立调用 / 测试的占位值来自 app/core/defaults.py；生产地址由 AppContext 注入。
 CACHE_TTL_SECONDS = 300.0
 CACHE_MAX_ENTRIES = 256
 
-_cache: dict[str, tuple[float, str]] = {}
+# 与 keywords_client / rule_match 共用同一份 TTL+LRU 口径；_cache_lock 仍负责
+# 「同一 key 的并发请求合并为一次上游调用」（singleflight）。
+_cache = TTLCache(ttl=CACHE_TTL_SECONDS, max_entries=CACHE_MAX_ENTRIES)
 _cache_lock = asyncio.Lock()
 
 
@@ -39,24 +41,21 @@ async def get_api_code_extend(
     ``url`` 由调用方注入；缓存键带上 url，避免换环境后沿用旧地址的结果。
     """
     cache_key = f"{url}|{option_key}"
-    now = time.monotonic()
     cached = _cache.get(cache_key)
-    if cached and cached[0] > now:
-        return cached[1]
+    if cached is not MISSING:
+        return cached
 
     async with _cache_lock:
         cached = _cache.get(cache_key)
-        if cached and cached[0] > now:
-            return cached[1]
+        if cached is not MISSING:
+            return cached
         value = await _fetch(option_key, client, url)
         if not value:
             # 失败 / 无数据 / 非 200 不写入 TTL 缓存，与 keywords_client 口径一致：
             # 避免把上游一次故障缓存成一整个 TTL 的空说明。
-            _cache.pop(cache_key, None)
+            _cache.pop(cache_key)
             return value
-        if len(_cache) >= CACHE_MAX_ENTRIES:
-            _cache.pop(next(iter(_cache)))
-        _cache[cache_key] = (time.monotonic() + CACHE_TTL_SECONDS, value)
+        _cache.put(cache_key, value)
         return value
 
 

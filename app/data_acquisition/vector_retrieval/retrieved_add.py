@@ -104,7 +104,7 @@ class RetrievedAddService:
         )
 
         ids: list[str] = []
-        for keyword, k_ids in zip(keywords_list, looked_up):
+        for keyword, k_ids in zip(keywords_list, looked_up, strict=False):
             if isinstance(k_ids, BaseException):
                 reasons.append(
                     f"关键词召回：关键词「{keyword}」查知识ID异常"

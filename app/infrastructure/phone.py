@@ -3,10 +3,9 @@
 区号白名单为业务口径，代码校验与预处理提示词共用同一份定义，避免两处漂移。
 """
 import re
-from typing import Dict, Optional
 
 # 3 位区号 -> 地市含义（按业务给定值原样保留，勿自行订正用字）
-AREA_CODE_MAP: Dict[str, str] = {
+AREA_CODE_MAP: dict[str, str] = {
     "999": "全省",
     "531": "济南",
     "532": "青岛",
@@ -39,7 +38,7 @@ FIND_PHONE_RE = re.compile(rf"(?<!\d)(?:{SPECIAL_RE}|{MOBILE_RE})(?!\d)")
 VALID_PHONE_RE = re.compile(rf"^(?:{SPECIAL_RE}|{MOBILE_RE})$")
 
 
-def is_valid_phone(phone: Optional[str]) -> bool:
+def is_valid_phone(phone: str | None) -> bool:
     """校验是否为合规号码：11 位手机号，或 12 位区号号码（白名单区号 + 9 位数字）。"""
     if not isinstance(phone, str):
         return False

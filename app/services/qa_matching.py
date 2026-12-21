@@ -1,18 +1,22 @@
-from typing import List, Dict, Any, Tuple, Optional
-from pydantic import BaseModel
-from app.resources.general_knowledge import GK
 from string import Template
+from typing import Any
+
+from pydantic import BaseModel
+
 from app.data_acquisition.vector_retrieval.metadata import (
     extract_multi_api,
     extract_redirection,
+)
+from app.data_acquisition.vector_retrieval.metadata import (
     needs_info_query as metadata_needs_info_query,
 )
+from app.resources.general_knowledge import GK
 
 
 class _SelectedIndexPayload(BaseModel):
     """兜底择优的结构化输出契约：不合格时由客户端做内容级重试。"""
 
-    selected_index: Optional[int] = None
+    selected_index: int | None = None
 
 
 class QAMatchingService:
@@ -24,9 +28,9 @@ class QAMatchingService:
             original_question: str,
             cleaned_question: str,
             minimal_question: str,
-            retrieved_qa: List[Dict],
-            candidate_qa: List[Dict]
-    ) -> Dict[str, Any]:
+            retrieved_qa: list[dict],
+            candidate_qa: list[dict]
+    ) -> dict[str, Any]:
         """
         核心 QA 匹配逻辑，与 workflow state 解耦。
         返回字典包含 matched_qa, needs_info_query, final_answer 等字段。
@@ -65,8 +69,8 @@ class QAMatchingService:
             original_question: str,
             cleaned_question: str,
             minimal_question: str,
-            valid_candidates: List[Tuple[int, Dict]]
-    ) -> Optional[int]:
+            valid_candidates: list[tuple[int, dict]]
+    ) -> int | None:
         """
         Args:
             cleaned_question: 用户清洗后的问题
@@ -134,9 +138,9 @@ class QAMatchingService:
             original_question: str,
             cleaned_question: str,
             minimal_question: str,
-            retrieved_qa: List[Dict],
-            candidate_qa: List[Dict],
-            common_knowledge_block: str) -> Dict:
+            retrieved_qa: list[dict],
+            candidate_qa: list[dict],
+            common_knowledge_block: str) -> dict:
 
         # 构建候选 QA 文本用于 LLM 判断
         context = f"原始用户问题：{original_question}\n脱敏后用户问题：{cleaned_question}\n问题摘要：{minimal_question}\n\n候选答案：\n"

@@ -5,7 +5,6 @@
 """
 from __future__ import annotations
 
-import datetime
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -22,7 +21,13 @@ from loguru import logger
 from app.agents._json import maybe_json as _maybe_json
 from app.agents.prompts import build_system_prompt, build_user_prompt
 from app.agents.state import ExecutorCustomState
+from app.core import clock
 from app.core.settings import Settings
+from app.core.stream_events import (
+    tool_monitor_event,
+    tool_redirection_event,
+    warning_event,
+)
 
 
 class ExecutorMiddleware(AgentMiddleware):
@@ -40,7 +45,7 @@ class ExecutorMiddleware(AgentMiddleware):
             state.get("main_sop", ""), self._settings.RUN_MODE
         )
         user_prompt = build_user_prompt(
-            current_date=datetime.datetime.now().strftime("%Y-%m-%d"),
+            current_date=clock.now().strftime("%Y-%m-%d"),
             user_query=state.get("user_query", ""),
             additional_info=state.get("additional_info"),
             zc_query_parameter=state.get("zc_query_parameter") or {},
@@ -61,13 +66,12 @@ class ExecutorMiddleware(AgentMiddleware):
         start_time = time.perf_counter()
         result = await handler(request)
         get_stream_writer()(
-            {
-                "type": "tool_monitor",
-                "tool_name": request.tool_call["name"],
-                "input_args": request.tool_call["args"],
-                "duration_ms": round((time.perf_counter() - start_time) * 1000, 2),
-                "response_data": _maybe_json(result.content),
-            }
+            tool_monitor_event(
+                request.tool_call["name"],
+                request.tool_call["args"],
+                round((time.perf_counter() - start_time) * 1000, 2),
+                _maybe_json(result.content),
+            )
         )
         return result
 
@@ -84,11 +88,7 @@ class ExecutorMiddleware(AgentMiddleware):
         tc = last_msg.tool_calls[-1]
         if tc.get("name") == "invoke_agent":
             get_stream_writer()(
-                {
-                    "type": "redirection",
-                    "tool_name": "invoke_agent",
-                    "input_args": tc.get("args", {}),
-                }
+                tool_redirection_event("invoke_agent", tc.get("args", {}))
             )
             return {"jump_to": "end"}
         return None
@@ -106,5 +106,5 @@ class ExecutorMiddleware(AgentMiddleware):
             and not getattr(last, "tool_calls", None)
         )
         if no_final_answer:
-            get_stream_writer()({"type": "warning", "content": "大模型异常，请尝试再问一遍"})
+            get_stream_writer()(warning_event("大模型异常，请尝试再问一遍"))
         return None

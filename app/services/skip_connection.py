@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict
+from typing import Any
 
 import httpx
 from langgraph.config import get_stream_writer
@@ -51,7 +51,7 @@ class SkipConnectionService:
         N.INFO_QUERY,
     }
 
-    async def handle_historical_state(self, history_id: str) -> Dict[str, Any]:
+    async def handle_historical_state(self, history_id: str) -> dict[str, Any]:
         """
         主入口：根据 history_id 恢复状态
         """

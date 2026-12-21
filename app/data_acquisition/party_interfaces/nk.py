@@ -3,7 +3,7 @@
 与 zc 不同：每个业务都有专门的访问入参和处理逻辑，因此按 ``api_name`` 逐业务分派，
 新增业务时在本文件加分支，并在 ``nengkai/`` 下新增对应实现文件。
 """
-from typing import Any, Dict
+from typing import Any
 
 from loguru import logger
 
@@ -17,7 +17,7 @@ class NKClient:
         self.gbase = gbase
         self.nengkai = nengkai
 
-    async def query(self, api_name: str, params: Dict[str, Any]) -> Dict[str, Any]:
+    async def query(self, api_name: str, params: dict[str, Any]) -> dict[str, Any]:
         try:
             logger.info(f"调用能开接口: {api_name}")
             logger.info(f"能开接口可调用参数: {params}")
@@ -42,10 +42,20 @@ class NKClient:
                 # 获取包月费数据
                 data = await get_baoyuefei_data(tel, subsid, cycle, client=self.nengkai)
 
-            if api_name == "balance":
+            elif api_name == "balance":
                 tel = params.get("TELNUM")
                 # 获取最新余额数据
                 data = await get_balance_data(tel, client=self.nengkai)
+
+            else:
+                # 未知 api_name 不能再返回 success=True + 空 data，否则 agent 会
+                # 拿空数据继续生成答案，把配置错误伪装成「查询成功」。
+                logger.error("不支持的能开接口名称: {}", api_name)
+                return {
+                    "success": False,
+                    "data": None,
+                    "error": f"不支持的能开接口名称：{api_name}"
+                }
 
             return {
                 "success": True,

@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from typing import Any
 
 import httpx
@@ -16,6 +15,7 @@ from loguru import logger
 from app.core.defaults import KEYWORDS_URL as DEFAULT_KEYWORDS_URL
 from app.core.defaults import KNOWLEDGE_IDS_BY_KEYWORD_URL as DEFAULT_KNOWLEDGE_IDS_URL
 from app.infrastructure.http import TimeoutPolicies, get_shared_client
+from app.infrastructure.ttl_cache import MISSING, TTLCache
 
 # 独立调用 / 契约测试的占位值来自 app/core/defaults.py；生产地址由 AppContext 注入。
 
@@ -23,15 +23,16 @@ from app.infrastructure.http import TimeoutPolicies, get_shared_client
 # 避免把上游一次故障缓存成一整个 TTL 的空表。
 CACHE_TTL_SECONDS = 300.0
 CACHE_MAX_ENTRIES = 256
-_keywords_cache: tuple[float, list[str], str] | None = None
-_ids_cache: dict[str, tuple[float, list[str]]] = {}
+# 与 api_code_extend / rule_match 共用同一份 TTL+LRU 口径；缓存键都带 url，
+# 换环境后不会沿用旧地址的结果。
+_keywords_cache = TTLCache(ttl=CACHE_TTL_SECONDS, max_entries=1)
+_ids_cache = TTLCache(ttl=CACHE_TTL_SECONDS, max_entries=CACHE_MAX_ENTRIES)
 _cache_lock = asyncio.Lock()
 
 
 def clear_cache() -> None:
     """显式清空缓存（测试 / 运营刷新）。"""
-    global _keywords_cache
-    _keywords_cache = None
+    _keywords_cache.clear()
     _ids_cache.clear()
 
 
@@ -60,10 +61,10 @@ async def get_keywords(
     url: str = DEFAULT_KEYWORDS_URL,
     reasons: list[str] | None = None,
 ) -> list[str]:
-    global _keywords_cache
-    cached = _keywords_cache
-    if cached and cached[0] > time.monotonic() and cached[2] == url:
-        return cached[1]
+    cache_key = f"{url}|keywords"
+    cached = _keywords_cache.get(cache_key)
+    if cached is not MISSING:
+        return cached
 
     try:
         status, data = await _fetch_status_data(url, None, client)
@@ -75,9 +76,7 @@ async def get_keywords(
                     _note(reasons, "关键词表接口返回空列表，未补充候选")
                 else:
                     async with _cache_lock:
-                        _keywords_cache = (
-                            time.monotonic() + CACHE_TTL_SECONDS, list(values), url
-                        )
+                        _keywords_cache.put(cache_key, list(values))
                 return values
             logger.warning("keywords 返回成功但 result 为空: {}", data)
             _note(reasons, "关键词表接口 result 为空，未补充候选")
@@ -101,8 +100,8 @@ async def get_ids(
     """按 keyword 从知识 ID 接口获取 result 字段。"""
     cache_key = f"{url}|{keyword}"
     cached = _ids_cache.get(cache_key)
-    if cached and cached[0] > time.monotonic():
-        return cached[1]
+    if cached is not MISSING:
+        return cached
 
     try:
         status, data = await _fetch_status_data(
@@ -138,11 +137,7 @@ async def get_ids(
             _note(reasons, f"关键词「{keyword}」未查到知识ID")
         else:
             async with _cache_lock:
-                if len(_ids_cache) >= CACHE_MAX_ENTRIES:
-                    _ids_cache.pop(next(iter(_ids_cache)))
-                _ids_cache[cache_key] = (
-                    time.monotonic() + CACHE_TTL_SECONDS, list(result_value)
-                )
+                _ids_cache.put(cache_key, list(result_value))
         return result_value
     except Exception as exc:  # noqa: BLE001
         logger.error("请求发生异常: {}", exc)

@@ -49,3 +49,7 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+# E501：提示词模板、兜底话术与契约文本按业务语义保持单行，折行会把换行符带进
+# 传给模型 / 前端的文本；长样例数据（tests/manual/look_data.py）同理。
+# 行宽由 ruff format 与 code review 约束，不在这条规则里强行切分字符串。
+ignore = ["E501"]

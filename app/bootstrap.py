@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import dataclass, field
 
 import httpx
@@ -262,15 +263,16 @@ class AppContext:
             policy=CallPolicy(call_cfg),
         )
 
-        # 启动期 LLM 预热失败的快照，由 /ready 的 startup.degraded 暴露；
+        # 启动期 LLM 预热失败的快照：label -> 记录时的 monotonic 时间戳。
+        # /ready 在 TTL 到期后按标签重探一次，恢复即自动清除（见 routes._refresh_startup_degraded）；
         # GBase 不记入此处（有实时 probe + 惰性重连，见 startup()）。
-        self.startup_degraded: list[str] = []
+        self.startup_degraded: dict[str, float] = {}
 
     async def startup(self) -> None:
         """启动期自检：GBase 建连与 LLM 预热均为**非阻断**。
 
         上游在启动瞬间抖动不应让进程起不来：失败只记日志并登记到
-        ``startup_degraded``，由 ``/ready`` 暴露给编排系统决定流量接入；
+        ``startup_degraded``（带时间戳，TTL 到期后可由 /ready 重探自愈）；
         ``/health`` 仍只表示进程存活，容器不会被误重启。
         配置缺项仍由 ``Settings.validate()`` 在 lifespan 中阻断。
 
@@ -302,15 +304,15 @@ class AppContext:
             *(svc.invoke_text("连通性预热", "你好") for _, svc in clients),
             return_exceptions=True,
         )
-        for (label, _), result in zip(clients, results):
+        for (label, _), result in zip(clients, results, strict=False):
             if isinstance(result, BaseException):
-                self.startup_degraded.append(label)
+                self.startup_degraded[label] = time.monotonic()
                 logger.opt(exception=result).warning(
                     "{} 预热失败，已降级（/ready 会报 degraded）| {}: {}",
                     label, type(result).__name__, result,
                 )
             elif not result:
-                self.startup_degraded.append(label)
+                self.startup_degraded[label] = time.monotonic()
                 logger.warning("{} 预热返回空内容，已降级（/ready 会报 degraded）", label)
         if not self.startup_degraded:
             logger.info("LLM 客户端预热完成")

@@ -1,12 +1,13 @@
-from app.core.messages import OUT_OF_SCOPE
-from typing import List, Dict, Any, Optional
-from datetime import datetime
+
+from typing import Any
 
 import httpx
 from langgraph.config import get_stream_writer
 
+from app.core import clock
+from app.core.messages import OUT_OF_SCOPE
 from app.core.prompt_render import render_blocks
-from app.core.stream_events import emit, emit_processing
+from app.core.stream_events import answer_chunk_event, emit, emit_processing, form_table_event
 from app.core.tracing import request_id
 from app.data_acquisition.party_interfaces.api_code_extend import (
     DEFAULT_API_CODE_EXTEND_URL,
@@ -72,11 +73,11 @@ class AnswerGenerationService:
     async def generate_answer(
             self,
             original_question: str,
-            additional_info: Optional[str],
-            matched_qa_list: List[Dict[str, Any]],
-            retrieved_qa_list: List[Dict[str, Any]],
-            final_answer: Optional[str],
-            cached_phone: Optional[str],
+            additional_info: str | None,
+            matched_qa_list: list[dict[str, Any]],
+            retrieved_qa_list: list[dict[str, Any]],
+            final_answer: str | None,
+            cached_phone: str | None,
     ) -> tuple[str, str, bool]:
         """
         主入口：协调数据并触发流式回答生成。
@@ -151,33 +152,23 @@ class AnswerGenerationService:
 
         # 需要在流式回答之后，传递进行前端绘制图标的数据
         if "YESY_ZJYEBD" in api_code:
-            event = {
-                "type": "formTable",
-                "answerType": 2,
-                "content": ref_info
-            }
-            writer(event)
+            writer(form_table_event(2, ref_info))
 
         if "baoyuefei" in api_code:
-            event = {
-                "type": "formTable",
-                "answerType": 3,
-                "content": ref_info
-            }
-            writer(event)
+            writer(form_table_event(3, ref_info))
 
         return final_answer, access_key, attachment_exists
 
     async def generate_final_response_streaming(
             self,
             question: str,
-            additional_info: Optional[str],
+            additional_info: str | None,
             logic_template: str,
-            ref_info: Dict[str, Any],
+            ref_info: dict[str, Any],
             attachment_exists: bool
     ) -> str:
         """使用 LLM 流式生成最终回复，并通过 stream writer 实时推送。"""
-        current_date = datetime.now().strftime("%Y-%m-%d")
+        current_date = clock.now().strftime("%Y-%m-%d")
 
         system_prompt = self._get_system_prompt(has_additional_info=True if additional_info else False,
                                                 attachment_exists=attachment_exists)
@@ -225,9 +216,8 @@ class AnswerGenerationService:
             except Exception:
                 return  # 非流式环境，静默跳过
 
-        emit(writer, {
-            "type": event_type,
-            "current_node": NodeName.ANSWER_GENERATION,
-            "content": content,
-            "request_id": request_id(),
-        })
+        event = answer_chunk_event(
+            NodeName.ANSWER_GENERATION, content, rid=request_id()
+        )
+        event["type"] = event_type  # 逐字复刻原实现：类型由调用方传入（恒为 answer_chunk）
+        emit(writer, event)

@@ -1,7 +1,7 @@
 """附件数据抽取服务：按 file_id_list 读取附件内容。"""
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any
 
 import httpx
 
@@ -31,7 +31,7 @@ class AttachmentDataExtractService:
         self._doc2md_url = doc2md_url
         self._doc2md_timeout = doc2md_timeout
 
-    async def attachment_data_extract(self, file_id_list: List[str]) -> Dict[str, Any]:
+    async def attachment_data_extract(self, file_id_list: list[str]) -> dict[str, Any]:
         return await FileTools.load_files(
             file_id_list,
             minio=self._minio,

@@ -3,12 +3,12 @@
 从 `tests/.env` 加载配置，由 `os.getenv` 读取 `INT_LLM_API_KEY` / `INT_LLM_BASE_URL` / `INT_LLM_MODEL_NAME`。
 """
 
+import asyncio
 import os
 from pathlib import Path
 
 from dotenv import load_dotenv
 from openai import AsyncOpenAI
-import asyncio
 
 # 定位 tests/ 目录以加载 tests/.env
 BASE_DIR = Path(__file__).resolve().parent.parent

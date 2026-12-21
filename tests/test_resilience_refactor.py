@@ -9,14 +9,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.api import routes
 from app.agents.governance import GovernanceCallbackHandler
+from app.api import routes
 from app.core.log_context import clip_log_context
 from app.core.tasks import bind_request_tasks, cancel_request_tasks, spawn
 from app.infrastructure.http import TimeoutPolicies
 from app.infrastructure.llm.circuit_breaker import CircuitBreaker
 from app.infrastructure.llm.ratelimit import LLMRateLimiter
-
 
 # ---------- 请求级后台任务注册表 ----------
 
@@ -66,7 +65,7 @@ class _SlowWorkflow:
         self.delay = delay
         self.closed = closed
 
-    def astream(self, state, *, stream_mode):
+    def astream(self, state, *, stream_mode, config=None):
         async def _gen():
             try:
                 for i in range(self.events):

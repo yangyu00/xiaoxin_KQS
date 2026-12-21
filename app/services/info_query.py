@@ -8,7 +8,7 @@
 - GBase / 能开各业务 → ``gbase.py`` / ``nengkai/``
 """
 import asyncio
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import httpx
 from loguru import logger
@@ -74,17 +74,17 @@ class InfoQueryService:
     async def enrich_qa_with_info(
             self,
             original_question: str,
-            qa_list: List[Dict],
+            qa_list: list[dict],
             index_key: str,
-            retrieved_qa: List[Dict],
-            extracted_info: Optional[Dict],
-            region_num: Optional[str],
-            create_time: Optional[str],
-            user_id: Optional[str],
-            session_id: Optional[str],
-            cached_phone: Optional[str] = None,
-            time_info: Optional[Dict[str, str]] = None,
-    ) -> Tuple[List[Dict], Dict, Dict, Optional[str]]:
+            retrieved_qa: list[dict],
+            extracted_info: dict | None,
+            region_num: str | None,
+            create_time: str | None,
+            user_id: str | None,
+            session_id: str | None,
+            cached_phone: str | None = None,
+            time_info: dict[str, str] | None = None,
+    ) -> tuple[list[dict], dict, dict, str | None]:
         """
         批量为 QA 条目注入 ref_info 字段。
         号码口径统一：优先用 preprocess 节点传来的 cached_phone（模型抽取 / 文本正则兜底 / Redis 历史），
@@ -130,9 +130,9 @@ class InfoQueryService:
         nk_query_parameter = self.parameters.build_nk_query_parameter(cached_phone, cycle)
 
         # --- 第三阶段：并发查询执行 ---
-        api_results: Dict[str, Any] = {}
+        api_results: dict[str, Any] = {}
 
-        api_tasks: Dict[str, asyncio.Task] = {}
+        api_tasks: dict[str, asyncio.Task] = {}
 
         for api_full_code in api_to_items:
             # 智策接口处理逻辑
@@ -173,7 +173,7 @@ class InfoQueryService:
             try:
                 task_results = await asyncio.gather(*api_tasks.values(), return_exceptions=True)
 
-                for (api_code, task_obj), result in zip(api_tasks.items(), task_results):
+                for (api_code, _task_obj), result in zip(api_tasks.items(), task_results, strict=False):
                     if isinstance(result, Exception):
                         logger.error(f"并发查询 {api_code} 时发生未捕获异常: {result}")
                         api_results[api_code] = f"并发异常: {str(result)}"

@@ -16,7 +16,7 @@
 
 运行形态：单进程 FastAPI 应用（`uvicorn app.main:app`），以 Docker 容器常驻（随包 `Dockerfile`，单阶段构建）；Python >= 3.11；应用主体的环境变量只在 `app/core/settings.py` 读取，`tests/manual/` 下 2 个连通性脚本例外，直接调用 `os.getenv`；随包 `.env` 与 `.env.example` 共 77 个键（含 SELF_HOST，其中 68 项为必用键、9 项为可选备用端点：INT/ANS/EXEC 各 3 项）；`Settings.validate()` 校验 INT/ANS/EXEC LLM、MinIO、GBase 三组必填项，并检查 `.env` 中 `${SELF_HOST}` 占位符是否已解析，其余键使用代码内默认值。外部上游的键组与缺失行为见「配置约定」的外部依赖清单。
 
-时间口径依赖容器本地时区：`app/services/parameters.py` 的 `parse_time_range` / `compute_cycle` 与 `app/services/answer_generation.py` 使用无时区信息的 `datetime.now()`；`Dockerfile` 固定 `TZ=Asia/Shanghai`，`settings.py` 未提供 `TZ` 应用配置项，部署时需确认该时区与业务口径一致。
+时间口径依赖容器本地时区：全应用唯一的「当前时间」入口是 `app/core/clock.py:now()`（无时区信息的 naive datetime，与上游 `YYYY-MM-DD HH:mm:ss` 口径一致），`app/services/parameters.py` 的 `parse_time_range` / `compute_cycle`、`app/services/answer_generation.py`、`app/agents/middleware.py` 等一律经由它取时；`Dockerfile` 固定 `TZ=Asia/Shanghai`，`settings.py` 未提供 `TZ` 应用配置项，部署时需确认该时区与业务口径一致。
 
 
 ## 目录结构
@@ -27,19 +27,20 @@ xiaoxin_kqs/
 │   ├── main.py                  # create_app() 工厂：只组装
 │   ├── bootstrap.py             # 应用装配根：AppContext 单点组装各层依赖
 │   ├── api/                     # HTTP 契约：schemas.py / routes.py
-│   ├── core/                    # settings / defaults / logging / tracing / messages / tasks / stream_events / prompt_render / log_context
+│   ├── core/                    # settings / defaults / clock / logging / tracing / messages / tasks / stream_events / prompt_render / log_context
 │   ├── data_acquisition/        # 数据获取层：两类取数按来源分模块（见其 README）
 │   │   ├── vector_retrieval/    #   A：Milvus 中间件 / 向量检索，含 metadata 契约
 │   │   └── party_interfaces/    #   B：甲方接口 zc / nk / GBase
 │   ├── domain/                  # GraphState / NodeName / rule_conditions / zhice_params
 │   ├── workflow/                # graph / routing / nodes / handlers / tracking
 │   ├── services/                # 业务算法：匹配 / 候选 / 生成 / 信息查询编排 / 参数组装 / 流式输出
-│   ├── infrastructure/         # Redis / MinIO / HTTP / 文件与号码工具 / LLM 客户端
+│   ├── infrastructure/         # Redis / MinIO / HTTP / ttl_cache / 文件与号码工具 / LLM 客户端
 │   │   └── llm/                #   调用能力域：配额 / 缓存 / 熔断 / 结构化校验 / 重试
 │   └── resources/               # 通用知识等静态数据
-├── tests/                       # 纯逻辑单元测试（无需外部服务）
+├── tests/                       # 纯逻辑单元测试（无需外部服务；含 test_refactor_p0/p2.py 整改回归）
 │   └── manual/                  # 需外部服务的手动连通性 / 冒烟脚本
 ├── scripts/                     # check_lock.py 锁校验 / relock.sh 重新解析锁
+├── .github/workflows/ci.yml      # CI：语法 / 锁一致性 / ruff / pytest
 ├── .dockerignore                # 构建上下文排除清单
 ├── .gitignore                   # 版本控制排除规则
 ├── pyproject.toml
@@ -48,6 +49,7 @@ xiaoxin_kqs/
 ├── Dockerfile                   # 单阶段容器构建（不含 compose 编排）
 ├── run.sh                       # 一键运行 / 导入 / 重建 / 探活编排脚本
 ├── how_to_run.txt               # 运行说明
+├── REFACTOR.md                  # 整改清单与未动项说明
 ├── .env                         # 随包交付的配置，共 77 个键（含 SELF_HOST）
 └── .env.example                 # 字段模板，用于换环境时对照
 ```
@@ -118,7 +120,7 @@ Redis（`REDIS_HOST` / `REDIS_PORT`）、MinIO、`RAG_SERVICE_URL` 等其余外�
 `AppContext.startup()` 不探测其可达性。配置缺项时 `validate()` 以 `RuntimeError` 阻断启动；
 **GBase 建连或 LLM 预热失败不再阻断进程**：前者降级为惰性重连（`connect()` 幂等，请求期与 `/ready` 的
 `probe()` 会重试，恢复后自动回到 ready），后者只记 WARNING 并登记到 `AppContext.startup_degraded`，
-由 `/ready` 的 `startup.degraded` 暴露。启动成功的判定信号仍是 `GET /health` 返回
+由 `/ready` 的 `startup.degraded` 暴露；该快照带时间戳，TTL（`STARTUP_DEGRADED_TTL_SECONDS`）到期后 `/ready` 按标签做一次短超时重探，恢复即自动清除，失败则刷新时间戳等待下个周期。启动成功的判定信号仍是 `GET /health` 返回
 `{"status":"healthy","service":"knowledge-qa-system"}`；编排系统应以 `/ready` 控制流量接入，
 上游抖动不应触发容器重启。
 - 常驻方式：采用 Docker 容器常驻。仓库提供 `Dockerfile`（单阶段构建）与 `uvicorn app.main:app` 的前台单进程启动命令；不含 compose 编排文件，多容器编排由部署方自行补充，构建与运行命令见下节。
@@ -269,7 +271,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 - `POST /getSimilarQA` 请求体为 `SearchRequest`（`query` 必填、`region_num` 可选），
   响应模型 `SearchResponseData`：`query` / `results` / `total` / `search_time_ms`。
 - `GET /health` 返回 `{"status":"healthy","service":"knowledge-qa-system"}`，是启动成功的判定信号，也是容器内 `HEALTHCHECK` 的轮询目标。
-- `GET /ready` 返回 `status`（`ready` / `degraded` / `not_ready`）、`service`（`knowledge-qa-system`）、`checks`（`gbase` / `redis` 短超时探活；`gbase` 含惰性重连）、`startup`（`degraded`：启动期 LLM 预热失败的标签列表，如 `["INT_LLM"]`；启动期快照，不自动清除，恢复后由编排方决定是否重启）、`llm_rate_limit`、`agent_governance`、`llm_cache` 三类进程内状态；`AppContext` 尚未初始化时返回 `not_ready` 并带 `reason`；`checks` 有假值或 `startup.degraded` 非空时返回 503 且 `status=degraded`，但**不表示进程该被重启**，编排系统可用它控制流量接入。不加实时 LLM 探活，避免把就绪探针变成上游压测。
+- `GET /ready` 返回 `status`（`ready` / `degraded` / `not_ready`）、`service`（`knowledge-qa-system`）、`checks`（`gbase` / `redis` 短超时探活；`gbase` 含惰性重连）、`startup`（`degraded`：启动期 LLM 预热失败的标签列表，如 `["INT_LLM"]`；带 TTL 的快照，到期重探成功后自动清除，不必重启实例）、`llm_rate_limit`、`agent_governance`、`llm_cache` 三类进程内状态；`AppContext` 尚未初始化时返回 `not_ready` 并带 `reason`；`checks` 有假值或 `startup.degraded` 非空时返回 503 且 `status=degraded`，但**不表示进程该被重启**，编排系统可用它控制流量接入。不做「每次 /ready 都实时 LLM 探活」，只在降级标签 TTL 到期时重探一次，避免把就绪探针变成上游压测。
 
 `/ask` 的对外字段为 `userId`（`Field(alias="userId")`），内部字段为 `user_id`；
 `QuestionRequest.model_config` 启用 `populate_by_name=True`。
@@ -297,7 +299,7 @@ Redis、GBase、MinIO、RAG 与各 `*_URL` 上游由部署方在容器外提供�
 | 键组 | 键名（默认值） | 缺失行为 |
 | --- | --- | --- |
 | 服务运行 | `API_HOST`(0.0.0.0)、`API_PORT`(23333)、`WARMUP_ON_STARTUP`(true) | 使用代码内默认值，不阻断启动 |
-| 运行模式 | `RUN_MODE`(TEST；取值 DEV / TEST / PROD) | 使用代码内默认值，不阻断启动；`Settings.validate()` 在非 PROD 时发 `RuntimeWarning` |
+| 运行模式 | `RUN_MODE`(PROD；取值 DEV / TEST / PROD) | 默认 PROD，避免漏配时把调试语句带进生产；`Settings.validate()` 在非 PROD 时发 `RuntimeWarning` |
 | 意图 / 答案 / Executor LLM | `INT_LLM_TEMPERATURE`(0.1)、`ANS_LLM_TEMPERATURE`(0.1)、`EXEC_LLM_TEMPERATURE`(0.1)；三组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 默认空串 | 三组 `BASE_URL` / `API_KEY` / `MODEL_NAME` 由 `validate()` 检查，缺一即阻断启动；温度项使用默认值 |
 | 大模型调用策略（传输层） | `LLM_TIMEOUT`(60)、`LLM_STREAM_READ_TIMEOUT`(60)、`LLM_MAX_RETRIES`(2)、`LLM_RETRY_BACKOFF_BASE`(0.5)、`LLM_RETRY_BACKOFF_MAX`(8)、`LLM_RETRY_JITTER`(0.25)、`LLM_MAX_TOKENS`(0 = 不下发) | 使用代码内默认值，不阻断启动；INT / ANS / EXEC 三类模型共用一份 `LLM_CALL` 策略 |
 | 全局配额 | `LLM_RPM`(0 = 不限)、`LLM_TPM`(0 = 不限)、`LLM_RATE_LIMIT_MAX_WAIT`(60 秒) | 进程级共享令牌桶；主 / 备用端点共用，按真实 usage 结算；排队超过最大等待时间即抛错走兜底 |
@@ -518,22 +520,23 @@ GBase 池的 `connect()` 幂等且并发安全，`probe()` 必要时先惰性建
 - **常量与缓存口径**：固定知识 ID 集中在 `app/resources/spec_ids.py`（不新增环境变量键）；`api_code_extend` 与 `keywords_client` 一致，只缓存成功且非空的返回值。`.idea/` 随 tarball 存在，由 `.gitignore` 排除版本控制。
 
 
-以下项会踩到契约线，需单独评审后再动，当前保持原状：索引口径统一（涉及 `candidate_qa` 字段与 `/getSimilarQA` 结果）、SSE `logs` 三套形状统一、`multi_api` 双编排合并、`/ask` 端到端超时与背压、`/ready` 降级语义改为实时探测、治理状态外部化支持多副本、时间口径去 `datetime.now()`、拆镜像构建目标与 `.env` 键集合变更。`node_durations` 无上限与 `GovernanceCallbackHandler.prune()` 被现有测试断言为既有约定，均保留；两个「包级循环依赖」经复核是 `__init__` 重导出造成的分析口径伪环，非运行时循环依赖。
+以下项会踩到契约线，需单独评审后再动，当前保持原状：索引口径统一（涉及 `candidate_qa` 字段与 `/getSimilarQA` 结果）、`multi_api` 双编排合并、治理状态外部化支持多副本、拆镜像构建目标与 `.env` 键集合。
+
+已收口并回归验证的项（详见 `REFACTOR.md`）：SSE 事件构造统一到 `app/core/stream_events.py` + `EventAdapter`、`/ask` 端到端超时与并发上限、`/ready` 启动期降级快照 TTL 自愈、时间口径统一到 `app/core/clock.py`、进程内 TTL 缓存统一到 `app/infrastructure/ttl_cache.py`、静态检查规则集与 CI 对齐。集合变更。`node_durations` 无上限与 `GovernanceCallbackHandler.prune()` 被现有测试断言为既有约定，均保留；两个「包级循环依赖」经复核是 `__init__` 重导出造成的分析口径伪环，非运行时循环依赖。
 
 ## 验证
 
 ```bash
 python -m compileall -q app tests scripts          # 全量语法检查
 python scripts/check_lock.py                      # 依赖声明与锁一致性
-pytest -q                                        # 239 个纯逻辑单元测试
-ruff check . --select F                          # 错误级静态检查
-ruff check app/core app/domain app/workflow app/api app/main.py --select E,F
+pytest -q                                        # 250 个纯逻辑单元测试（含整改回归）
+ruff check .                                     # 与 pyproject.toml 声明的规则集一致
 curl -s http://127.0.0.1:23333/ready                # 就绪探针验收
 ```
 
-判定标准：`pytest -q` 以 `239 passed` / `13 subtests passed` 结束；`ruff check` 以 `All checks passed!` 结束；
-`python scripts/check_lock.py` 输出「锁文件校验通过」；`compileall` 静默且退出码为 0 即通过。唯一的 warning 来自 `tests/test_settings.py` 中 `RUN_MODE=TEST` 触发的既有 `RuntimeWarning`。
-这些检查不依赖外部服务（锁校验纯离线，安装环节按锁中的 sha256 校验）；`tests/test_llm_infrastructure.py` 用假 LLM 覆盖配额、缓存、熔断、备用端点、结构化校验与内容级重试，`tests/test_resilience_refactor.py` 覆盖请求级任务回收、SSE 心跳、就绪探针、超时策略、限流最大等待、日志截断与治理状态清理，`tests/test_internal_refactor.py` 覆盖显式状态写回、策略对象唯一、共享工具与常量、失败值不缓存等内部约定，`tests/manual/` 下的脚本需在上游全部可达后手动执行。
+判定标准：`pytest -q` 以 `250 passed` / `13 subtests passed` 结束；`ruff check .` 以 `All checks passed!` 结束；
+`python scripts/check_lock.py` 输出「锁文件校验通过」；`compileall` 静默且退出码为 0 即通过。`RUN_MODE` 默认改为 PROD 后，测试套不再产生 `RuntimeWarning`。CI 以 `.github/workflows/ci.yml` 执行同一组命令。
+这些检查不依赖外部服务（锁校验纯离线，安装环节按锁中的 sha256 校验）；`tests/test_llm_infrastructure.py` 用假 LLM 覆盖配额、缓存、熔断、备用端点、结构化校验与内容级重试，`tests/test_resilience_refactor.py` 覆盖请求级任务回收、SSE 心跳、就绪探针、超时策略、限流最大等待、日志截断与治理状态清理，`tests/test_internal_refactor.py` 覆盖显式状态写回、策略对象唯一、共享工具与常量、失败值不缓存等内部约定，`tests/test_refactor_p0.py` / `tests/test_refactor_p2.py` 覆盖本次整改的冲突纠错与长跑约束，`tests/manual/` 下的脚本需在上游全部可达后手动执行。
 
 `tests/manual/` 脚本的执行命令与可判定成功信号（成功信号取自脚本 stdout 打印）：
 

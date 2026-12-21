@@ -1,6 +1,7 @@
 import asyncio
-import httpx
 import json
+
+import httpx
 
 BASE_URL = "http://localhost:23333"
 ASK_ENDPOINT = f"{BASE_URL}/ask"

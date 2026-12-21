@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.agents._json import maybe_json as _maybe_json
+from app.core.stream_events import tool_monitor_event
 
 ToolHandler = Callable[[dict[str, Any], dict[str, Any]], Awaitable[str]]
 Monitor = Callable[[dict[str, Any]], None]
@@ -75,13 +76,9 @@ async def run_actions(
                     ensure_ascii=False,
                 )
         duration_ms = round((time.perf_counter() - started) * 1000, 2)
-        emit_monitor({
-            "type": "tool_monitor",
-            "tool_name": tool_name,
-            "input_args": params,
-            "duration_ms": duration_ms,
-            "response_data": _maybe_json(content),
-        })
+        emit_monitor(tool_monitor_event(
+            tool_name, params, duration_ms, _maybe_json(content)
+        ))
         results.append(_maybe_json(content))
 
     return results[0] if len(results) == 1 else results

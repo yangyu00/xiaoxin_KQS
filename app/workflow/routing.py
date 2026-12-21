@@ -4,20 +4,20 @@
 由 ``graph.py`` 装配；``stuff_matched_qa`` 与 ``qa_match`` 共用 ``after_matched``。"""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 from langgraph.graph import END
 
 from app.domain.names import NodeName as N
-from app.domain.state import GraphState
+from app.domain.state import GraphState, has_final_answer
 
 Route = Callable[[GraphState], str]
 ENTRY_NODE = N.SKIP_CONNECTION
 
 
 def after_skip_connection(state: GraphState) -> str:
-    if state.get("final_answer"):
+    if has_final_answer(state):
         return N.ANSWER_GENERATION
     if state.get("history_id"):
         return N.STUFF_MATCHED_QA
@@ -26,7 +26,7 @@ def after_skip_connection(state: GraphState) -> str:
 
 def after_matched(state: GraphState) -> str:
     """匹配完成后的公共分支（历史快捷路径与普通匹配路径共用）。"""
-    if state.get("final_answer") is not None:
+    if has_final_answer(state):
         return N.ANSWER_GENERATION
     if state.get("needs_redirection") is True:
         return N.REDIRECTION
@@ -41,21 +41,21 @@ def after_matched(state: GraphState) -> str:
 
 
 def after_is_spec_answer(state: GraphState) -> str:
-    return N.ANSWER_GENERATION if state.get("final_answer") else N.ATTACHMENT_DATA_EXTRACT
+    return N.ANSWER_GENERATION if has_final_answer(state) else N.ATTACHMENT_DATA_EXTRACT
 
 
 def after_attachment_data_extract(state: GraphState) -> str:
-    return N.ANSWER_GENERATION if state.get("final_answer") else N.PREPROCESS_QUERY
+    return N.ANSWER_GENERATION if has_final_answer(state) else N.PREPROCESS_QUERY
 
 
 def after_rag_query(state: GraphState) -> str:
-    return N.ANSWER_GENERATION if state.get("final_answer") is not None else N.CANDIDATE_SELECT
+    return N.ANSWER_GENERATION if has_final_answer(state) else N.CANDIDATE_SELECT
 
 
 def after_candidate_select(state: GraphState) -> str:
     if state.get("just_get_similar_qa"):
         return N.GET_SIMILAR_QA
-    if state.get("final_answer") is not None:
+    if has_final_answer(state):
         return N.ANSWER_GENERATION
     if state.get("candidate_qa"):
         return N.QA_MATCH
