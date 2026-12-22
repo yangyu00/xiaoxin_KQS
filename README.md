@@ -8,6 +8,8 @@
 
 一次请求：`app/api/routes.py` 把请求体转成 `initial_state()` 的 `GraphState`（33 键，`total=False`）；`app/workflow/graph.py` 在 lifespan 中把 14 个 `NodeSpec`、9 条条件边与 5 条静态边编译成 `CompiledStateGraph`，入口为 `skip_connection`；`handlers.py` 描述「算什么」，`tracking.make_node` 统一计时、`logs`/`messages` 事件与异常兜底；业务算法在 `app/services/`，两类取数按来源落在 `app/data_acquisition/`，外部连接在 `app/infrastructure/`。
 
+GraphState 的 33 键按 `app/domain/state.py` 分组（`initial_state()` 覆盖全部键）：请求上下文 `history_id` / `file_id_list` / `user_id` / `create_time` / `session_id` / `cached_phone` / `region_num` / `include_999` / `just_get_similar_qa` / `access_key`；问题与抽取结果 `current_node` / `original_question` / `additional_info` / `cleaned_question` / `minimal_question` / `extracted_info`；检索与匹配 `retrieved_qa` / `candidate_qa` / `matched_qa` / `last_matched_qa`；分支控制 `needs_redirection` / `redirection_uri` / `needs_info_query` / `zc_query_parameter` / `nk_query_parameter` / `after_info_query` / `is_multi_api`；输出与观测 `final_answer` / `attachment_exists` / `show_attachment` / `error` / `node_durations` / `total_duration`。
+
 核心能力：历史会话状态恢复、附件内容抽取、问题清洗与要素抽取、RAG 检索与规则过滤、LLM 候选筛选与 QA 匹配、按 metadata 触发用户信息查询或多接口、跳转、LLM 流式答案生成与附件展示判断。
 
 ## 目录结构
@@ -157,7 +159,7 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 | 结构化输出 | `LLM_STRUCTURED_PROMPT_HINT`(true)；关闭后本地校验仍生效 |
 | Agent 对齐开关 | `AGENT_LLM_MAX_RETRIES`(0)、`AGENT_FALLBACK_ON_FIRST_ERROR`(false)；列入 `.env` / `.env.example`，默认全关。前者由 `GovernanceMiddleware` 内的 `CallPolicy.run` 执行，后者由中间件在首事件前判定补切，均不经过节点层 |
 | Redis | `REDIS_HOST`(localhost)、`REDIS_PORT`(6379)、`REDIS_DB`(0)、`REDIS_PASSWORD`(空转 None)、`REDIS_MAX_CONNECTIONS`(10)、`REDIS_DEFAULT_EXPIRE`(1800) |
-| MinIO | `MINIO_HOST`(localhost；部署态写死 IP)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false) |
+| MinIO | `MINIO_HOST`(localhost；部署态写死 IP)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false)；默认桶名 `MINIO_BUCKET`(`xagent`) 是 `app/core/defaults.py` 的代码内常量，无对应环境变量、不占 72 键集合 |
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera) |
 | 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`、`DOC2MD_URL`、`INFO_QUERY_TIMEOUT`(300)、`DOC2MD_TIMEOUT`(360) |
 
@@ -209,7 +211,7 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 
 ```bash
 python scripts/check_lock.py   # 锁文件一致性
-python -m pytest -q            # 29 个纯逻辑单测文件 / 267 个用例，不连外部服务
+python -m pytest -q            # 30 个纯逻辑单测文件，不连外部服务
 ```
 
 `./run.sh build` 的构建前置跑第一步。

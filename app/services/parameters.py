@@ -258,9 +258,7 @@ class QueryParameterBuilder:
         """账期：starttime 所在月 1 号（YYYYMM01）；无 starttime 时取当月 1 号。"""
         cycle = ""
         if starttime := time_info.get("starttime", ""):
-            # 1. 按照指定格式解析字符串为 datetime 对象
             dt = datetime.strptime(starttime, "%Y-%m-%d %H:%M:%S")
-            # 2. 提取年份和月份，并拼接固定的 "01"
             cycle = f"{dt.year:04d}{dt.month:02d}01"
 
         if not cycle:
