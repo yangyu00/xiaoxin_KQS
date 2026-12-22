@@ -1,0 +1,34 @@
+# 编排接入示例：与 run.sh 的固定约束一致，且明确单实例 + readinessProbe 指向 /ready。
+# 用法（在 deploy/ 目录下执行，卷路径 ../:/app 指向项目根）：
+#   SELF_HOST=<部署机IP> UID="$(id -u)" GID="$(id -g)" \
+#     docker compose -f deploy/compose.example.yaml up -d
+# 若复制成项目根 compose.yaml，把 ../:/app 改为 .:/app。
+services:
+  xiaoxin_kqs:
+    image: xiaoxin-kqs:v2          # 已导入镜像；或改成 ./run.sh build 生成的 xiaoxin-kqs:src
+    container_name: xiaoxin_kqs
+    # 进程内配额 / 熔断 / 降级快照不允许水平扩展
+    deploy:
+      replicas: 1
+    user: "${UID}:${GID}"
+    security_opt:
+      - seccomp=unconfined
+    ports:
+      - "23333:23333"
+    environment:
+      # 与 .env 内 ${SELF_HOST} 插值一致；容器 bridge 网络的 localhost 指向容器自身
+      - SELF_HOST=${SELF_HOST}
+    volumes:
+      - ../:/app                  # 整个项目目录（app/、.env、logs/ 全由挂载提供）
+    restart: unless-stopped
+    healthcheck:
+      # 存活探针与镜像内置 HEALTHCHECK 同口径：只判进程存活，不探上游，
+      # 避免上游抖动把容器判成该被重启。compose 没有原生 readinessProbe，
+      # 就绪判定请用 deploy/README.md 的 K8s readinessProbe 指向 /ready，
+      # 或由编排系统按 /ready 的 200/503 决定是否接入流量。
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:23333/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3

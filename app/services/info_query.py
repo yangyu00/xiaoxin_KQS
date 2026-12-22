@@ -22,7 +22,7 @@ from app.data_acquisition.party_interfaces.zc import (
     DEFAULT_ZC_URL,
     ZCClient,
 )
-from app.domain.zhice_params import chart_of
+from app.domain.display_policy import chart_for
 from app.infrastructure.redis_client import RedisClient
 from app.services.parameters import QueryParameterBuilder
 
@@ -207,13 +207,12 @@ class InfoQueryService:
     def _reshape_result(api_full_code: str, value: Any) -> Any:
         """把上游结果转成展示层结构（图表）；错误降级文本原样透传。
 
-        图表策略只此一处（domain 的 chart_of 是唯一实现），主链路与 Agent 链路
-        不再各自维护一份重整逻辑；无图表需求的接口原样返回。
+        接口码归一化与图表策略统一由 domain/display_policy.chart_for 决策，
+        主链路与 Agent 链路不再各自维护一份重整逻辑；无图表需求原样返回。
         """
         if not isinstance(value, (dict, list)):
             return value
-        pure_code = api_full_code.removeprefix("接口-")
-        chart = chart_of(pure_code, value)
+        chart = chart_for(api_full_code, value)
         return chart if chart is not None else value
 
     async def close(self):

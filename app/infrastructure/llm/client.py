@@ -26,6 +26,7 @@ from langchain_openai import ChatOpenAI
 from loguru import logger
 from pydantic import BaseModel
 
+from app.core import deadline as request_deadline
 from app.core.llm_call_config import LLMCallConfig
 from app.core.tracing import request_id
 from app.infrastructure.llm.cache import ResponseCache, make_cache_key
@@ -75,6 +76,7 @@ class LLMService:
         limiter: LLMRateLimiter | None = None,
         cache: ResponseCache | None = None,
         breaker: CircuitBreaker | None = None,
+        governor: CallGovernor | None = None,
     ) -> None:
         # 仅保存排障所需的非敏感标识；api_key 不落盘、不写日志。
         self._model = model
@@ -101,9 +103,10 @@ class LLMService:
             recovery_timeout=self._cfg.cb_recovery_timeout,
             half_open_max=self._cfg.cb_half_open_max,
         )
-        # 治理状态机唯一实例：熔断记账、配额结算与日志口径与 Agent 链路同源。
-        # 注入本模块 logger，使日志捕获测试作用于 LLMService 调用方。
-        self._governor = CallGovernor(
+        # 同一端点只持一个治理状态机：AppContext 注入的实例同时给 invoke_* 链路
+        # 与 Agent 中间件的 awrap_model_call 使用，_tickets / 连续脏输出计数 / 日志
+        # 口径因此不再按链路分裂。未注入时（独立调用 / 契约测试）才自建。
+        self._governor = governor or CallGovernor(
             limiter=self._limiter, breaker=self._breaker, cfg=self._cfg,
             label=model, model=model, endpoint=base_url,
             cache=self._cache, logger=lambda: logger,
@@ -485,7 +488,9 @@ class LLMService:
                 aiter_ = stream.__aiter__()
                 while True:
                     try:
-                        async with asyncio.timeout(self._cfg.stream_read_timeout):
+                        async with asyncio.timeout(
+                            request_deadline.capped(self._cfg.stream_read_timeout)
+                        ):
                             chunk = await aiter_.__anext__()
                     except StopAsyncIteration:
                         break

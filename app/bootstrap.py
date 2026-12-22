@@ -53,6 +53,7 @@ def _llm(
     limiter: LLMRateLimiter,
     cache: ResponseCache,
     breaker=None,
+    governor: CallGovernor | None = None,
 ) -> LLMService:
     return LLMService(
         base_url=group.base_url,
@@ -63,6 +64,7 @@ def _llm(
         limiter=limiter,
         cache=cache,
         breaker=breaker,
+        governor=governor,
     )
 
 
@@ -115,59 +117,81 @@ class AppContext:
             ttl=call_cfg.cache_ttl,
             max_entries=call_cfg.cache_max_entries,
         )
-        llm_int = _llm(
-            self.settings.INT_LLM, call_cfg,
-            limiter=self.llm_limiter, cache=self.llm_cache,
-        )
-        # ANS_LLM 同时服务「普通答案生成」与「多接口 Executor Agent」两条链路：
-        # 同一个模型端点 + 同一份 LLM_CALL 策略 + 同一份额度 / 缓存 / 熔断，
-        # 但处理逻辑不合并——前者走 invoke_stream，后者走 create_agent。
-        # 两条链路共用一个显式 breaker 与一个 CallGovernor，避免同一端点出现
-        # 分裂的熔断状态或两套记账口径。
+        int_group = self.settings.INT_LLM
         ans_group = self.settings.ANS_LLM
-        answer_breaker = CircuitBreaker(
-            failure_threshold=call_cfg.cb_failure_threshold,
-            recovery_timeout=call_cfg.cb_recovery_timeout,
-            half_open_max=call_cfg.cb_half_open_max,
-        )
         # Agent 链路的传输层重试次数由 AGENT_LLM_MAX_RETRIES 单独指定；
-        # 开启后由同一份 CallPolicy 执行。
+        # 开启后由同一份 CallPolicy 执行，不并入治理状态机的 cfg。
         agent_cfg = replace(call_cfg, max_retries=call_cfg.agent_max_retries)
+        agent_policy = CallPolicy(agent_cfg)
+
+        def _breaker() -> CircuitBreaker:
+            return CircuitBreaker(
+                failure_threshold=call_cfg.cb_failure_threshold,
+                recovery_timeout=call_cfg.cb_recovery_timeout,
+                half_open_max=call_cfg.cb_half_open_max,
+            )
+
+        # 每个模型端点一个治理状态机，全部由 AppContext 构造并显式注入。
+        # ANS 主端点的 invoke_*（普通生成）、invoke_stream 与 awrap_model_call
+        # （Agent）共用 answer_governor：_tickets、连续脏输出计数与日志口径不再
+        # 按链路分裂，/ready 看到的就是该端点的真实在途状态。
+        # 备用端点各有独立 breaker / governor，但共享 limiter / cache，避免
+        # 切备用等于额度翻倍，也避免备用成功误闭合主端点熔断。
+        int_breaker = _breaker()
+        int_governor = CallGovernor(
+            limiter=self.llm_limiter, breaker=int_breaker, cfg=call_cfg,
+            label="INT_LLM", model=int_group.model_name,
+            endpoint=int_group.base_url, cache=self.llm_cache,
+        )
+        answer_breaker = _breaker()
         answer_governor = CallGovernor(
-            limiter=self.llm_limiter, breaker=answer_breaker, cfg=agent_cfg,
+            limiter=self.llm_limiter, breaker=answer_breaker, cfg=call_cfg,
             label="ANS_LLM", model=ans_group.model_name,
             endpoint=ans_group.base_url, cache=self.llm_cache,
         )
+        ans_fallback_breaker = _breaker()
+        ans_fallback_governor = CallGovernor(
+            limiter=self.llm_limiter, breaker=ans_fallback_breaker, cfg=call_cfg,
+            label="ANS_LLM_FALLBACK", model=ans_group.fallback_model_name,
+            endpoint=ans_group.fallback_base_url, cache=self.llm_cache,
+        )
+        # /ready 的统一观测入口：键为端点标签，值为该端点唯一的状态机。
+        self.governors: dict[str, CallGovernor] = {
+            "INT_LLM": int_governor,
+            "ANS_LLM": answer_governor,
+        }
+
+        llm_int = _llm(
+            int_group, call_cfg,
+            limiter=self.llm_limiter, cache=self.llm_cache,
+            breaker=int_breaker, governor=int_governor,
+        )
+        # ANS_LLM 同时服务「普通答案生成」与「多接口 Executor Agent」两条链路：
+        # 同一个模型端点 + 同一份 LLM_CALL 策略 + 同一份额度 / 缓存 / 熔断 /
+        # 治理状态机，但处理逻辑不合并——前者走 invoke_stream，后者走 create_agent。
         llm_ans = _llm(
             ans_group, call_cfg,
             limiter=self.llm_limiter, cache=self.llm_cache,
-            breaker=answer_breaker,
+            breaker=answer_breaker, governor=answer_governor,
         )
         llm_exec = _llm(
             ans_group, call_cfg,
             limiter=self.llm_limiter, cache=self.llm_cache,
-            breaker=answer_breaker,
+            breaker=answer_breaker, governor=answer_governor,
         )
-        # 备用端点的独立 breaker：它与主端点共享 limiter / cache，但成败只记在
-        # 备用 breaker 上。否则备用端点成功会误闭合主端点熔断，或备用链路
-        # 完全脱离配额、熔断与调用日志。
-        ans_fallback_breaker = CircuitBreaker(
-            failure_threshold=call_cfg.cb_failure_threshold,
-            recovery_timeout=call_cfg.cb_recovery_timeout,
-            half_open_max=call_cfg.cb_half_open_max,
-        )
-        ans_fallback_governor = CallGovernor(
-            limiter=self.llm_limiter, breaker=ans_fallback_breaker, cfg=agent_cfg,
-            label="ANS_LLM_FALLBACK", model=ans_group.fallback_model_name,
-            endpoint=ans_group.fallback_base_url, cache=self.llm_cache,
-        )
-        agent_policy = CallPolicy(agent_cfg)
 
-        int_group = self.settings.INT_LLM
         if int_group.has_fallback:
+            int_fallback_breaker = _breaker()
+            int_fallback_governor = CallGovernor(
+                limiter=self.llm_limiter, breaker=int_fallback_breaker, cfg=call_cfg,
+                label="INT_LLM_FALLBACK", model=int_group.fallback_model_name,
+                endpoint=int_group.fallback_base_url, cache=self.llm_cache,
+            )
+            self.governors["INT_LLM_FALLBACK"] = int_fallback_governor
             llm_int.set_fallback(
                 _llm(int_group.fallback_group(), call_cfg,
-                     limiter=self.llm_limiter, cache=self.llm_cache)
+                     limiter=self.llm_limiter, cache=self.llm_cache,
+                     breaker=int_fallback_breaker, governor=int_fallback_governor)
             )
             logger.info("INT_LLM 已装配备用 LLM 端点：{}", int_group.fallback_model_name)
         elif int_group.fallback_partial:
@@ -176,17 +200,18 @@ class AppContext:
             )
 
         if ans_group.has_fallback:
+            self.governors["ANS_LLM_FALLBACK"] = ans_fallback_governor
             llm_ans.set_fallback(
                 _llm(ans_group.fallback_group(), call_cfg,
                      limiter=self.llm_limiter, cache=self.llm_cache,
-                     breaker=ans_fallback_breaker)
+                     breaker=ans_fallback_breaker, governor=ans_fallback_governor)
             )
             # agent 的备用模型由 GovernanceMiddleware 经 ModelRequest.override
             # 在单次调用内切换。
             llm_exec.set_fallback(
                 _llm(ans_group.fallback_group(), call_cfg,
                      limiter=self.llm_limiter, cache=self.llm_cache,
-                     breaker=ans_fallback_breaker)
+                     breaker=ans_fallback_breaker, governor=ans_fallback_governor)
             )
             logger.info("ANS_LLM 已装配备用 LLM 端点：{}", ans_group.fallback_model_name)
         elif ans_group.fallback_partial:
@@ -272,6 +297,22 @@ class AppContext:
         # /ready 在 TTL 到期后按标签重探一次，恢复即自动清除（见 routes._refresh_startup_degraded）；
         # GBase 不记入此处（有实时 probe + 惰性重连，见 startup()）。
         self.startup_degraded: dict[str, float] = {}
+
+    async def settle_stale_governors(self, *, ttl: float | None = None) -> int:
+        """显式回收所有端点治理状态机里的超期未成对票据，返回回收条数。
+
+        生产链路刻意不做 TTL 自动结算：超过 ENTRY_TTL_SECONDS 的长流式调用仍
+        可能正常收尾，自动按失败结算会误记熔断失败、且真实 usage 无法结算。
+        因此这里只作为运维入口——/ready 暴露各端点的 stale 数，确认异常后
+        再显式调用本方法（或由运维脚本触发），不在每次健康检查里自动执行。
+        """
+        total = 0
+        for governor in getattr(self, "governors", {}).values():
+            for key in governor.stale_keys(ttl=ttl):
+                ticket = governor._tickets.get(key)
+                if ticket is not None and await governor.settle_stale(ticket, key=key):
+                    total += 1
+        return total
 
     async def startup(self) -> None:
         """启动期自检：GBase 建连与 LLM 预热均为**非阻断**。

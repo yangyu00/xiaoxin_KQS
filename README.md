@@ -20,8 +20,8 @@ xiaoxin_KQS/
 │   ├── main.py            # create_app() 工厂：只组装
 │   ├── bootstrap.py       # AppContext：唯一装配点（应用生命周期）
 │   ├── api/               # HTTP 契约：schemas / routes
-│   ├── core/              # settings / llm_call_config / context / logging / tracing / messages
-│   ├── domain/            # GraphState、名称、规则与参数纯函数
+│   ├── core/              # settings / llm_call_config / deadline / context / logging / tracing / messages
+│   ├── domain/            # GraphState、名称、规则与参数纯函数、展示策略
 │   ├── workflow/          # graph / routing / nodes / handlers / tracking
 │   ├── services/          # 业务算法：匹配 / 候选 / 生成 / 流式输出
 │   ├── agents/            # 多接口分支的 Agent 能力域（独立处理链路）
@@ -32,6 +32,7 @@ xiaoxin_KQS/
 ├── tests/                 # 纯逻辑单测（无需外部服务）
 │   └── manual/            # 需外部服务的手动连通性脚本，不进 pytest 收集
 ├── scripts/               # check_lock.py / relock.sh
+├── deploy/                # 编排接入示例（单实例约束 / readinessProbe 指向 /ready）
 ├── pyproject.toml
 ├── requirements.lock.txt / requirements-dev.lock.txt
 ├── Dockerfile             # 运行时 + 依赖载体（源码由 -v 挂载）
@@ -119,7 +120,7 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 
 `get_similar_qa` 事件由 `app/core/stream_events.py` 的 `get_similar_qa_event` 构造，形状为 `type / search_results`；`/getSimilarQA` 从 custom stream 取该事件的 `search_results` 作为 `results`（`app/api/routes.py` 的 `_collect`）。
 
-`/getSimilarQA` 请求体 `SearchRequest`（`query` 必填、`region_num` 可选），响应 `SearchResponseData`：`query / results / total / search_time_ms`。`/ready` 返回 `checks`、`startup.degraded`、`llm_rate_limit`、`agent_governance`、`llm_cache` 三类 stats；编排系统应把它配成 readinessProbe，否则上游不可达的实例仍会接流量。
+`/getSimilarQA` 请求体 `SearchRequest`（`query` 必填、`region_num` 可选），响应 `SearchResponseData`：`query / results / total / search_time_ms`。`/ready` 返回 `checks`、`startup.degraded`、`llm_rate_limit`、`agent_governance`、`llm_governance`、`llm_cache` 几类 stats；`llm_governance` 按端点标签给出各唯一治理状态机的 stats 与 `stale`（超期未成对票据数，只观测不自动结算）。编排系统应把它配成 readinessProbe，否则上游不可达的实例仍会接流量，见 `deploy/README.md` 与 `deploy/compose.example.yaml`。
 
 `/ready` 就绪返回 200 与 `{"status": "ready", ...}`，未就绪返回 503 与 `{"status": "degraded", ...}`；`AppContext` 未初始化时返回 503 与 `{"status": "not_ready", ..., "reason": "AppContext 尚未初始化"}`；`status` 与 `service` 字段同在上述 JSON 中（`app/api/routes.py`）。
 
@@ -194,24 +195,27 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 
 投机预取（如时间范围解析）由 `core/tasks.py` 用 contextvars 可变字典登记后台任务，HTTP 层在 `finally` 统一取消回收；句柄不进 `GraphState`，状态保持可序列化纯数据。
 
+请求级截止时间由 `core/deadline.py` 用 contextvars 绑定（与 `core/tasks.py` 同一套传递策略）：HTTP 层拿到并发槽后一处 `bind_deadline`，LLM / 附件 / Agent 各层用 `capped()` 把自身超时压到剩余预算内，只读不取消；超时收尾仍由 `_event_stream`（发 `data: [DONE]`）与 `cancel_request_tasks()` 统一负责，不引入跨 yield 的取消、不改事件形状。
+
 ### 缓存、子图与治理票据
 
-- 进程内 TTL+LRU 缓存统一由 `app/infrastructure/ttl_cache.py` 提供，`get_or_fetch` 按 key 合并并发取数（与 `llm/cache.py` 口径一致）。**关键词召回链路刻意不启用 singleflight**：失败 / 空结果原因需由每个调用方各自 `_note` 到 `reasons`，合并并发会改变 `candidate_select` 过程日志条数。
+- 进程内 TTL+LRU 缓存与 singleflight 的唯一内核在 `app/infrastructure/ttl_cache.py`（`TTLCache` / `SingleFlight`）；`llm/cache.py` 的 `ResponseCache` 复用同一内核，只保留 `enabled` 开关、命中统计与成功写回。`get_or_fetch` / `get_or_run` 共用 `SingleFlight.run`，不再各写一份 Future 记账。**关键词召回链路刻意不启用 singleflight**：失败 / 空结果原因需由每个调用方各自 `_note` 到 `reasons`，合并并发会改变 `candidate_select` 过程日志条数。
+- 前端 `formTable` 的 `answerType` 判定与接口码归一化集中在 `app/domain/display_policy.py`，图表数据构造仍是 `domain/zhice_params.chart_of` 唯一实现；主生成链路、Agent 工具与 `InfoQueryService._reshape_result` 共用一份策略。
 - `ExecutorAgentRunner` 只编译一张 agent 图（`_agent`），并显式注入 `AGENT_RECURSION_LIMIT`；主备切换经 `ModelRequest.override` 在单次模型调用内完成。ANS 两条链路的备用端点共用独立 `CircuitBreaker`。
-- `CallGovernor.begin` 在生产三条链路都传入 `key`，`/ready` 的 `agent_governance` stats 反映真实在途调用；`_invoke_raw` 把结算放进 try 块，取消 / 异常均成对释放名额与额度。**TTL 自动结算刻意不启用**：超过 `ENTRY_TTL_SECONDS` 的长流式调用仍可能正常收尾，自动按失败结算会误记熔断失败并让真实 usage 无法结算；`stale_keys` / `settle_stale` 保留为显式运维入口。
+- `AppContext` 按端点构造唯一 `CallGovernor` 并注入所有 `LLMService` 与 `GovernanceMiddleware`（`ctx.governors`）：ANS 主端点的普通生成与 Agent 链路共用同一状态机，`_tickets`、连续脏输出计数与日志口径不再按链路分裂；`ctx.governance` 仍是 ANS 主端点那个实例。生产链路的 `begin` 都传 `key`，`/ready` 的 `llm_governance` 反映各端点真实在途调用；`_invoke_raw` 把结算放进 try 块，取消 / 异常均成对释放名额与额度。**TTL 自动结算刻意不启用**：超过 `ENTRY_TTL_SECONDS` 的长流式调用仍可能正常收尾，自动按失败结算会误记熔断失败并让真实 usage 无法结算；`AppContext.settle_stale_governors()` 是显式运维入口，`/ready` 只暴露 `stale` 计数，不在健康检查里做副作用清扫。
 
 ### 已知约束（长期运行需关注）
 
-- 单进程内存态：`_REQUEST_SLOTS`、限流 / 缓存 / 熔断 / 降级快照 / 连接池均为进程内对象，水平扩展需外置或明确单实例约束。
-- 超时没有统一预算：`ASK_TIMEOUT_SECONDS` 到点只发 `[DONE]`，而单层 LLM/RAG/DOC2MD 耗时可叠加；`/getSimilarQA` 由 `GET_SIMILAR_QA_TIMEOUT_SECONDS` 收尾并返回已收集结果（非流式接口无心跳）。
-- 容器 HEALTHCHECK 固定探 `/health`；`/ready` 的治理状态与降级自愈需编排系统显式接入。
+- **单实例硬约束**：`_REQUEST_SLOTS`、限流 / 缓存 / 熔断 / 治理状态机 / 降级快照 / 连接池均为进程内对象。编排副本数固定 1、不加 `--workers`（`deploy/README.md`）；要水平扩展须先把这些状态外置，否则额度按实例数翻倍、熔断状态与 `/ready` 结论分裂。
+- **请求级 deadline 已落地，但尚未全链路覆盖**：`app/core/deadline.py` 由 HTTP 层一处绑定端到端预算，`CallPolicy.run` 的整体超时、`invoke_stream` 的单 chunk 读、附件单文件 / 整批转换与 `/getSimilarQA` 的 `wait_for` 统一用 `capped()` 收敛到剩余预算；未绑定预算（单测 / 独立调用）时各层超时原样生效。RAG / ZC / 能开等取数客户端仍用 `TimeoutPolicies` 固定值，接入预算属后续增量；`/ask` 到点仍只发 `[DONE]`，`/getSimilarQA` 返回已收集结果（非流式接口无心跳）。
+- 容器 HEALTHCHECK 固定探 `/health`；readinessProbe 必须指向 `/ready`，示例与该探针的局限（不探 RAG / MinIO / doc2md）见 `deploy/README.md`。
 - 时间口径是 naive `datetime.now()`，依赖容器本地时区（`Dockerfile` 固定 `TZ=Asia/Shanghai`），与上游 `YYYY-MM-DD HH:mm:ss` 字符串一致。
 
 ## 验证
 
 ```bash
 python scripts/check_lock.py   # 锁文件一致性
-python -m pytest -q            # 30 个纯逻辑单测文件，不连外部服务
+python -m pytest -q            # 31 个纯逻辑单测文件，不连外部服务（需先安装项目依赖）
 ```
 
 `./run.sh build` 的构建前置跑第一步。

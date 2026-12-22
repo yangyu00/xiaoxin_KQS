@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from loguru import logger
 
 from app.api.schemas import QuestionRequest, SearchRequest
+from app.core import deadline as request_deadline
 from app.core import defaults
 from app.core.tasks import bind_request_tasks, cancel_request_tasks
 from app.data_acquisition.vector_retrieval.models import SearchResponseData
@@ -50,7 +51,8 @@ def _workflow(request: Request):
 async def _event_stream(workflow, state: GraphState) -> AsyncIterator[str]:
     slots = _request_slots()
     await slots.acquire()
-    deadline = time.monotonic() + defaults.ASK_TIMEOUT_SECONDS
+    # 一处绑定端到端预算；LLM / 附件 / Agent 各层用 capped() 读到同一份剩余时间。
+    request_deadline.bind_deadline(defaults.ASK_TIMEOUT_SECONDS)
     stream = None
     pending: asyncio.Task | None = None
     try:
@@ -61,7 +63,7 @@ async def _event_stream(workflow, state: GraphState) -> AsyncIterator[str]:
         while True:
             # 端到端上限只在「等待下一个事件」的间隙判定：到点正常发 [DONE]
             # 收尾，不抛异常、不改事件形状、不引入跨 yield 的取消。
-            remaining = deadline - time.monotonic()
+            remaining = request_deadline.remaining() or 0.0
             if remaining <= 0:
                 logger.warning(
                     "/ask 端到端超时（{}s），正常收尾", defaults.ASK_TIMEOUT_SECONDS
@@ -101,6 +103,7 @@ async def _event_stream(workflow, state: GraphState) -> AsyncIterator[str]:
         cancelled = await cancel_request_tasks()
         if cancelled:
             logger.debug("请求结束，回收 {} 个后台任务", cancelled)
+        request_deadline.clear_deadline()
         slots.release()
 
 
@@ -145,6 +148,7 @@ async def get_similar_qa(payload: SearchRequest, request: Request):
     started = time.perf_counter()
     slots = _request_slots()
     await slots.acquire()
+    request_deadline.bind_deadline(defaults.GET_SIMILAR_QA_TIMEOUT_SECONDS)
 
     async def _collect() -> None:
         nonlocal results
@@ -166,7 +170,8 @@ async def get_similar_qa(payload: SearchRequest, request: Request):
     try:
         # 非流式接口无 SSE 心跳，改由端到端上限收尾，避免慢上游把请求永久挂住。
         await asyncio.wait_for(
-            _collect(), timeout=defaults.GET_SIMILAR_QA_TIMEOUT_SECONDS
+            _collect(),
+            timeout=request_deadline.capped(defaults.GET_SIMILAR_QA_TIMEOUT_SECONDS),
         )
     except TimeoutError:
         # 保留已收集到的结果，响应模型与字段形状不变。
@@ -178,6 +183,7 @@ async def get_similar_qa(payload: SearchRequest, request: Request):
         cancelled = await cancel_request_tasks()
         if cancelled:
             logger.debug("相似QA 请求结束，回收 {} 个后台任务", cancelled)
+        request_deadline.clear_deadline()
         slots.release()
 
     elapsed_ms = (time.perf_counter() - started) * 1000
@@ -262,6 +268,14 @@ async def readiness_check(request: Request):
     # 成功自动清除、失败刷新时间戳（见 _refresh_startup_degraded）。
     # GBase 则走 checks.gbase 的实时 probe（含惰性重连），可自动恢复。
     startup_degraded = await _refresh_startup_degraded(ctx)
+    # 各端点唯一治理状态机的统一观测：普通生成链路与 Agent 链路共用 ANS 主端点
+    # 的实例，stale 为超期未成对票据数（只观测、不自动结算，见 AppContext）。
+    governors = getattr(ctx, "governors", None)
+    llm_governance: dict[str, dict] = {}
+    if isinstance(governors, dict):
+        for label, governor in governors.items():
+            stats = governor.stats()
+            llm_governance[label] = {**stats, "stale": len(governor.stale_keys())}
     ready = all(checks.values()) and not startup_degraded
     return JSONResponse(
         status_code=200 if ready else 503,
@@ -272,6 +286,7 @@ async def readiness_check(request: Request):
             "startup": {"degraded": startup_degraded},
             "llm_rate_limit": ctx.llm_limiter.stats(),
             "agent_governance": ctx.governance.stats(),
+            "llm_governance": llm_governance,
             "llm_cache": ctx.llm_cache.stats(),
         },
     )

@@ -15,14 +15,19 @@ from loguru import logger
 from app.core.defaults import KEYWORDS_URL as DEFAULT_KEYWORDS_URL
 from app.core.defaults import KNOWLEDGE_IDS_BY_KEYWORD_URL as DEFAULT_KNOWLEDGE_IDS_URL
 from app.infrastructure.http import TimeoutPolicies, get_shared_client
-from app.infrastructure.ttl_cache import MISSING, TTLCache
+from app.infrastructure.ttl_cache import (
+    DEFAULT_MAX_ENTRIES,
+    DEFAULT_TTL_SECONDS,
+    MISSING,
+    TTLCache,
+)
 
 # 独立调用 / 契约测试的占位值来自 app/core/defaults.py；生产地址由 AppContext 注入。
 
 # 关键词表 / 知识ID映射是低频变动数据；只缓存「成功且非空」的结果，
 # 避免把上游一次故障缓存成一整个 TTL 的空表。
-CACHE_TTL_SECONDS = 300.0
-CACHE_MAX_ENTRIES = 256
+CACHE_TTL_SECONDS = DEFAULT_TTL_SECONDS
+CACHE_MAX_ENTRIES = DEFAULT_MAX_ENTRIES
 # 与 api_code_extend / rule_match 共用同一份 TTL+LRU 口径；缓存键都带 url，
 # 换环境后不会沿用旧地址的结果。
 _keywords_cache = TTLCache(ttl=CACHE_TTL_SECONDS, max_entries=1)

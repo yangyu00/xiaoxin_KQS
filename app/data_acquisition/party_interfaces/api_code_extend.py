@@ -12,11 +12,16 @@ from loguru import logger
 
 from app.core.defaults import API_CODE_EXTEND_URL as DEFAULT_API_CODE_EXTEND_URL
 from app.infrastructure.http import TimeoutPolicies, get_shared_client
-from app.infrastructure.ttl_cache import TTLCache
+from app.infrastructure.ttl_cache import (
+    DEFAULT_MAX_ENTRIES,
+    DEFAULT_TTL_SECONDS,
+    TTLCache,
+)
 
 # 独立调用 / 测试的占位值来自 app/core/defaults.py；生产地址由 AppContext 注入。
-CACHE_TTL_SECONDS = 300.0
-CACHE_MAX_ENTRIES = 256
+# 缓存默认值统一取自 ttl_cache；保留别名便于契约测试 / 运维按模块 patch。
+CACHE_TTL_SECONDS = DEFAULT_TTL_SECONDS
+CACHE_MAX_ENTRIES = DEFAULT_MAX_ENTRIES
 
 # 与 keywords_client / rule_match 共用同一份 TTL+LRU 口径；同 key 的并发取数由
 # TTLCache.get_or_fetch 合并。

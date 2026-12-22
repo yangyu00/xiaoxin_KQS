@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.agents.tools._json import dumps
 from app.core.stream_events import form_table_event
-from app.domain.zhice_params import chart_of
+from app.domain.display_policy import chart_for, form_table_type
 
 
 class ZhiceQueryArgs(BaseModel):
@@ -60,9 +60,10 @@ async def get_zhice_info_impl(params: dict[str, Any], state: dict[str, Any]) -> 
                 "msg": f"调用 get_zhice_info 工具获取数据失败：{result.get('error')}",
             })
         data = result.get("data")
-        chart = chart_of(api_code, data)
-        if chart is not None:
-            get_stream_writer()(form_table_event(2, chart))
+        chart = chart_for(api_code, data)
+        answer_type = form_table_type(api_code)
+        if chart is not None and answer_type is not None:
+            get_stream_writer()(form_table_event(answer_type, chart))
         return dumps(data)
     except Exception as exc:  # noqa: BLE001
         logger.exception("调用 get_zhice_info 工具失败 api_code={}", api_code)

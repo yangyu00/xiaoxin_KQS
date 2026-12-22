@@ -18,6 +18,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
+from app.core import deadline as request_deadline
 from app.core.llm_call_config import LLMCallConfig
 from app.infrastructure.llm.errors import is_retryable
 
@@ -98,7 +99,8 @@ class CallPolicy:
             try:
                 # 双保险：ChatOpenAI 的 timeout 下发到 httpx，这里再用
                 # asyncio.timeout 兜住整体耗时，避免 SDK 版本差异导致超时失效。
-                async with asyncio.timeout(self.cfg.timeout):
+                # 单次调用不超过请求剩余预算，避免重试 × 多节点把总耗时叠穿 /ask 上限。
+                async with asyncio.timeout(request_deadline.capped(self.cfg.timeout)):
                     result = await make_coro()
                 return result, attempt
             except Exception as exc:  # noqa: BLE001 - 统一做异常分类

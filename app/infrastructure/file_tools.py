@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 from loguru import logger
 
+from app.core import deadline as request_deadline
 from app.core.defaults import DOC2MD_TIMEOUT as DEFAULT_DOC2MD_TIMEOUT
 from app.core.defaults import DOC2MD_URL as DEFAULT_DOC2MD_URL
 from app.core.tracing import request_id
@@ -57,7 +58,9 @@ class FileTools:
             doc2md_url,
             files={"file": (filename, file_content)},
             params={"format": "json"},
-            timeout=TimeoutPolicies.DOC2MD.timeout(total=doc2md_timeout),
+            timeout=TimeoutPolicies.DOC2MD.timeout(
+                total=request_deadline.capped(doc2md_timeout)
+            ),
         )
         if response.status_code == 415:
             logger.warning("doc2md-api 不支持该文件类型，已跳过: {}", filename)
@@ -130,7 +133,9 @@ class FileTools:
                     *(_one(i, name) for i, name in enumerate(file_id_list)),
                     return_exceptions=True,
                 )
-                results = await asyncio.wait_for(gathered, timeout=BATCH_TIMEOUT_SECONDS)
+                results = await asyncio.wait_for(
+                    gathered, timeout=request_deadline.capped(BATCH_TIMEOUT_SECONDS)
+                )
         except TimeoutError:
             logger.error("附件批量处理超过 {}s，已取消本批任务", BATCH_TIMEOUT_SECONDS)
             return {"status": False, "msg": "附件处理超时"}

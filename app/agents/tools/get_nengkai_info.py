@@ -16,6 +16,7 @@ from app.agents.tools._json import dumps
 from app.core import clock
 from app.core.stream_events import form_table_event
 from app.data_acquisition.party_interfaces.nengkai.display import extract_busiinfos, to_display
+from app.domain.display_policy import form_table_type
 
 
 class NengkaiQueryArgs(BaseModel):
@@ -52,7 +53,9 @@ async def get_nengkai_info_impl(params: dict[str, Any], state: dict[str, Any]) -
         if api_name == "baoyuefei":
             # NKClient 返回的是 BUSIINFOS 列表
             items = extract_busiinfos({"result": {"BUSIINFOS": data}})
-            get_stream_writer()(form_table_event(3, items))
+            answer_type = form_table_type(f"能开-{api_name}")
+            if answer_type is not None:
+                get_stream_writer()(form_table_event(answer_type, items))
             return dumps({"code": 0, "msg": "success", "data": to_display(items)})
         return dumps({"code": 0, "msg": "success", "data": data})
     except Exception as exc:  # noqa: BLE001

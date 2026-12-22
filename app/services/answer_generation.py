@@ -14,6 +14,7 @@ from app.data_acquisition.party_interfaces.api_code_extend import (
     get_api_code_extend,
 )
 from app.data_acquisition.party_interfaces.nengkai.display import convert_units, rename_keys
+from app.domain.display_policy import display_content, form_table_type
 from app.domain.names import NodeName
 
 
@@ -151,12 +152,11 @@ class AnswerGenerationService:
             attachment_exists=attachment_exists
         )
 
-        # 需要在流式回答之后，传递进行前端绘制图标的数据
-        if "YESY_ZJYEBD" in api_code:
-            writer(form_table_event(2, ref_info))
-
-        if "baoyuefei" in api_code:
-            writer(form_table_event(3, ref_info))
+        # 需要在流式回答之后，传递进行前端绘制图标的数据；
+        # answerType 与接口码归一化统一由 domain/display_policy.py 决策。
+        answer_type = form_table_type(api_code)
+        if answer_type is not None:
+            writer(form_table_event(answer_type, display_content(api_code, ref_info)))
 
         return final_answer, access_key, attachment_exists
 
