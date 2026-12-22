@@ -1,7 +1,7 @@
 """ANS_LLM 共享治理：配额预扣/结算/退还、熔断、日志口径。
 
 回归对象是**生产装配路径**：``GovernanceMiddleware.awrap_model_call`` →
-``CallGovernor.begin/succeed/fail``，而非曾经的 callback 影子适配器。
+``CallGovernor.begin/succeed/fail``。
 """
 from __future__ import annotations
 

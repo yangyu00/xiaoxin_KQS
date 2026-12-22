@@ -384,7 +384,7 @@ def test_middleware_switches_on_open_circuit_without_consuming_slot():
 
     asyncio.run(middleware.awrap_model_call(_Request(), handler))
     assert seen == [middleware.fallback_model]  # 主端点未被调用
-    assert breaker._half_open_inflight == 0  # 不再自锁
+    assert breaker._half_open_inflight == 0
     assert breaker.state is CircuitState.OPEN
     assert fb.breaker.state is CircuitState.CLOSED  # 备用成败只记在独立 breaker
 

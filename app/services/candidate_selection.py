@@ -122,7 +122,7 @@ class CandidateSelectionService:
         LLM 择优，并返回候选被丢弃 / 被截断的原因与选中理由汇总。
 
         选中条目里的 reason 已随节点 logs 事件的 candidate_qa 字段结构化输出，
-        这里再补一条可读汇总，并补齐此前完全静默的丢弃与截断分支。
+        这里再补一条可读汇总。
         """
         reasons: list[str] = []
         # 构造上下文

@@ -148,7 +148,7 @@ def test_exec_fallback_agent_has_independent_breaker():
     assert ctx.exec_llm._cfg is ctx.answer_llm._cfg
     assert ctx.exec_llm.breaker is ctx.answer_llm.breaker
     assert ctx.answer_llm.fallback is not None
-    # 备用端点由治理中间件的独立 governor 记账，不再靠挂在 ChatOpenAI 上的回调
+    # 备用端点由治理中间件的独立 governor 记账
     middleware = ctx.exec_agent.governance_middleware
     assert middleware.governor is ctx.governance
     assert middleware.has_fallback

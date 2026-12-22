@@ -51,7 +51,7 @@ Python >= 3.11（镜像用 3.12-slim），本地开发可用 `pip install -e ".[
 
 ```bash
 pip install -e ".[dev]"                  # 按 pyproject 声明范围解析
-# 或：uv pip sync requirements-dev.lock.txt   # 与镜像按 hash 安装的组合一致
+# 或：uv pip sync requirements-dev.lock.txt   # 公共包版本与镜像锁一致，另含 dev 依赖
 uvicorn app.main:app --host 0.0.0.0 --port 23333
 ```
 
@@ -173,7 +173,7 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 
 上述上游地址与凭据属外部依赖，由部署环境提供，本文档不列取值（属外部依赖：获取渠道 / 责任人：待部署方填写；缺失行为：上表三组必填项由 `Settings.validate()` 检查、缺一即在启动阶段抛 `RuntimeError`，其余键使用 `app/core/settings.py` 内声明的代码默认值，不阻断启动）。外部端点默认值集中在 `app/core/defaults.py`；请求级运行约束（`ASK_TIMEOUT_SECONDS`=600、`MAX_CONCURRENT_REQUESTS`=32、`WORKFLOW_RECURSION_LIMIT`=40 等）为代码内固定值，不占 71 键集合。其余同组固定值（`app/core/defaults.py`）：`AGENT_RECURSION_LIMIT`=40、`GET_SIMILAR_QA_TIMEOUT_SECONDS`=120、`STARTUP_DEGRADED_TTL_SECONDS`=300、`STARTUP_REPROBE_TIMEOUT_SECONDS`=5。
 
-能开 OpenAPI 与智策工号的键名：`ZHICE_STAFF_NO`、`NK_BALANCE_BASE_URL` / `NK_BALANCE_CLIENT_ID` / `NK_BALANCE_CLIENT_SECRET` / `NK_BAOYUEFEI_BASE_URL` / `NK_BAOYUEFEI_CLIENT_ID` / `NK_BAOYUEFEI_CLIENT_SECRET`（`app/core/settings.py` 的「外部固定上游」组，`.env.example` 第 74–79 行与第 63 行）。属外部依赖：获取渠道 / 责任人：待部署方填写，仓库不提供取值；缺失行为：除 `ZHICE_STAFF_NO` 默认 `00000000`（`app/core/defaults.py`）外均为空串默认值，不阻断启动，请求期该业务无法到达上游（推断：`InfoQueryService._safe_query` 把异常转成「查询失败: ...」/「执行异常: ...」文本回填 `ref_info`，见 `app/data_acquisition/party_interfaces/README.md`）。
+能开 OpenAPI 与智策工号的键名：`ZHICE_STAFF_NO`、`NK_BALANCE_BASE_URL` / `NK_BALANCE_CLIENT_ID` / `NK_BALANCE_CLIENT_SECRET` / `NK_BAOYUEFEI_BASE_URL` / `NK_BAOYUEFEI_CLIENT_ID` / `NK_BAOYUEFEI_CLIENT_SECRET`（`app/core/settings.py` 的「外部固定上游」组，`.env.example` 第 72–77 行与第 61 行）。属外部依赖：获取渠道 / 责任人：待部署方填写，仓库不提供取值；缺失行为：除 `ZHICE_STAFF_NO` 默认 `00000000`（`app/core/defaults.py`）外均为空串默认值，不阻断启动，请求期该业务无法到达上游（推断：`InfoQueryService._safe_query` 把异常转成「查询失败: ...」/「执行异常: ...」文本回填 `ref_info`，见 `app/data_acquisition/party_interfaces/README.md`）。
 
 ## 架构与工作流
 
@@ -214,15 +214,17 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 - **单实例硬约束**：`_REQUEST_SLOTS`、限流 / 缓存 / 熔断 / 治理状态机 / 降级快照 / 连接池均为进程内对象。编排副本数固定 1、不加 `--workers`（`deploy/README.md`）；要水平扩展须先把这些状态外置，否则额度按实例数翻倍、熔断状态与 `/ready` 结论分裂。
 - **请求级 deadline 全链路覆盖**：`app/core/deadline.py` 由 HTTP 层一处绑定端到端预算，`CallPolicy.run` 的整体超时、`invoke_stream` 的单 chunk 读、附件单文件 / 整批转换与 `/getSimilarQA` 的 `wait_for` 用 `capped()` 收敛；RAG / ZC / 能开 / 关键词 / 文档转换等取数客户端统一由 `app/infrastructure/http.py` 的 `TimeoutPolicy.timeout()` 在构造 httpx 超时时对 read/write 做同一份 `capped()`，不再各写一套预算。未绑定预算（单测 / 独立调用）时各层超时数值原样生效；`/ask` 到点仍只发 `[DONE]`，`/getSimilarQA` 返回已收集结果（非流式接口无心跳）。
 - 容器 HEALTHCHECK 固定探 `/health`；readinessProbe 必须指向 `/ready`，示例与该探针的局限（不探 RAG / MinIO / doc2md）见 `deploy/README.md`。
-- 时间口径是 naive `datetime.now()`，依赖容器本地时区（`Dockerfile` 固定 `TZ=Asia/Shanghai`），与上游 `YYYY-MM-DD HH:mm:ss` 字符串一致。
+- 时间口径是 naive `datetime.now()`，全应用唯一的当前时间入口在 `app/core/clock.py`，依赖容器本地时区（`Dockerfile` 固定 `TZ=Asia/Shanghai`），与上游 `YYYY-MM-DD HH:mm:ss` 字符串一致。
 
 ## 验证
 
 ```bash
 python scripts/check_lock.py   # 锁文件一致性
-python -m pytest -q            # 32 个纯逻辑单测文件，不连外部服务（需先安装项目依赖）
+python -m pytest -q            # 33 个纯逻辑单测文件，不连外部服务（需先安装项目依赖）
 ```
 
 `./run.sh build` 的构建前置跑第一步。
 
-`tests/manual/` 由 `pyproject.toml` 的 `norecursedirs` 排除，不会被误收集去连真实服务；其中 `llm_connectivity.py` 与 `sql_api_connectivity.py` 直接调用 `os.getenv`，按 `tests/.env` 而非仓库根 `.env` 读取。
+两条命令均以退出码 0 为通过：`python scripts/check_lock.py` 通过时打印「锁文件校验通过：…」，不一致时打印「锁文件校验失败：」并返回 1；`python -m pytest -q` 需无 failed / error。
+
+`tests/manual/` 由 `pyproject.toml` 的 `norecursedirs` 排除，不会被误收集去连真实服务；其中 `llm_connectivity.py` 与 `sql_api_connectivity.py` 直接调用 `os.getenv`，按 `tests/.env` 而非仓库根 `.env` 读取。`tests/.env` 属外部依赖：获取渠道 / 责任人：待部署方填写；缺失行为：`load_dotenv(dotenv_path=env_path)` 不报错，两个脚本的 `os.getenv` 读不到值，`sql_api_connectivity.py` 打印「错误：未在 .env 中找到 ZC_USER_INFO_API_URL」后返回，`llm_connectivity.py` 的 `AsyncOpenAI` 拿到空 `api_key` / `base_url`。
