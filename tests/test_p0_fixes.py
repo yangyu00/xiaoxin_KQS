@@ -9,13 +9,13 @@ from unittest.mock import patch
 import app.services.answer_generation as answer_generation
 import app.services.rule_match as rule_match
 import app.workflow.handlers as handlers
-from app.agents.governance import GovernanceCallbackHandler
 from app.bootstrap import AppContext
 from app.core.settings import Settings
 from app.data_acquisition.party_interfaces.nengkai import display
 from app.domain import rule_conditions
 from app.infrastructure.llm.circuit_breaker import CircuitBreaker, CircuitState
 from app.infrastructure.llm.errors import CircuitOpenError
+from app.infrastructure.llm.governance import CallGovernor, LogContext, estimate_tokens
 from app.infrastructure.llm.ratelimit import LLMRateLimiter
 
 FULL_ENV = {
@@ -60,38 +60,42 @@ def test_breaker_recovers_after_single_probe():
     assert breaker._half_open_inflight == 0
 
 
-def test_governance_start_cleans_up_when_breaker_open():
+def test_governor_begin_cleans_up_when_breaker_open():
+    """熔断打开时 begin 快速失败，不登记票据、不占用名额。"""
     breaker = CircuitBreaker(failure_threshold=1, recovery_timeout=60.0)
     breaker.record_failure()
-    handler = GovernanceCallbackHandler(
-        limiter=LLMRateLimiter(), breaker=breaker, cache=object()
+    governor = CallGovernor(
+        limiter=LLMRateLimiter(), breaker=breaker, cache=object(), label="ANS_LLM"
     )
     try:
-        asyncio.run(handler.on_llm_start({}, ["x"], run_id="00000000-0000-0000-0000-000000000001"))
+        asyncio.run(governor.begin(
+            estimate_tokens(["x"]), LogContext(call_type="ANS_LLM"), key="open"
+        ))
     except CircuitOpenError:
         pass
     else:
-        raise AssertionError("熔断打开时 on_llm_start 应抛 CircuitOpenError")
-    assert handler.stats() == {"precharged": 0, "started": 0, "prompts": 0}
+        raise AssertionError("熔断打开时 begin 应抛 CircuitOpenError")
+    assert governor.stats() == {"precharged": 0, "started": 0, "prompts": 0}
 
 
-def test_governance_start_releases_slot_when_limiter_times_out():
+def test_governor_begin_releases_slot_when_limiter_times_out():
+    """begin 的 try 块成对回收：配额等待超时也要退还已占用的半开名额。"""
     import pytest
 
     breaker = CircuitBreaker(failure_threshold=2, recovery_timeout=0.0, half_open_max=1)
     breaker.record_failure()
     breaker.record_failure()
     assert breaker.state == CircuitState.OPEN
-    handler = GovernanceCallbackHandler(
+    governor = CallGovernor(
         limiter=LLMRateLimiter(rpm=0, tpm=10, max_wait=0.0),
-        breaker=breaker, cache=object(),
+        breaker=breaker, cache=object(), label="ANS_LLM",
     )
     with pytest.raises(TimeoutError):
-        asyncio.run(handler.on_llm_start(
-            {}, ["x" * 400], run_id="00000000-0000-0000-0000-000000000002"
+        asyncio.run(governor.begin(
+            estimate_tokens(["x" * 400]), LogContext(call_type="ANS_LLM"), key="timeout"
         ))
     assert breaker._half_open_inflight == 0
-    assert handler.stats() == {"precharged": 0, "started": 0, "prompts": 0}
+    assert governor.stats() == {"precharged": 0, "started": 0, "prompts": 0}
 
 
 def test_multi_api_no_longer_selects_fallback_graph_or_consumes_slot():

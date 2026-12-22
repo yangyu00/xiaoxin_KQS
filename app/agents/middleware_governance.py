@@ -89,7 +89,8 @@ class GovernanceMiddleware(AgentMiddleware):
         # 登记票据，使 /ready 的 agent_governance.stats() 反映真实在途调用。
         key = object()
         ticket = await governor.begin(
-            estimate_tokens(parts), self._context(governor, parts), key=key
+            estimate_tokens(parts), self._context(governor, parts),
+            key=key, prompts=parts,
         )
         started = time.monotonic()
         try:

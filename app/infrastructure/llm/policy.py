@@ -81,6 +81,18 @@ class CallPolicy:
         )
         return base + random.uniform(0.0, self.cfg.retry_jitter)
 
+    def should_retry(self, attempt: int, exc: BaseException, *, emitted: bool = False) -> bool:
+        """唯一的传输层重试判据；``emitted`` 供流式链路禁止重放已推送内容。
+
+        ``LLMService._stream_chunks`` 与非流式 ``run`` 共用本方法，避免两套
+        attempt 上限 / 异常分类口径各自漂移。
+        """
+        return (
+            not emitted
+            and attempt <= self.cfg.max_retries
+            and is_retryable(exc)
+        )
+
     async def run(
         self,
         make_coro: Callable[[], Awaitable[T]],
@@ -105,7 +117,7 @@ class CallPolicy:
                 return result, attempt
             except Exception as exc:  # noqa: BLE001 - 统一做异常分类
                 duration_ms = (time.perf_counter() - started) * 1000
-                if attempt > self.cfg.max_retries or not is_retryable(exc):
+                if not self.should_retry(attempt, exc):
                     on_failure(
                         call_type=call_type,
                         system_prompt=system_prompt,

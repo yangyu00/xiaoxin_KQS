@@ -227,6 +227,11 @@ class QueryParameterBuilder:
             user_input=user_input,
             fallback=fallback
         )
+        # 该调用点未启用 schema 校验：脏输出可能是列表 / 标量，归一成兜底字典，
+        # 避免后续 result.get / result["starttime"] 把整个 info_query 节点带崩。
+        if not isinstance(result, dict):
+            logger.warning("时间解析返回非对象结构，回退工单时间兜底")
+            result = dict(fallback)
 
         # 如果 fallback 中的 starttime 和 endtime 均不为空(说明存在工单时间)，则与 result 中的时间对比，取最大范围
         if fallback.get("starttime") and fallback.get("endtime"):
@@ -258,8 +263,12 @@ class QueryParameterBuilder:
         """账期：starttime 所在月 1 号（YYYYMM01）；无 starttime 时取当月 1 号。"""
         cycle = ""
         if starttime := time_info.get("starttime", ""):
-            dt = datetime.strptime(starttime, "%Y-%m-%d %H:%M:%S")
-            cycle = f"{dt.year:04d}{dt.month:02d}01"
+            try:
+                dt = datetime.strptime(starttime, "%Y-%m-%d %H:%M:%S")
+                cycle = f"{dt.year:04d}{dt.month:02d}01"
+            except (ValueError, TypeError) as exc:
+                # LLM 时间解析可能给出非法字符串，回退当月 1 号而不是让节点兜底
+                logger.warning("starttime 格式非法，账期回退当月 1 号: {}", exc)
 
         if not cycle:
             now = clock.now()

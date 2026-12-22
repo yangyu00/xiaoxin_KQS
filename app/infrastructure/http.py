@@ -16,6 +16,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from app.core import deadline as request_deadline
+
 
 @dataclass(frozen=True, slots=True)
 class TimeoutPolicy:
@@ -28,11 +30,19 @@ class TimeoutPolicy:
     pool: float = 5.0
 
     def timeout(self, total: float | None = None) -> httpx.Timeout:
-        """生成 httpx 超时；``total`` 覆盖 read/write 作为整体上限。"""
+        """生成 httpx 超时；``total`` 覆盖 read/write 作为整体上限。
+
+        read/write 统一经 ``request_deadline.capped()`` 收敛到当前请求的剩余预算，
+        使 RAG / ZC / 能开 / 关键词 / 文档转换等所有取数客户端都受同一份端到端
+        预算约束；未绑定预算（单测 / 独立调用 / 后台脚本）时数值原样不变。
+        """
         read = total if total is not None else self.read
         write = total if total is not None else self.write
         return httpx.Timeout(
-            connect=self.connect, read=read, write=write, pool=self.pool
+            connect=self.connect,
+            read=request_deadline.capped(read),
+            write=request_deadline.capped(write),
+            pool=self.pool,
         )
 
 
@@ -69,9 +79,11 @@ def get_shared_client() -> httpx.AsyncClient:
     global _shared_client
     # 测试或停机路径可能直接调用 client.aclose()；此时重建，
     # 避免后续请求拿到已关闭的连接池。
-    if _shared_client is None or _shared_client.is_closed:
+    # getattr 兜底：测试 / 停机路径可能把假客户端放进槽位（无 is_closed 属性），
+    # 不能让一次注入把后续 get_shared_client() 全部打崩。
+    if _shared_client is None or getattr(_shared_client, "is_closed", False):
         with _shared_lock:
-            if _shared_client is None or _shared_client.is_closed:
+            if _shared_client is None or getattr(_shared_client, "is_closed", False):
                 _shared_client = create_async_client()
     return _shared_client
 

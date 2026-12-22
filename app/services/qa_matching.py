@@ -4,11 +4,8 @@ from typing import Any
 from pydantic import BaseModel
 
 from app.data_acquisition.vector_retrieval.metadata import (
-    extract_multi_api,
-    extract_redirection,
-)
-from app.data_acquisition.vector_retrieval.metadata import (
-    needs_info_query as metadata_needs_info_query,
+    empty_match_flags,
+    extract_match_flags,
 )
 from app.resources.general_knowledge import GK
 
@@ -191,50 +188,29 @@ $common_knowledge_block
             user_input=context,
             fallback={"decision": "ambiguous"}
         )
+        # 该调用点未启用 schema 校验，脏输出可能是列表 / 标量；归一化避免 .get 崩溃。
+        if not isinstance(llm_result, dict):
+            llm_result = {}
 
-        matched_qa_list = []
-        needs_info_query = False
-        needs_redirection = False
-        redirection_uri = None
-        is_multi_api = False
-
-        def commit(selected: int) -> None:
-            """按选中的 1-based 索引落 matched_qa 与分支标志（索引非法则忽略）。"""
-            nonlocal matched_qa_list, needs_info_query, needs_redirection
-            nonlocal redirection_uri, is_multi_api
-            if not isinstance(selected, int) or not (1 <= selected <= len(retrieved_qa)):
-                return
-            actual_qa = retrieved_qa[selected - 1]
-            matched_qa_list = [{
-                "matched_index": selected,
-                "access_key": actual_qa.get("access_key", "")
-            }]
-            # --- 检查是否需要跳转 ---
-            needs_redirection, redirection_uri = extract_redirection(actual_qa)
-            # --- 检查是否是多接口 ---
-            is_multi_api = extract_multi_api(actual_qa)
-            # 检查是否需要用户信息（看 metadata 是否有 '查询sql/接口'）
-            if metadata_needs_info_query(actual_qa):
-                needs_info_query = True
+        def valid(selected: Any) -> bool:
+            return isinstance(selected, int) and 1 <= selected <= len(retrieved_qa)
 
         # 匹配到唯一一个（索引非法时视为 ambiguous，继续走兜底）
+        selected_idx = None
         if llm_result.get("decision") == "unique":
-            commit(llm_result.get("matched_index"))
+            candidate = llm_result.get("matched_index")
+            if valid(candidate):
+                selected_idx = candidate
 
         # === ambiguous / unique 索引非法时，才发起第二次 LLM 择优 ===
-        if not matched_qa_list and valid_candidates:
+        if selected_idx is None and valid_candidates:
             selected_idx = await self._select_best_match_from_candidates(
                 original_question=original_question,
                 cleaned_question=cleaned_question,
                 minimal_question=minimal_question,
                 valid_candidates=valid_candidates,
             )
-            commit(selected_idx)
 
-        return {
-            "matched_qa": matched_qa_list,
-            "needs_info_query": needs_info_query,
-            "needs_redirection": needs_redirection,
-            "redirection_uri": redirection_uri,
-            "is_multi_api": is_multi_api,
-        }
+        if not valid(selected_idx):
+            return empty_match_flags()
+        return extract_match_flags(retrieved_qa[selected_idx - 1], selected_idx)

@@ -3,18 +3,17 @@ from __future__ import annotations
 
 import asyncio
 from unittest.mock import patch
-from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.agents.governance import GovernanceCallbackHandler
 from app.api import routes
 from app.core.log_context import clip_log_context
 from app.core.tasks import bind_request_tasks, cancel_request_tasks, spawn
 from app.infrastructure.http import TimeoutPolicies
 from app.infrastructure.llm.circuit_breaker import CircuitBreaker
+from app.infrastructure.llm.governance import CallGovernor, LogContext
 from app.infrastructure.llm.ratelimit import LLMRateLimiter
 
 # ---------- 请求级后台任务注册表 ----------
@@ -188,14 +187,21 @@ def test_clip_log_context_keeps_head_tail_and_short_text():
     assert "已截断" in out and out.startswith("A") and out.endswith("A")
 
 
-def test_governance_prune_and_stats():
-    handler = GovernanceCallbackHandler(
-        limiter=LLMRateLimiter(), breaker=CircuitBreaker(), cache=object()
+def test_governor_stale_settlement_and_stats():
+    """内核是唯一的 TTL 口径；显式结算按失败收尾，名额与额度都不泄漏。"""
+    limiter = LLMRateLimiter(rpm=0, tpm=100)
+    breaker = CircuitBreaker()
+    governor = CallGovernor(
+        limiter=limiter, breaker=breaker, cache=object(), label="ANS_LLM"
     )
-    asyncio.run(handler.on_llm_start({}, ["x"], run_id=uuid4()))
-    assert handler.stats()["prompts"] == 1
-    with patch("app.agents.governance.ENTRY_TTL_SECONDS", -1):
-        assert asyncio.run(handler.prune()) == 1
-    assert handler.stats() == {"precharged": 0, "started": 0, "prompts": 0}
-    # TTL 清理按失败结算：半开名额与 token 额度都不泄漏。
-    assert handler.governor.breaker._half_open_inflight == 0
+    ticket = asyncio.run(governor.begin(
+        10, LogContext(call_type="astream"), key="k", prompts=["x"]
+    ))
+    assert governor.stats() == {"precharged": 1, "started": 1, "prompts": 1}
+    assert governor.stale_keys(ttl=-1) == ["k"]
+    assert asyncio.run(governor.settle_stale(ticket, key="k")) is True
+    assert governor.stats() == {"precharged": 0, "started": 0, "prompts": 0}
+    assert breaker._half_open_inflight == 0
+    assert limiter.stats()["tokens_available"] == pytest.approx(100, abs=0.5)
+    # 结算幂等：同一票据不会被重复记账
+    assert asyncio.run(governor.settle_stale(ticket, key="k")) is False

@@ -36,14 +36,17 @@
 
 治理票据**不做 TTL 自动结算**（长流式可能超过 `ENTRY_TTL_SECONDS` 后正常收尾，
 自动按失败结算会误记熔断失败）。`stale` 只作观测；确认异常后由运维显式调用
-`AppContext.settle_stale_governors()` 回收，不会在每次健康检查里产生副作用。
+`GET /ready?settle_stale=1`（内部转 `AppContext.settle_stale_governors()`）回收，
+响应多带一个 `stale_settled` 计数；不带该参数时 `/ready` 无副作用、响应形状不变。
 
 注意 `/ready` 不探 RAG、MinIO、doc2md 等每请求必需的上游，名为 ready 实为**部分
 就绪**：这些上游的可达性仍需靠调用侧超时、熔断与日志告警覆盖。
 
 ## 3. 使用示例
 
-- `compose.example.yaml`：放在 `deploy/` 下直接 `docker compose -f deploy/compose.example.yaml up -d`；
+- `compose.example.yaml`：在**项目根目录**执行
+  `SELF_HOST=<部署机IP> HOST_UID="$(id -u)" HOST_GID="$(id -g)" docker compose -f deploy/compose.example.yaml up -d`
+  （卷路径按 compose 文件所在目录解析，`../:/app` 指向项目根）；
   若复制成项目根的 `compose.yaml`，把卷路径从 `../:/app` 改成 `.:/app`。
 - 固定约束与 `run.sh` 一致：`--user "$(id -u):$(id -g)"`（compose 用 `user`）、
   `seccomp=unconfined`、整个项目目录挂 `/app`、`SELF_HOST` 注入部署机 IP、

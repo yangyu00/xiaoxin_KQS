@@ -85,6 +85,8 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 
 固定约束：`--user "$(id -u):$(id -g)"`、`--security-opt seccomp=unconfined`、整个项目目录挂载到 `/app`。`run.sh` 启动前以运行者身份 `mkdir -p logs`，供 loguru 写 `/app/logs/app.log`；容器暴露 23333，内置 HEALTHCHECK 轮询 `/health`。
 
+镜像构建时把 `requirements.lock.txt` 的 sha256 写进 `/opt/kqs/lock.sha256`；`./run.sh` 启动前比对镜像内摘要与挂载卷的锁文件，不一致会告警（改过依赖请 `./run.sh build`，或导入匹配锁的交付镜像），避免「新源码 + 旧依赖层」的隐性错配；`SKIP_LOCK_CHECK=1` 可跳过该检查。
+
 配置注入：`app/core/settings.py` 以 `load_dotenv(BASE_DIR / ".env", override=False)` 读取 `/app/.env`，已注入的环境变量优先。推荐挂载方式；`docker run --env-file .env` 会把 `${SELF_HOST}` 当字面量且随包 `.env` 有 1 个带引号的值，故不推荐。
 
 ### 换服务器：SELF_HOST
@@ -96,7 +98,8 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 | 场景 | 操作 |
 | --- | --- |
 | 常规（推荐） | 把 `.env` 的 `SELF_HOST` 留空后 `./run.sh`，自动探测新机器 IP |
-| 随包 `.env` 已填值 | 换服务器需更新该行（或清空走自动探测）；不一致时 `run.sh` 会告警 |
+| 交付态 `SELF_HOST` 留空 | 默认态，无需改动；`run.sh` 自动探测新机器 IP 并注入 |
+| 手动给 `.env` 填了值 | 换服务器需更新该行（或清空走自动探测）；与探测值不一致时 `run.sh` 会告警 |
 | 多网卡 / 探测不准 | `SELF_HOST=<部署机IP> ./run.sh` |
 | 手动 `docker run` | 加 `-e SELF_HOST=<部署机IP>` |
 | 本地 uvicorn | `export SELF_HOST=<部署机IP>` 后启动 |
@@ -122,7 +125,7 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 
 `/getSimilarQA` 请求体 `SearchRequest`（`query` 必填、`region_num` 可选），响应 `SearchResponseData`：`query / results / total / search_time_ms`。`/ready` 返回 `checks`、`startup.degraded`、`llm_rate_limit`、`agent_governance`、`llm_governance`、`llm_cache` 几类 stats；`llm_governance` 按端点标签给出各唯一治理状态机的 stats 与 `stale`（超期未成对票据数，只观测不自动结算）。编排系统应把它配成 readinessProbe，否则上游不可达的实例仍会接流量，见 `deploy/README.md` 与 `deploy/compose.example.yaml`。
 
-`/ready` 就绪返回 200 与 `{"status": "ready", ...}`，未就绪返回 503 与 `{"status": "degraded", ...}`；`AppContext` 未初始化时返回 503 与 `{"status": "not_ready", ..., "reason": "AppContext 尚未初始化"}`；`status` 与 `service` 字段同在上述 JSON 中（`app/api/routes.py`）。
+`/ready` 就绪返回 200 与 `{"status": "ready", ...}`，未就绪返回 503 与 `{"status": "degraded", ...}`；`AppContext` 未初始化时返回 503 与 `{"status": "not_ready", ..., "reason": "AppContext 尚未初始化"}`；`status` 与 `service` 字段同在上述 JSON 中（`app/api/routes.py`）。运维确认治理票据异常时可显式调用 `GET /ready?settle_stale=1` 触发回收，响应多带 `stale_settled` 计数；不带该参数时 `/ready` 无副作用、形状不变。
 
 ## 配置约定
 
@@ -185,7 +188,7 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 - `LLMService._call_with_retry` / `invoke_stream` 在 `_invoke_raw` 层配对；
 - `GovernanceMiddleware`（`app/agents/middleware_governance.py`）用 LangChain 1.x 的 `awrap_model_call` 一等拦截点配对，request / response 显式成对；主备切换经 `ModelRequest.override(model=...)` 在单次调用内完成，只编译一张 agent 图。
 
-`app/agents/governance.py` 的 `GovernanceCallbackHandler` 委托 `CallGovernor`，不在生产装配路径中。治理层不构造也不改写任何 custom stream 事件，SSE 形状仍由 `core/stream_events.py`、`make_node` 与 `EventAdapter` 决定。
+`CallGovernor.begin(..., prompts=parts)` 由两条链路登记票据，`/ready` 的 `agent_governance` / `llm_governance` 直接反映各端点真实在途调用（含 `prompts` 维度）。未成对票据的 TTL 判定与结算只在内核 `stale_keys` / `settle_stale`，运维入口为 `GET /ready?settle_stale=1`。治理层不构造也不改写任何 custom stream 事件，SSE 形状仍由 `core/stream_events.py`、`make_node` 与 `EventAdapter` 决定。
 
 ### 节点与链路
 
@@ -202,12 +205,12 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 - 进程内 TTL+LRU 缓存与 singleflight 的唯一内核在 `app/infrastructure/ttl_cache.py`（`TTLCache` / `SingleFlight`）；`llm/cache.py` 的 `ResponseCache` 复用同一内核，只保留 `enabled` 开关、命中统计与成功写回。`get_or_fetch` / `get_or_run` 共用 `SingleFlight.run`，不再各写一份 Future 记账。**关键词召回链路刻意不启用 singleflight**：失败 / 空结果原因需由每个调用方各自 `_note` 到 `reasons`，合并并发会改变 `candidate_select` 过程日志条数。
 - 前端 `formTable` 的 `answerType` 判定与接口码归一化集中在 `app/domain/display_policy.py`，图表数据构造仍是 `domain/zhice_params.chart_of` 唯一实现；主生成链路、Agent 工具与 `InfoQueryService._reshape_result` 共用一份策略。
 - `ExecutorAgentRunner` 只编译一张 agent 图（`_agent`），并显式注入 `AGENT_RECURSION_LIMIT`；主备切换经 `ModelRequest.override` 在单次模型调用内完成。ANS 两条链路的备用端点共用独立 `CircuitBreaker`。
-- `AppContext` 按端点构造唯一 `CallGovernor` 并注入所有 `LLMService` 与 `GovernanceMiddleware`（`ctx.governors`）：ANS 主端点的普通生成与 Agent 链路共用同一状态机，`_tickets`、连续脏输出计数与日志口径不再按链路分裂；`ctx.governance` 仍是 ANS 主端点那个实例。生产链路的 `begin` 都传 `key`，`/ready` 的 `llm_governance` 反映各端点真实在途调用；`_invoke_raw` 把结算放进 try 块，取消 / 异常均成对释放名额与额度。**TTL 自动结算刻意不启用**：超过 `ENTRY_TTL_SECONDS` 的长流式调用仍可能正常收尾，自动按失败结算会误记熔断失败并让真实 usage 无法结算；`AppContext.settle_stale_governors()` 是显式运维入口，`/ready` 只暴露 `stale` 计数，不在健康检查里做副作用清扫。
+- `AppContext` 按端点构造唯一 `CallGovernor` 并注入所有 `LLMService` 与 `GovernanceMiddleware`（`ctx.governors`）：ANS 主端点的普通生成与 Agent 链路共用同一状态机，`_tickets`、连续脏输出计数与日志口径不再按链路分裂；`ctx.governance` 仍是 ANS 主端点那个实例。生产链路的 `begin` 都传 `key`，`/ready` 的 `llm_governance` 反映各端点真实在途调用；`_invoke_raw` 把结算放进 try 块，取消 / 异常均成对释放名额与额度。**TTL 自动结算刻意不启用**：超过 `ENTRY_TTL_SECONDS` 的长流式调用仍可能正常收尾，自动按失败结算会误记熔断失败并让真实 usage 无法结算；`AppContext.settle_stale_governors()` 是显式运维入口，经 `GET /ready?settle_stale=1` 触发；默认 `/ready` 只暴露 `stale` 计数，不在健康检查里做副作用清扫。
 
 ### 已知约束（长期运行需关注）
 
 - **单实例硬约束**：`_REQUEST_SLOTS`、限流 / 缓存 / 熔断 / 治理状态机 / 降级快照 / 连接池均为进程内对象。编排副本数固定 1、不加 `--workers`（`deploy/README.md`）；要水平扩展须先把这些状态外置，否则额度按实例数翻倍、熔断状态与 `/ready` 结论分裂。
-- **请求级 deadline 已落地，但尚未全链路覆盖**：`app/core/deadline.py` 由 HTTP 层一处绑定端到端预算，`CallPolicy.run` 的整体超时、`invoke_stream` 的单 chunk 读、附件单文件 / 整批转换与 `/getSimilarQA` 的 `wait_for` 统一用 `capped()` 收敛到剩余预算；未绑定预算（单测 / 独立调用）时各层超时原样生效。RAG / ZC / 能开等取数客户端仍用 `TimeoutPolicies` 固定值，接入预算属后续增量；`/ask` 到点仍只发 `[DONE]`，`/getSimilarQA` 返回已收集结果（非流式接口无心跳）。
+- **请求级 deadline 全链路覆盖**：`app/core/deadline.py` 由 HTTP 层一处绑定端到端预算，`CallPolicy.run` 的整体超时、`invoke_stream` 的单 chunk 读、附件单文件 / 整批转换与 `/getSimilarQA` 的 `wait_for` 用 `capped()` 收敛；RAG / ZC / 能开 / 关键词 / 文档转换等取数客户端统一由 `app/infrastructure/http.py` 的 `TimeoutPolicy.timeout()` 在构造 httpx 超时时对 read/write 做同一份 `capped()`，不再各写一套预算。未绑定预算（单测 / 独立调用）时各层超时数值原样生效；`/ask` 到点仍只发 `[DONE]`，`/getSimilarQA` 返回已收集结果（非流式接口无心跳）。
 - 容器 HEALTHCHECK 固定探 `/health`；readinessProbe 必须指向 `/ready`，示例与该探针的局限（不探 RAG / MinIO / doc2md）见 `deploy/README.md`。
 - 时间口径是 naive `datetime.now()`，依赖容器本地时区（`Dockerfile` 固定 `TZ=Asia/Shanghai`），与上游 `YYYY-MM-DD HH:mm:ss` 字符串一致。
 
@@ -215,7 +218,7 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 
 ```bash
 python scripts/check_lock.py   # 锁文件一致性
-python -m pytest -q            # 31 个纯逻辑单测文件，不连外部服务（需先安装项目依赖）
+python -m pytest -q            # 32 个纯逻辑单测文件，不连外部服务（需先安装项目依赖）
 ```
 
 `./run.sh build` 的构建前置跑第一步。

@@ -87,7 +87,7 @@ def test_add_retrieved_returns_new_list_without_mutating_input():
     ]
     with patch.object(ra_mod, "get_keywords", _keywords), \
             patch.object(ra_mod, "get_ids", _ids), \
-            patch.object(ra_mod.httpx, "AsyncClient", lambda *a, **k: _Client(data)):
+            patch.object(ra_mod, "get_shared_client", lambda: _Client(data)):
         got, _ = asyncio.run(service.add_retrieved_with_reasons("我要停机", base))
 
     assert len(base) == 1  # 入参未被原地 append

@@ -38,7 +38,7 @@ usage() {
 
 可覆盖环境变量（均有默认值）：
   IMAGE_TAG / BUILD_IMAGE_TAG / ARCHIVE / CONTAINER / PORT
-  STARTUP_CHECK_SECONDS(默认 120) / NO_HEALTH / SELF_HOST
+  STARTUP_CHECK_SECONDS(默认 120) / NO_HEALTH / SELF_HOST / SKIP_LOCK_CHECK
 
 配置：.env 随整个项目挂载，容器读 /app/.env；本机地址写 \${SELF_HOST}，
       MINIO_HOST 为固定地址。字段模板见 .env.example，详见 README。
@@ -107,6 +107,34 @@ auto_detect_ip() {
     return 0
 }
 
+# 镜像只提供依赖层、源码由 -v 挂载，两者可能来自不同交付批次。
+# 比对镜像内记录的锁摘要与宿主机 requirements.lock.txt，不一致只告警，
+# 由部署方决定重建镜像（./run.sh build）还是换用匹配的交付镜像。
+check_lock_alignment() {
+    [[ "${SKIP_LOCK_CHECK:-0}" == "1" ]] && return 0
+    local tag="$1" host_sha image_sha
+    if command -v sha256sum >/dev/null 2>&1; then
+        host_sha="$(sha256sum "${PROJECT_DIR}/requirements.lock.txt" | cut -d' ' -f1)"
+    elif command -v python3 >/dev/null 2>&1; then
+        host_sha="$(python3 -c "
+import hashlib, sys
+print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())
+" "${PROJECT_DIR}/requirements.lock.txt")"
+    else
+        return 0
+    fi
+    image_sha="$(docker run --rm --entrypoint python "$tag" -c \
+        "print(open('/opt/kqs/lock.sha256').read().strip())" 2>/dev/null || true)"
+    if [[ -z "$image_sha" ]]; then
+        echo "警告：镜像 ${tag} 未带锁摘要（旧交付镜像），无法核对依赖层与源码锁是否一致。" >&2
+    elif [[ "$host_sha" != "$image_sha" ]]; then
+        echo "警告：${tag} 的依赖锁与项目 requirements.lock.txt 不一致" >&2
+        echo "      镜像=${image_sha:0:12}… 项目=${host_sha:0:12}…；改过依赖请 ./run.sh build" >&2
+    else
+        echo "==> 依赖锁对齐：${host_sha:0:12}…（镜像 ${tag}）"
+    fi
+}
+
 detect_self_host() {
     if [[ -n "${SELF_HOST:-}" ]]; then
         printf '%s' "$SELF_HOST"
@@ -172,6 +200,7 @@ start_container() {
         exit 1
     }
     echo "==> 部署机地址 SELF_HOST=${RESOLVED_SELF_HOST}（.env 内 \${SELF_HOST} 引用它；MINIO_HOST 为固定地址）"
+    check_lock_alignment "$IMAGE_TAG"
     docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
     echo "==> docker run -dit --name ${CONTAINER} --user ${RUN_USER} --security-opt seccomp=unconfined -p ${PORT}:23333 -e SELF_HOST=${RESOLVED_SELF_HOST} -v ${PROJECT_DIR}:/app ${IMAGE_TAG}"
     docker run -dit \

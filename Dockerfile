@@ -31,6 +31,9 @@ WORKDIR /app
 # 锁文件放镜像自有路径避免被挂载卷遮蔽语义混淆；--require-hashes 拒绝未锁定 / 被篡改的包。
 COPY requirements.lock.txt /opt/kqs/requirements.lock.txt
 RUN python -m pip install --no-cache-dir --require-hashes -r /opt/kqs/requirements.lock.txt
+# 记录镜像内依赖层对应的锁摘要；run.sh 启动时与挂载卷的锁文件比对，
+# 避免「新源码 + 旧依赖层」的隐性错配（只告警，不阻断启动）。
+RUN python -c "import hashlib, pathlib; p = pathlib.Path('/opt/kqs/requirements.lock.txt'); pathlib.Path('/opt/kqs/lock.sha256').write_text(hashlib.sha256(p.read_bytes()).hexdigest() + '\n')"
 
 # 不设 USER：由 run.sh 的 --user "$(id -u):$(id -g)" 覆盖为宿主机运行者。
 EXPOSE 23333

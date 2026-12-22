@@ -99,7 +99,7 @@ def test_add_retrieved_full_path_records_hits_ids_dedup_and_added():
     ]
     with patch.object(ra_mod, "get_keywords", _keywords), \
             patch.object(ra_mod, "get_ids", _ids), \
-            patch.object(ra_mod.httpx, "AsyncClient", lambda *a, **k: _Client(data)):
+            patch.object(ra_mod, "get_shared_client", lambda: _Client(data)):
         got, reasons = asyncio.run(
             service.add_retrieved_with_reasons("我要停机并宽带报装", list(base))
         )
@@ -130,7 +130,7 @@ def test_add_retrieved_single_id_one_candidate_is_identifiable():
     ]
     with patch.object(ra_mod, "get_keywords", _keywords), \
             patch.object(ra_mod, "get_ids", _ids), \
-            patch.object(ra_mod.httpx, "AsyncClient", lambda *a, **k: _Client(data)):
+            patch.object(ra_mod, "get_shared_client", lambda: _Client(data)):
         got, reasons = asyncio.run(
             service.add_retrieved_with_reasons("产品[5元包电提醒+手机报]数量超限", list(base))
         )
@@ -187,8 +187,8 @@ def test_add_retrieved_query_failure_is_reported_instead_of_swallowed():
 
     with patch.object(ra_mod, "get_keywords", _keywords), \
             patch.object(ra_mod, "get_ids", _ids), \
-            patch.object(ra_mod.httpx, "AsyncClient",
-                         lambda *a, **k: _Client(exc=RuntimeError("上游超时"))):
+            patch.object(ra_mod, "get_shared_client",
+                         lambda: _Client(exc=RuntimeError("上游超时"))):
         got, reasons = asyncio.run(
             service.add_retrieved_with_reasons("停机", list(base))
         )

@@ -276,6 +276,17 @@ async def readiness_check(request: Request):
         for label, governor in governors.items():
             stats = governor.stats()
             llm_governance[label] = {**stats, "stale": len(governor.stale_keys())}
+    # 治理票据的 TTL 回收刻意不做自动结算，这里给运维一个显式入口：
+    # GET /ready?settle_stale=1 才执行副作用，默认 /ready 形状与语义完全不变。
+    settle_requested = request.query_params.get("settle_stale") in ("1", "true")
+    extra: dict = {}
+    if settle_requested:
+        settle = getattr(ctx, "settle_stale_governors", None)
+        if settle is not None:
+            settled = await settle()
+            logger.info("显式回收超期治理票据 {} 条", settled)
+            extra["stale_settled"] = settled
+
     ready = all(checks.values()) and not startup_degraded
     return JSONResponse(
         status_code=200 if ready else 503,
@@ -288,5 +299,6 @@ async def readiness_check(request: Request):
             "agent_governance": ctx.governance.stats(),
             "llm_governance": llm_governance,
             "llm_cache": ctx.llm_cache.stats(),
+            **extra,
         },
     )

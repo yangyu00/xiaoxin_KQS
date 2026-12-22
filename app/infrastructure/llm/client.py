@@ -36,7 +36,6 @@ from app.infrastructure.llm.errors import (
     LLMContentError,
     LLMContentExhaustedError,
     LLMValidationError,
-    is_retryable,
 )
 from app.infrastructure.llm.governance import CallGovernor, LogContext, estimate_tokens, usage_of
 from app.infrastructure.llm.policy import CallPolicy, build_chat_kwargs
@@ -240,9 +239,11 @@ class LLMService:
             )
             usage = _usage_of(response)
             duration_ms = (time.perf_counter() - started) * 1000
+            # 成功日志由 _execute_uncached 在内容解析通过后统一打一次；
+            # 这里关掉 governor 的默认日志，避免同一次调用出现两条成功记录。
             await self._governor.succeed(
                 ticket, usage=usage, attempt=attempts,
-                duration_ms=duration_ms, key=key,
+                duration_ms=duration_ms, key=key, log=False,
             )
             return _content_of(response), usage, duration_ms, attempts
         except BaseException:
@@ -503,8 +504,10 @@ class LLMService:
                         usage = chunk_usage
                     content = _content_of(chunk)
                     partial += content
-                    emitted = True
-                    yield content
+                    # usage-only / 空内容块不算「已推送答案」，首包前失败仍可重试。
+                    if content:
+                        emitted = True
+                        yield content
                 stats["usage"] = usage
                 stats["attempts"] = attempt
                 self._log_success(
@@ -516,11 +519,7 @@ class LLMService:
                 return
             except Exception as exc:  # noqa: BLE001 - 统一做异常分类
                 duration_ms = (time.perf_counter() - started) * 1000
-                if (
-                    emitted
-                    or attempt > self._cfg.max_retries
-                    or not is_retryable(exc)
-                ):
+                if not self._policy.should_retry(attempt, exc, emitted=emitted):
                     self._log_failure(
                         call_type="astream",
                         system_prompt=system_prompt,

@@ -1,6 +1,6 @@
 # 编排接入示例：与 run.sh 的固定约束一致，且明确单实例 + readinessProbe 指向 /ready。
 # 用法（在 deploy/ 目录下执行，卷路径 ../:/app 指向项目根）：
-#   SELF_HOST=<部署机IP> UID="$(id -u)" GID="$(id -g)" \
+#   SELF_HOST=<部署机IP> HOST_UID="$(id -u)" HOST_GID="$(id -g)" \
 #     docker compose -f deploy/compose.example.yaml up -d
 # 若复制成项目根 compose.yaml，把 ../:/app 改为 .:/app。
 services:
@@ -10,7 +10,7 @@ services:
     # 进程内配额 / 熔断 / 降级快照不允许水平扩展
     deploy:
       replicas: 1
-    user: "${UID}:${GID}"
+    user: "${HOST_UID}:${HOST_GID}"
     security_opt:
       - seccomp=unconfined
     ports:

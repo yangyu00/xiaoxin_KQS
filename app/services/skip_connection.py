@@ -5,9 +5,20 @@ from typing import Any
 
 import httpx
 from langgraph.config import get_stream_writer
+from loguru import logger
 
+from app.core.tracing import request_id
 from app.domain.names import NodeName as N
+from app.domain.state import GraphState
 from app.infrastructure.history_log import DEFAULT_HISTORY_LOG_URL, get_history_log
+
+# 只允许恢复 GraphState 声明过的键，避免把 SSE 事件元数据（request_id / node_state /
+# output / node_duration ...）当成状态字段回灌进图。键表从状态定义派生，不另抄一份。
+_STATE_KEYS = frozenset(getattr(GraphState, "__annotations__", {}))
+_EVENT_META_KEYS = frozenset({
+    "type", "current_node", "node_state", "output", "request_id",
+    "node_duration", "total_duration",
+})
 
 
 class SkipConnectionService:
@@ -57,6 +68,9 @@ class SkipConnectionService:
         """
         writer = get_stream_writer()
 
+        if "-" not in history_id:
+            logger.warning("history_id 格式非法，跳过历史状态恢复: {}", history_id)
+            return {}
         talkId, _ = history_id.split("-", maxsplit=1)
         # 3. 获取原始日志字符串
         raw_logs = await get_history_log(
@@ -65,10 +79,16 @@ class SkipConnectionService:
         if not raw_logs:
             return {}
 
+        try:
+            log_entries = json.loads(raw_logs)
+        except (json.JSONDecodeError, TypeError) as exc:
+            logger.error("历史日志不是合法 JSON，跳过状态恢复: {}", exc)
+            return {}
+        if not isinstance(log_entries, list):
+            logger.warning("历史日志顶层不是数组，跳过状态恢复")
+            return {}
 
-        log_entries = json.loads(raw_logs)
-
-        update_dict = {}
+        update_dict: dict[str, Any] = {}
 
         for entry in log_entries:
             if not isinstance(entry, dict):
@@ -83,15 +103,20 @@ class SkipConnectionService:
             if current_node not in self.ALLOWED_NODES:
                 continue
 
-            # 将需要重传的节点logs中的"node_duration", "total_duration"置为0后返回
+            # 需要重传的节点 logs：耗时归零、request_id 换成当前请求，
+            # 且不修改原始 log_entries（事件副本发射）。
             if current_node in self.REWRITE_NODES:
-                entry.update({"node_duration": 0, "total_duration": 0})
-                writer(entry)
+                writer({
+                    **entry,
+                    "node_duration": 0,
+                    "total_duration": 0,
+                    "request_id": request_id(),
+                })
 
-            # --- 核心逻辑：提取并合并状态 ---
+            # --- 核心逻辑：按 GraphState 键白名单提取并合并状态 ---
             for key, value in entry.items():
-                # 跳过元数据字段
-                if key in ["type", "node_duration", "total_duration", "current_node"]:
+                # 跳过事件元数据与保护字段
+                if key in _EVENT_META_KEYS or key in self.PROTECTED_KEYS:
                     continue
 
                 # 特殊映射：matched_qa → last_matched_qa
@@ -99,10 +124,9 @@ class SkipConnectionService:
                     update_dict["last_matched_qa"] = value
                     continue
 
-                # 核心逻辑：保护字段检查
-                if key in self.PROTECTED_KEYS:
+                # 只恢复状态定义里真实存在的键，防止 request_id / node_state 等污染状态
+                if key not in _STATE_KEYS:
                     continue
-
 
                 update_dict[key] = value
 

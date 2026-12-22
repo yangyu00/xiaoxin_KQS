@@ -1,12 +1,6 @@
 from typing import Any
 
-from app.data_acquisition.vector_retrieval.metadata import (
-    extract_multi_api,
-    extract_redirection,
-)
-from app.data_acquisition.vector_retrieval.metadata import (
-    needs_info_query as metadata_needs_info_query,
-)
+from app.data_acquisition.vector_retrieval.metadata import extract_match_flags
 
 
 class StuffMatchedQAService:
@@ -52,39 +46,12 @@ class StuffMatchedQAService:
             }
         matched_idx_1based = candidate_qa[int(candidate_order)].get("candidate_index", 0)
 
-        needs_info_query = False
-        needs_redirection = False
-        redirection_uri = None
-        is_multi_api = False
-
-        if isinstance(matched_idx_1based, int) and 1 <= matched_idx_1based <= len(retrieved_qa):
-            actual_qa = retrieved_qa[matched_idx_1based - 1]
-            matched_entry = {
-                "matched_index": matched_idx_1based,
-                "access_key": actual_qa.get("access_key", "")
-            }
-            # --- 检查是否需要跳转 ---
-            needs_redirection, redirection_uri = extract_redirection(actual_qa)
-            # --- 检查是否是多接口 ---
-            is_multi_api = extract_multi_api(actual_qa)
-            # 检查是否需要用户信息（看 metadata 是否有 '查询sql/接口'）
-            if metadata_needs_info_query(actual_qa):
-                needs_info_query = True
-
-            matched_qa_list = [matched_entry]
-
-        else:
+        if not (isinstance(matched_idx_1based, int) and 1 <= matched_idx_1based <= len(retrieved_qa)):
             return {
                 "error": "matched_idx_1based 超过界限",
                 "final_answer": "快捷询问出现问题，您可以尝试换一种方式描述您的问题，或者联系[人工客服/相关部门]获取进一步帮助。"
             }
 
-        return {
-            "matched_qa": matched_qa_list,
-            "needs_info_query": needs_info_query,
-            "needs_redirection": needs_redirection,
-            "redirection_uri": redirection_uri,
-            "is_multi_api": is_multi_api,
-        }
+        return extract_match_flags(retrieved_qa[matched_idx_1based - 1], matched_idx_1based)
 
 

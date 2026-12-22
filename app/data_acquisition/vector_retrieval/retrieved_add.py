@@ -7,7 +7,7 @@ from typing import Any
 import httpx
 
 from app.core.defaults import QUERY_KNOWLEDGE_BY_IDS_URL as DEFAULT_QUERY_BY_IDS_URL
-from app.infrastructure.http import TimeoutPolicies
+from app.infrastructure.http import TimeoutPolicies, get_shared_client
 
 from .keywords_client import get_ids, get_keywords
 from .models import QueryByIdsRequest
@@ -33,20 +33,17 @@ class RetrievedAddService:
         self._knowledge_ids_url = knowledge_ids_url
 
     async def _query_by_ids(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
+        # 与 RAGService.spec_query 使用同一份 RAG_BY_IDS 超时口径（read 60s），
+        # 不再误用关键词表的 10s；TimeoutPolicy.timeout() 已自动收敛到请求剩余预算。
         kwargs = {
             "json": payload,
-            "timeout": TimeoutPolicies.KEYWORDS.timeout(),
+            "timeout": TimeoutPolicies.RAG_BY_IDS.timeout(total=60.0),
         }
-        if self._client is not None:
-            response = await self._client.post(
-                self.QUERY_KNOWLEDGE_BY_IDS_URL, **kwargs
-            )
-            response.raise_for_status()
-            return response.json().get("data", [])
-        async with httpx.AsyncClient() as client:
-            response = await client.post(self.QUERY_KNOWLEDGE_BY_IDS_URL, **kwargs)
-            response.raise_for_status()
-            return response.json().get("data", [])
+        # 未注入时复用进程内共享连接池，不另建传输层（与 http.py 口径一致）。
+        client = self._client if self._client is not None else get_shared_client()
+        response = await client.post(self.QUERY_KNOWLEDGE_BY_IDS_URL, **kwargs)
+        response.raise_for_status()
+        return response.json().get("data", [])
 
     async def add_retrieved_with_reasons(
         self,

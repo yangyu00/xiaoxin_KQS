@@ -19,7 +19,6 @@ from unittest.mock import patch
 import pytest
 
 from app.agents.event_adapter import CURRENT_NODE, REDIRECTION_KEYWORDS
-from app.agents.governance import GovernanceCallbackHandler
 from app.agents.middleware_governance import GovernanceMiddleware
 from app.agents.prompts import build_system_prompt, build_user_prompt
 from app.api import routes
@@ -170,8 +169,8 @@ def test_state_and_env_key_sets_are_frozen():
 def test_ready_stats_shapes_are_frozen():
     limiter = LLMRateLimiter(60, 1000)
     cache = ResponseCache()
-    gov = GovernanceCallbackHandler(
-        limiter=limiter, breaker=CircuitBreaker(), cache=cache
+    gov = CallGovernor(
+        limiter=limiter, breaker=CircuitBreaker(), cache=cache, label="ANS_LLM"
     )
     assert sorted(limiter.stats()) == [
         "requests_available", "rpm", "tokens_available", "tpm", "wait_count",
