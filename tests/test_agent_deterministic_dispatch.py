@@ -1,4 +1,4 @@
-"""确定性工具路由测试：action: call_tool 不再回注给模型自由决定。"""
+"""确定性工具路由测试：action: call_tool 由分发器按工具表确定性执行。"""
 from __future__ import annotations
 
 import asyncio

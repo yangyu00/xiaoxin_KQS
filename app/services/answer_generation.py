@@ -210,7 +210,7 @@ class AnswerGenerationService:
             content: str,
             writer=None
     ):
-        """封装事件推送逻辑，便于统一管理流式输出。"""
+        """封装事件推送逻辑。"""
         if writer is None:
             try:
                 writer = get_stream_writer()

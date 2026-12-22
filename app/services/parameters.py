@@ -68,7 +68,6 @@ class QueryParameterBuilder:
 
     @staticmethod
     def build_retrieved_map(retrieved_qa: list[dict]) -> dict[int, dict]:
-        """构建 index -> retrieved_qa_item 的映射"""
         return {item["index"]: item for item in retrieved_qa}
 
     @staticmethod

@@ -167,7 +167,7 @@ SELECT subsid FROM subscriber WHERE servnumber=%s AND active='1'
 
 `multi_api` 节点直接跑
 `app/agents/runner.py::ExecutorAgentRunner`，工具经 `app/agents/gateway.py` 复用 B 侧
-产出的 `zc_query_parameter` / `nk_query_parameter` 与既有 `RAGService` / `ZCClient` /
+产出的 `zc_query_parameter` / `nk_query_parameter` 与 `RAGService` / `ZCClient` /
 `NKClient`。`app/agents/event_adapter.py` 把 agent 事件翻成冻结的 `/ask` 事件口径：
 `messages` / `warning` / `error` → `answer_chunk`，`tool_monitor` / `redirection` → `logs`，
 `formTable` 直发；`redirection` 里的 `agent_name` 归一化到

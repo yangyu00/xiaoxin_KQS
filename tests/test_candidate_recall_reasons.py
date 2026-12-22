@@ -1,4 +1,4 @@
-"""回归测试：P0 补回的召回 / 择优 / 相似QA 原因均由节点层输出。"""
+"""回归测试：召回 / 择优 / 相似QA 原因均由节点层输出。"""
 from __future__ import annotations
 
 import asyncio
