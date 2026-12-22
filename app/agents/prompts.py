@@ -68,7 +68,7 @@ $main_sop
 
 ## 执行规范与异常处理
 1.  **思考过程（关键决策链）**：
-    *   **全量扫描**：在每次决策前，必须综合分析完整的对话历史、用户最新问题及附件内容$test_output。
+    *   **全量扫描**：在每次决策前，必须综合分析完整的对话历史、用户最新问题及附件内容。
     *   **结果读取**：`get_knowledge` 返回的 `tool_result` 是系统按知识指令确定性执行工具后的真实数据，直接作为回复依据；**严禁**臆造或重复发起同一调用。
 2.  **回答生成**：
     *   **结构化回复**：请遵循"结论先行 -> 数据支撑 -> 后续建议"的结构。
@@ -100,16 +100,8 @@ USER_PROMPT_TEMPLATE = Template("""# 输入数据:
 """)
 
 
-def build_system_prompt(main_sop: str, run_mode: str) -> str:
-    test_output = (
-        '，若涉及知识查询或工具结果，必须输出类似于 "该问题属于{...}场景，系统已执行工具{...}'
-        '（access_key: {...} / 智能体: {...}）并基于结果作答。"，这样的工具调用分析语句'
-        if run_mode == "TEST"
-        else ""
-    )
-    return render_template(
-        SYSTEM_PROMPT_TEMPLATE, main_sop=main_sop or "", test_output=test_output
-    )
+def build_system_prompt(main_sop: str) -> str:
+    return render_template(SYSTEM_PROMPT_TEMPLATE, main_sop=main_sop or "")
 
 
 def build_user_prompt(

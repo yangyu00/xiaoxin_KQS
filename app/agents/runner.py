@@ -76,7 +76,7 @@ class ExecutorAgentRunner:
         return create_agent(
             model=model,
             tools=TOOLS,
-            middleware=[self.governance_middleware, ExecutorMiddleware(self._settings)],
+            middleware=[self.governance_middleware, ExecutorMiddleware()],
         )
 
     @property

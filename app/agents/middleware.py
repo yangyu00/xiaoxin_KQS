@@ -22,7 +22,6 @@ from app.agents._json import maybe_json as _maybe_json
 from app.agents.prompts import build_system_prompt, build_user_prompt
 from app.agents.state import ExecutorCustomState
 from app.core import clock
-from app.core.settings import Settings
 from app.core.stream_events import (
     tool_monitor_event,
     tool_redirection_event,
@@ -33,17 +32,12 @@ from app.core.stream_events import (
 class ExecutorMiddleware(AgentMiddleware):
     state_schema = ExecutorCustomState
 
-    def __init__(self, settings: Settings) -> None:
-        self._settings = settings
-
     async def abefore_model(
         self, state: StateT, runtime: Runtime[ContextT]
     ) -> dict[str, Any] | None:
         if state.get("messages"):
             return None
-        system_prompt = build_system_prompt(
-            state.get("main_sop", ""), self._settings.RUN_MODE
-        )
+        system_prompt = build_system_prompt(state.get("main_sop", ""))
         user_prompt = build_user_prompt(
             current_date=clock.now().strftime("%Y-%m-%d"),
             user_query=state.get("user_query", ""),

@@ -14,7 +14,6 @@ FULL_ENV = {
     "ANS_LLM_BASE_URL": "http://localhost:1/v1",
     "ANS_LLM_API_KEY": "ans-key",
     "ANS_LLM_MODEL_NAME": "answer-model",
-    "RUN_MODE": "PROD",
     "MINIO_ACCESS_KEY": "minio-key",
     "MINIO_SECRET_KEY": "minio-secret",
     "GBASE_USER": "gbase-user",

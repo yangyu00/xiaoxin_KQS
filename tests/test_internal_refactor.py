@@ -32,7 +32,6 @@ FULL_ENV = {
     "MINIO_SECRET_KEY": "x",
     "GBASE_USER": "x",
     "GBASE_PASSWORD": "x",
-    "RUN_MODE": "PROD",
 }
 
 

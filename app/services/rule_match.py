@@ -5,7 +5,12 @@ import asyncio
 from loguru import logger
 
 from app.data_acquisition.vector_retrieval.client import RAGService
-from app.domain.rule_conditions import check_match, clean_and_transform_text, parse_condition
+from app.domain.rule_conditions import (
+    check_match,
+    clean_and_transform_text,
+    matched_keyword,
+    parse_condition,
+)
 from app.infrastructure.ttl_cache import MISSING, TTLCache
 from app.resources.spec_ids import SPEC_IDS
 
@@ -114,17 +119,25 @@ class RuleMatchService:
 
         return rule_filtered_qa_2, rule_excluded_reasons
 
-    async def is_spec_answer(self, user_query: str) -> bool:
-        """判断是否命中固定知识 ID 的停止匹配规则（规则带 TTL 缓存）。"""
+    async def spec_answer_keyword(self, user_query: str) -> str:
+        """返回命中的停止匹配关键词（可读描述）；未命中或规则查询失败返回空串。
+
+        命中结论与 ``is_spec_answer`` 同源，供节点层回传 logs 过程日志；
+        服务层不直接依赖 stream。
+        """
         try:
             stop_question = await self._stop_question()
             if stop_question:
-                is_stop = check_match(user_query, parse_condition(stop_question))
+                keyword = matched_keyword(user_query, parse_condition(stop_question))
                 logger.info(
-                    "User query '{}' matched stop rule '{}': {}",
-                    user_query, stop_question, is_stop,
+                    "User query '{}' matched stop rule '{}': keyword '{}'",
+                    user_query, stop_question, keyword,
                 )
-                return is_stop
+                return keyword
         except Exception as exc:  # noqa: BLE001 - 规则查询失败按「非特殊答案」降级
-            logger.exception("Error in is_spec_answer: {}", exc)
-        return False
+            logger.exception("Error in spec_answer_keyword: {}", exc)
+        return ""
+
+    async def is_spec_answer(self, user_query: str) -> bool:
+        """判断是否命中固定知识 ID 的停止匹配规则（规则带 TTL 缓存）。"""
+        return bool(await self.spec_answer_keyword(user_query))

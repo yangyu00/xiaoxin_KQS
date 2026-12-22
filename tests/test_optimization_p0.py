@@ -32,7 +32,6 @@ FULL_ENV = {
     "ANS_LLM_BASE_URL": "http://localhost:1/v1",
     "ANS_LLM_API_KEY": "x",
     "ANS_LLM_MODEL_NAME": "m",
-    "RUN_MODE": "PROD",
 }
 
 

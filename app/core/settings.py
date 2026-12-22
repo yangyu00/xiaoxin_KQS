@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import os
 import re
-import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
@@ -34,7 +33,6 @@ _SELF_HOST_URL_FIELDS = (
     "KNOWLEDGE_IDS_BY_KEYWORD_URL", "DOC2MD_URL",
 )
 _SELF_HOST_HOST_FIELDS = ("REDIS",)
-_RUN_MODES = ("DEV", "TEST", "PROD")
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,7 +186,7 @@ class Settings:
             cb_recovery_timeout=self._float("LLM_CB_RECOVERY_TIMEOUT", 30.0),
             cb_half_open_max=max(1, self._int("LLM_CB_HALF_OPEN_MAX", 1)),
             structured_prompt_hint=self._bool("LLM_STRUCTURED_PROMPT_HINT", True),
-            # Agent 链路对齐开关：键名列入 .env / .env.example（72 键集合），
+            # Agent 链路对齐开关：键名列入 .env / .env.example（71 键集合），
             # 与其余配置项一样可被部署期发现与覆盖，默认全关。
             agent_max_retries=max(0, self._int("AGENT_LLM_MAX_RETRIES", 0)),
             agent_fallback_on_first_error=self._bool(
@@ -241,12 +239,6 @@ class Settings:
     @cached_property
     def WARMUP_ON_STARTUP(self) -> bool:
         return self._bool("WARMUP_ON_STARTUP", True)
-
-    @cached_property
-    def RUN_MODE(self) -> str:
-        """默认 PROD；TEST 会给 Executor 系统提示追加工具调用分析语句。"""
-        mode = self._str("RUN_MODE", "PROD").strip().upper()
-        return mode if mode in _RUN_MODES else "TEST"
 
     # ---- 外部固定上游（不随部署机变化，不写 ${SELF_HOST}）----
     @cached_property
@@ -329,12 +321,6 @@ class Settings:
         ):
             if not group.base_url or not group.api_key or not group.model_name:
                 problems.append(f"{label} 的 BASE_URL / API_KEY / MODEL_NAME 未配置完整")
-        if self.RUN_MODE != "PROD":
-            warnings.warn(
-                f"RUN_MODE={self.RUN_MODE}：生产环境请置 PROD，否则 Executor 系统提示会带调试语句",
-                RuntimeWarning,
-                stacklevel=2,
-            )
         if not self.MINIO.access_key or not self.MINIO.secret_key:
             problems.append("MINIO_ACCESS_KEY / MINIO_SECRET_KEY 未配置")
         if not self.GBASE.password or not self.GBASE.user:

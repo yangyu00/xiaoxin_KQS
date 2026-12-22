@@ -37,7 +37,7 @@ xiaoxin_KQS/
 ├── requirements.lock.txt / requirements-dev.lock.txt
 ├── Dockerfile             # 运行时 + 依赖载体（源码由 -v 挂载）
 ├── run.sh                 # 一键运行
-├── .env / .env.example    # 72 键，键集合一致
+├── .env / .env.example    # 71 键，键集合一致
 └── .dockerignore
 ```
 
@@ -121,7 +121,7 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 
 补充形状：`attachment_judge` 含 `type / access_key / show_attachment`；`redirection` 的 service 侧含 `type / access_key / cached_phone / redirection_uri / session_id`、tool 侧含 `type / tool_name / input_args`；`get_similar_qa` 含 `type / search_results`（形状构造见 `app/core/stream_events.py`）。
 
-`logs` 另有两类形状：`emit_processing(writer, "logs", ...)`（`candidate_select` / `get_similar_qa` 的过程日志）发 `type / current_node / node_state / output / request_id`；`logs_content_event`（`app/agents/event_adapter.py` 把 agent 分支 `tool_monitor` / `redirection` 转成 logs 事件）发 `type / current_node / content / request_id`。
+`logs` 另有两类形状：`emit_processing(writer, "logs", ...)`（`candidate_select` / `get_similar_qa` 的过程日志，以及 `is_spec_answer` 命中停止匹配关键词时的回传日志）发 `type / current_node / node_state / output / request_id`；`logs_content_event`（`app/agents/event_adapter.py` 把 agent 分支 `tool_monitor` / `redirection` 转成 logs 事件）发 `type / current_node / content / request_id`。
 
 `get_similar_qa` 事件由 `app/core/stream_events.py` 的 `get_similar_qa_event` 构造，形状为 `type / search_results`；`/getSimilarQA` 从 custom stream 取该事件的 `search_results` 作为 `results`（`app/api/routes.py` 的 `_collect`）。
 
@@ -131,7 +131,7 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 
 ## 配置约定
 
-**应用主体的环境变量只在 `app/core/settings.py` 读取**，业务代码不调用 `os.getenv`；`tests/manual/llm_connectivity.py` 与 `sql_api_connectivity.py` 例外。`.env.example` 是换环境时的字段模板，键集合与随包 `.env` 一致：**共 72 键（含 `SELF_HOST`），其中 66 项必用 + 6 项 `*_LLM_FALLBACK_*` 可选**（INT/ANS 各 3 项，留空即不启用）。`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值。
+**应用主体的环境变量只在 `app/core/settings.py` 读取**，业务代码不调用 `os.getenv`；`tests/manual/llm_connectivity.py` 与 `sql_api_connectivity.py` 例外。`.env.example` 是换环境时的字段模板，键集合与随包 `.env` 一致：**共 71 键（含 `SELF_HOST`），其中 65 项必用 + 6 项 `*_LLM_FALLBACK_*` 可选**（INT/ANS 各 3 项，留空即不启用）。`Settings` 对未提供的键使用 `app/core/settings.py` 内声明的默认值。
 
 ### 必填与缺失行为
 
@@ -156,7 +156,7 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 
 | 键组 | 默认值 |
 | --- | --- |
-| 服务运行 | `API_HOST`(0.0.0.0)、`API_PORT`(23333)、`WARMUP_ON_STARTUP`(true)、`RUN_MODE`(PROD；DEV/TEST/PROD，非 PROD 发 `RuntimeWarning`，枚举外的值回落 TEST) |
+| 服务运行 | `API_HOST`(0.0.0.0)、`API_PORT`(23333)、`WARMUP_ON_STARTUP`(true) |
 | 传输层 | `LLM_TIMEOUT`(60)、`LLM_STREAM_READ_TIMEOUT`(60)、`LLM_MAX_RETRIES`(2)、`LLM_RETRY_BACKOFF_BASE`(0.5)、`LLM_RETRY_BACKOFF_MAX`(8)、`LLM_RETRY_JITTER`(0.25)、`LLM_MAX_TOKENS`(0 = 不下发) |
 | 全局配额 | `LLM_RPM`(0 = 不限)、`LLM_TPM`(0 = 不限)、`LLM_RATE_LIMIT_MAX_WAIT`(60 秒)；进程级双令牌桶，主 / 备端点共用，按真实 usage 结算 |
 | 响应缓存 | `LLM_CACHE_ENABLED`(true)、`LLM_CACHE_TTL`(300 秒)、`LLM_CACHE_MAX_ENTRIES`(512)；并发相同 prompt 由 singleflight 合并，流式不缓存 |
@@ -165,13 +165,13 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 | 结构化输出 | `LLM_STRUCTURED_PROMPT_HINT`(true)；关闭后本地校验仍生效 |
 | Agent 对齐开关 | `AGENT_LLM_MAX_RETRIES`(0)、`AGENT_FALLBACK_ON_FIRST_ERROR`(false)；列入 `.env` / `.env.example`，默认全关。前者由 `GovernanceMiddleware` 内的 `CallPolicy.run` 执行，后者由中间件在首事件前判定补切，均不经过节点层 |
 | Redis | `REDIS_HOST`(localhost)、`REDIS_PORT`(6379)、`REDIS_DB`(0)、`REDIS_PASSWORD`(空转 None)、`REDIS_MAX_CONNECTIONS`(10)、`REDIS_DEFAULT_EXPIRE`(1800) |
-| MinIO | `MINIO_HOST`(localhost；部署态写死 IP)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false)；默认桶名 `MINIO_BUCKET`(`xagent`) 是 `app/core/defaults.py` 的代码内常量，无对应环境变量、不占 72 键集合 |
+| MinIO | `MINIO_HOST`(localhost；部署态写死 IP)、`MINIO_PORT`(9000)、`MINIO_SECURE`(false)；默认桶名 `MINIO_BUCKET`(`xagent`) 是 `app/core/defaults.py` 的代码内常量，无对应环境变量、不占 71 键集合 |
 | GBase | `GBASE_HOST`(localhost)、`GBASE_PORT`(5258)、`GBASE_DB`(opera) |
 | 外部端点 | `RAG_SERVICE_URL`、`QUERY_KNOWLEDGE_BY_IDS_URL`、`ZC_USER_INFO_API_URL`、`API_CODE_EXTEND_URL`、`HISTORY_LOG_URL`、`KEYWORDS_URL`、`KNOWLEDGE_IDS_BY_KEYWORD_URL`、`DOC2MD_URL`、`INFO_QUERY_TIMEOUT`(300)、`DOC2MD_TIMEOUT`(360) |
 
 外部端点组的代码内默认值（`app/core/defaults.py`）：`RAG_SERVICE_URL` / `QUERY_KNOWLEDGE_BY_IDS_URL` 为 `http://localhost:8001`，`ZC_USER_INFO_API_URL` 为 `http://localhost:8002`，`API_CODE_EXTEND_URL` / `HISTORY_LOG_URL` / `KEYWORDS_URL` / `KNOWLEDGE_IDS_BY_KEYWORD_URL` 为 `http://localhost:8005`，`DOC2MD_URL` 为 `http://localhost:23345/api/v1/convert`；这些是本地开发占位值，实际取值由部署环境提供（属外部依赖；获取渠道 / 责任人：待部署方填写）。缺失时使用上述默认值，不阻断启动。
 
-上述上游地址与凭据属外部依赖，由部署环境提供，本文档不列取值（属外部依赖：获取渠道 / 责任人：待部署方填写；缺失行为：上表三组必填项由 `Settings.validate()` 检查、缺一即在启动阶段抛 `RuntimeError`，其余键使用 `app/core/settings.py` 内声明的代码默认值，不阻断启动）。外部端点默认值集中在 `app/core/defaults.py`；请求级运行约束（`ASK_TIMEOUT_SECONDS`=600、`MAX_CONCURRENT_REQUESTS`=32、`WORKFLOW_RECURSION_LIMIT`=40 等）为代码内固定值，不占 72 键集合。其余同组固定值（`app/core/defaults.py`）：`AGENT_RECURSION_LIMIT`=40、`GET_SIMILAR_QA_TIMEOUT_SECONDS`=120、`STARTUP_DEGRADED_TTL_SECONDS`=300、`STARTUP_REPROBE_TIMEOUT_SECONDS`=5。
+上述上游地址与凭据属外部依赖，由部署环境提供，本文档不列取值（属外部依赖：获取渠道 / 责任人：待部署方填写；缺失行为：上表三组必填项由 `Settings.validate()` 检查、缺一即在启动阶段抛 `RuntimeError`，其余键使用 `app/core/settings.py` 内声明的代码默认值，不阻断启动）。外部端点默认值集中在 `app/core/defaults.py`；请求级运行约束（`ASK_TIMEOUT_SECONDS`=600、`MAX_CONCURRENT_REQUESTS`=32、`WORKFLOW_RECURSION_LIMIT`=40 等）为代码内固定值，不占 71 键集合。其余同组固定值（`app/core/defaults.py`）：`AGENT_RECURSION_LIMIT`=40、`GET_SIMILAR_QA_TIMEOUT_SECONDS`=120、`STARTUP_DEGRADED_TTL_SECONDS`=300、`STARTUP_REPROBE_TIMEOUT_SECONDS`=5。
 
 能开 OpenAPI 与智策工号的键名：`ZHICE_STAFF_NO`、`NK_BALANCE_BASE_URL` / `NK_BALANCE_CLIENT_ID` / `NK_BALANCE_CLIENT_SECRET` / `NK_BAOYUEFEI_BASE_URL` / `NK_BAOYUEFEI_CLIENT_ID` / `NK_BAOYUEFEI_CLIENT_SECRET`（`app/core/settings.py` 的「外部固定上游」组，`.env.example` 第 74–79 行与第 63 行）。属外部依赖：获取渠道 / 责任人：待部署方填写，仓库不提供取值；缺失行为：除 `ZHICE_STAFF_NO` 默认 `00000000`（`app/core/defaults.py`）外均为空串默认值，不阻断启动，请求期该业务无法到达上游（推断：`InfoQueryService._safe_query` 把异常转成「查询失败: ...」/「执行异常: ...」文本回填 `ref_info`，见 `app/data_acquisition/party_interfaces/README.md`）。
 

@@ -99,7 +99,6 @@ def test_real_agent_graph_emits_no_extra_custom_events():
     from app.agents.middleware import ExecutorMiddleware
     from app.agents.tools import TOOLS
     from app.core.llm_call_config import LLMCallConfig
-    from app.core.settings import Settings
     from app.infrastructure.llm.circuit_breaker import CircuitBreaker
     from app.infrastructure.llm.governance import CallGovernor
     from app.infrastructure.llm.policy import CallPolicy
@@ -119,7 +118,7 @@ def test_real_agent_graph_emits_no_extra_custom_events():
     agent = create_agent(
         model=FakeToolModel(messages=iter([AIMessage(content="答案正文")])),
         tools=TOOLS,
-        middleware=[middleware, ExecutorMiddleware(Settings({"RUN_MODE": "PROD"}))],
+        middleware=[middleware, ExecutorMiddleware()],
     )
     # 治理中间件组合进 model 节点内部，不新增独立图节点
     assert "model" in agent.get_graph().nodes

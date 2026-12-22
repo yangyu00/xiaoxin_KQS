@@ -105,15 +105,52 @@ def match_single_item(item: Rule, text: str) -> bool:
     return False
 
 
-def check_match(text: str, rules: list[Rule | None]) -> bool:
-    """任意一项命中即通过；AND 组要求组内全部命中（空组不算命中）。"""
+def _matched_rule(text: str, rules: list[Rule | None]) -> Rule | None:
+    """按判定顺序返回首个命中的规则项；未命中返回 None。
+
+    ``check_match`` 与 ``matched_keyword`` 共用本函数，保证「是否命中」与
+    「命中了哪个关键词」永远是同一个结论。
+    """
     for rule in rules:
         if not rule:
             continue
         if rule.get("type") == "and":
             keywords = rule.get("keywords") or []
             if keywords and all(match_single_item(kw, text) for kw in keywords):
-                return True
+                return rule
         elif match_single_item(rule, text):
-            return True
-    return False
+            return rule
+    return None
+
+
+def describe_rule(rule: Rule | None) -> str:
+    """把规则项还原成可读文本：文本取原文、正则带 /*...*/、AND 组还原括号。"""
+    if not rule:
+        return ""
+    rule_type = rule.get("type")
+    if rule_type == "text":
+        return str(rule.get("value") or "")
+    if rule_type == "regex":
+        return f"/*{rule.get('value') or ''}*/"
+    if rule_type == "and":
+        inner = ", ".join(describe_rule(kw) for kw in rule.get("keywords") or [])
+        return f"({inner})"
+    return ""
+
+
+def matched_keyword(text: str, rules: list[Rule | None]) -> str:
+    """返回首个命中条件的可读关键词；未命中返回空串。
+
+    与 ``check_match`` 共用 ``_matched_rule``：任意一项命中即通过，AND 组
+    要求组内全部命中（空组不算命中），命中描述与判定结果同源。
+    """
+    rule = _matched_rule(text, rules)
+    if rule is None:
+        return ""
+    # 手写规则项理论上可能没有可读描述；命中时仍返回非空串，避免与 check_match 分歧。
+    return describe_rule(rule) or repr(rule)
+
+
+def check_match(text: str, rules: list[Rule | None]) -> bool:
+    """任意一项命中即通过；AND 组要求组内全部命中（空组不算命中）。"""
+    return _matched_rule(text, rules) is not None

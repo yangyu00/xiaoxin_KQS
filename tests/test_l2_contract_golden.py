@@ -46,12 +46,8 @@ PROMPT_GOLDEN = {
     "ans_system|False|True": "9182b4aff2002c59",
     "ans_system|True|False": "53d106b9a6803bcd",
     "ans_system|True|True": "142991b726b4a0ee",
-    "system|DEV|''": "56fc81c6c00eba1c",
-    r"system|DEV|'SOP-原文\n第二行'": "1f7f1825585a6872",
-    "system|PROD|''": "56fc81c6c00eba1c",
-    r"system|PROD|'SOP-原文\n第二行'": "1f7f1825585a6872",
-    "system|TEST|''": "2a1f890d4dd082c6",
-    r"system|TEST|'SOP-原文\n第二行'": "091e82d63647991b",
+    "system|''": "56fc81c6c00eba1c",
+    r"system|'SOP-原文\n第二行'": "1f7f1825585a6872",
     "user|''": "cf74f458b7ee29f9",
     "user|'附件报错正文'": "c6c9877aac88eaf2",
     "user|None": "cf74f458b7ee29f9",
@@ -105,9 +101,8 @@ def _sha(text: str) -> str:
 
 def _prompt_snapshot() -> dict:
     out = {}
-    for mode in ("TEST", "PROD", "DEV"):
-        for sop in ("", "SOP-原文\n第二行"):
-            out[f"system|{mode}|{sop!r}"] = _sha(build_system_prompt(sop, mode))
+    for sop in ("", "SOP-原文\n第二行"):
+        out[f"system|{sop!r}"] = _sha(build_system_prompt(sop))
     for info in (None, "", "附件报错正文"):
         out[f"user|{info!r}"] = _sha(build_user_prompt(
             current_date="2026-12-21",
@@ -162,7 +157,7 @@ def test_state_and_env_key_sets_are_frozen():
         for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines()
         if line and not line.startswith("#") and "=" in line
     }
-    assert len(keys) == 72
+    assert len(keys) == 71
     assert "SELF_HOST" in keys
 
 
@@ -254,7 +249,7 @@ def test_context_shares_one_policy_object_between_links():
         "ANS_LLM_BASE_URL": "http://localhost:1/v1",
         "ANS_LLM_API_KEY": "x", "ANS_LLM_MODEL_NAME": "m",
         "MINIO_ACCESS_KEY": "x", "MINIO_SECRET_KEY": "x",
-        "GBASE_USER": "x", "GBASE_PASSWORD": "x", "RUN_MODE": "PROD",
+        "GBASE_USER": "x", "GBASE_PASSWORD": "x",
     }
     ctx = AppContext(Settings(env))
     # ANS 与 EXEC 是同一模型端点的两条调用链路：端点身份、调用策略、

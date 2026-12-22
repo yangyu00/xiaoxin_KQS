@@ -44,8 +44,18 @@ async def stuff_matched_qa(state: GraphState, ctx: AppContext) -> StatePatch:
 
 
 async def is_spec_answer(state: GraphState, ctx: AppContext) -> StatePatch:
-    special = await ctx.rule_match.is_spec_answer(user_query=state["original_question"])
-    return {"final_answer": OUT_OF_SCOPE if special else "", "error": ""}
+    keyword = await ctx.rule_match.spec_answer_keyword(
+        user_query=state["original_question"]
+    )
+    if keyword:
+        # 过程日志：写明命中了哪个停止匹配关键词，以及为何直接跳到答案生成。
+        # 与 candidate_select / get_similar_qa 的过程日志同一形状，判断依据不入 GraphState。
+        emit_processing(
+            get_stream_writer(), "logs", N.IS_SPEC_ANSWER,
+            f"因命中停止匹配关键词: {keyword}，跳过后续检索直接进入答案生成",
+            rid=request_id(),
+        )
+    return {"final_answer": OUT_OF_SCOPE if keyword else "", "error": ""}
 
 
 async def attachment_data_extract(state: GraphState, ctx: AppContext) -> StatePatch:

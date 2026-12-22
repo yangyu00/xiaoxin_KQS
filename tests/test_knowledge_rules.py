@@ -4,7 +4,9 @@ import unittest
 from app.domain.rule_conditions import (
     check_match,
     clean_and_transform_text,
+    describe_rule,
     match_single_item,
+    matched_keyword,
     parse_condition,
 )
 
@@ -55,6 +57,59 @@ class TestMatch(unittest.TestCase):
         self.assertFalse(check_match("查询余额", parse_condition("欠费、停机")))
         self.assertTrue(check_match("欠费停机", parse_condition("(欠费,停机)")))
         self.assertFalse(check_match("欠费", parse_condition("(欠费,停机)")))
+
+
+class TestMatchedKeyword(unittest.TestCase):
+    def test_describe_rule(self):
+        self.assertEqual(describe_rule({"type": "text", "value": "欠费"}), "欠费")
+        self.assertEqual(describe_rule({"type": "regex", "value": r"\d{8}"}), r"/*\d{8}*/")
+        self.assertEqual(
+            describe_rule({"type": "and", "keywords": [
+                {"type": "text", "value": "欠费"},
+                {"type": "regex", "value": r"\d{8}"},
+            ]}),
+            r"(欠费, /*\d{8}*/)",
+        )
+        self.assertEqual(describe_rule(None), "")
+
+    def test_or_returns_first_matched_item(self):
+        rules = parse_condition("欠费,停机、复机")
+        self.assertEqual(matched_keyword("用户问：停机吗", rules), "停机")
+        self.assertEqual(matched_keyword("用户问：无关问题", rules), "")
+
+    def test_regex_and_and_group(self):
+        self.assertEqual(
+            matched_keyword("号码15000000000", parse_condition("/*1[3-9]\\d{9}*/")),
+            r"/*1[3-9]\d{9}*/",
+        )
+        rules = parse_condition("(欠费,停机)")
+        self.assertEqual(matched_keyword("欠费停机", rules), "(欠费, 停机)")
+        self.assertEqual(matched_keyword("欠费", rules), "")
+
+    def test_invalid_regex_and_empty_rules_do_not_match(self):
+        self.assertEqual(matched_keyword("任意文本", parse_condition("/*[*/")), "")
+        self.assertEqual(matched_keyword("任意文本", parse_condition("")), "")
+        self.assertEqual(matched_keyword("任意文本", [{"type": "and", "keywords": []}]), "")
+
+    def test_keyword_conclusion_is_identical_to_check_match(self):
+        samples = (
+            ("欠费,停机、复机", "用户问：停机吗"),
+            ("(欠费,停机)", "欠费停机"),
+            (r"/*1[3-9]\d{9}*/", "号码15000000000"),
+            ("欠费、停机", "无关问题"),
+            ("(欠费,停机)", "欠费"),
+            ("/*[*/", "任意文本"),
+        )
+        for condition, text in samples:
+            rules = parse_condition(condition)
+            with self.subTest(condition=condition, text=text):
+                self.assertEqual(bool(matched_keyword(text, rules)), check_match(text, rules))
+
+    def test_empty_text_value_still_reports_a_keyword(self):
+        # 手写规则项可能没有可读描述；命中时仍须返回非空串，与 check_match 同源。
+        rules = [{"type": "text", "value": ""}]
+        self.assertTrue(check_match("任意文本", rules))
+        self.assertTrue(matched_keyword("任意文本", rules))
 
 
 if __name__ == "__main__":

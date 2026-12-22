@@ -117,7 +117,7 @@ def test_real_context_exposes_same_ready_governance_shape():
         "INT_LLM_MODEL_NAME": "m", "ANS_LLM_BASE_URL": "http://localhost:1/v1",
         "ANS_LLM_API_KEY": "x", "ANS_LLM_MODEL_NAME": "m",
         "MINIO_ACCESS_KEY": "x", "MINIO_SECRET_KEY": "x",
-        "GBASE_USER": "x", "GBASE_PASSWORD": "x", "RUN_MODE": "PROD",
+        "GBASE_USER": "x", "GBASE_PASSWORD": "x",
     }))
     assert sorted(ctx.governance.stats()) == ["precharged", "prompts", "started"]
     assert ctx.governance.stats() == {"precharged": 0, "started": 0, "prompts": 0}
