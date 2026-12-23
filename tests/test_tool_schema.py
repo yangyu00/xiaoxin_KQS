@@ -14,6 +14,7 @@ CASES = [
     ("get_nengkai_info.py", "NengkaiQueryArgs", "get_nengkai_info"),
     ("get_zhice_info.py", "ZhiceQueryArgs", "get_zhice_info"),
     ("invoke_agent.py", "InvokeAgentArgs", "invoke_agent"),
+    ("report_decision_basis.py", "ReportDecisionBasisArgs", "report_decision_basis"),
 ]
 
 

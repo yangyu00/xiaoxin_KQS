@@ -46,8 +46,10 @@ PROMPT_GOLDEN = {
     "ans_system|False|True": "9182b4aff2002c59",
     "ans_system|True|False": "53d106b9a6803bcd",
     "ans_system|True|True": "142991b726b4a0ee",
-    "system|''": "56fc81c6c00eba1c",
-    r"system|'SOP-原文\n第二行'": "1f7f1825585a6872",
+    # system 两项随「新增 report_decision_basis 定义 + 依据锚定强制规则」更新；
+    # user / ans_system 五项未变。
+    "system|''": "ca2d4a2da6e77ecb",
+    r"system|'SOP-原文\n第二行'": "9b1bc9392b655a60",
     "user|''": "cf74f458b7ee29f9",
     "user|'附件报错正文'": "c6c9877aac88eaf2",
     "user|None": "cf74f458b7ee29f9",
