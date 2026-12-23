@@ -9,7 +9,6 @@
   - 端点全部在 `app/core/settings.py` 中定义，业务代码不内嵌地址。
 - 输出：统一的 QA 字典 `{index, access_key, question, answer, metadata}`，即 `GraphState.retrieved_qa`。
 - 不含甲方业务接口取数（zc / nk / GBase），那部分见 [`../party_interfaces/README.md`](../party_interfaces/README.md)。
-- 对外的 `getSimilarQA` 事件（`app/services/get_similar_qa.py`）只是把候选组装成 `SearchResultItem`，**不回传 metadata**（`metadata={}`）。
 
 ## 文件清单
 

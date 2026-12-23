@@ -123,7 +123,7 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 
 `logs` 另有两类形状：`emit_processing(writer, "logs", ...)`（`candidate_select` / `get_similar_qa` 的过程日志，以及 `is_spec_answer` 命中停止匹配关键词时的回传日志）发 `type / current_node / node_state / output / request_id`；`logs_content_event`（`app/agents/event_adapter.py` 把 agent 分支 `tool_monitor` / `redirection` 转成 logs 事件）发 `type / current_node / content / request_id`。
 
-`get_similar_qa` 事件由 `app/core/stream_events.py` 的 `get_similar_qa_event` 构造，形状为 `type / search_results`；`/getSimilarQA` 从 custom stream 取该事件的 `search_results` 作为 `results`（`app/api/routes.py` 的 `_collect`）。
+`/getSimilarQA` 从 custom stream 取 `get_similar_qa` 事件的 `search_results` 作为 `results`（`app/api/routes.py` 的 `_collect`）。
 
 `/getSimilarQA` 请求体 `SearchRequest`（`query` 必填、`region_num` 可选），响应 `SearchResponseData`：`query / results / total / search_time_ms`。`/ready` 返回 `checks`、`startup.degraded`、`llm_rate_limit`、`agent_governance`、`llm_governance`、`llm_cache` 几类 stats；`llm_governance` 按端点标签给出各唯一治理状态机的 stats 与 `stale`（超期未成对票据数，只观测不自动结算）。编排系统应把它配成 readinessProbe，否则上游不可达的实例仍会接流量，见 `deploy/README.md` 与 `deploy/compose.example.yaml`。
 
@@ -157,6 +157,7 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 | 键组 | 默认值 |
 | --- | --- |
 | 服务运行 | `API_HOST`(0.0.0.0)、`API_PORT`(23333)、`WARMUP_ON_STARTUP`(true) |
+| 意图 / 答案 LLM 温度 | `INT_LLM_TEMPERATURE`(0.1)、`ANS_LLM_TEMPERATURE`(0.1)；缺失时使用代码内默认值，不阻断启动 |
 | 传输层 | `LLM_TIMEOUT`(60)、`LLM_STREAM_READ_TIMEOUT`(60)、`LLM_MAX_RETRIES`(2)、`LLM_RETRY_BACKOFF_BASE`(0.5)、`LLM_RETRY_BACKOFF_MAX`(8)、`LLM_RETRY_JITTER`(0.25)、`LLM_MAX_TOKENS`(0 = 不下发) |
 | 全局配额 | `LLM_RPM`(0 = 不限)、`LLM_TPM`(0 = 不限)、`LLM_RATE_LIMIT_MAX_WAIT`(60 秒)；进程级双令牌桶，主 / 备端点共用，按真实 usage 结算 |
 | 响应缓存 | `LLM_CACHE_ENABLED`(true)、`LLM_CACHE_TTL`(300 秒)、`LLM_CACHE_MAX_ENTRIES`(512)；并发相同 prompt 由 singleflight 合并，流式不缓存 |
@@ -220,7 +221,7 @@ python scripts/check_lock.py # 离线校验声明与锁一致
 
 ```bash
 python scripts/check_lock.py   # 锁文件一致性
-python -m pytest -q            # 33 个纯逻辑单测文件，不连外部服务（需先安装项目依赖）
+python -m pytest -q            # 34 个纯逻辑单测文件，不连外部服务（需先安装项目依赖）
 ```
 
 `./run.sh build` 的构建前置跑第一步。
