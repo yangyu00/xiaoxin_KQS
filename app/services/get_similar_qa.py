@@ -1,0 +1,59 @@
+
+from langgraph.config import get_stream_writer
+
+from app.core.stream_events import get_similar_qa_event
+from app.data_acquisition.vector_retrieval.models import SearchResultItem
+
+
+class GetSimilarQAService:
+    async def get_similar_qa(
+            self, retrieved_qa: list[dict], candidate_qa: list[dict],
+    ) -> list[str]:
+        """组装相似 QA 事件，并返回组装过程中被跳过候选的原因。
+
+        返回值交给调用方（workflow/handlers.py）统一输出过程日志；
+        事件本身由本服务写入 custom stream。
+        """
+        writer = get_stream_writer()
+        skip_reasons: list[str] = []
+
+
+        retrieved_qa_map = {item['index']: item for item in retrieved_qa}
+
+        search_results = []
+
+
+        for candidate in candidate_qa:
+            candidate_index = candidate['candidate_index']
+
+
+            retrieved_item = retrieved_qa_map.get(candidate_index)
+            if retrieved_item:
+                item_id = retrieved_item['access_key']
+            else:
+                # 保留跳过行为，把原因交出去，
+                # 便于解释 /getSimilarQA 的 total 为何少于候选数。
+                skip_reasons.append(
+                    f"相似QA组装：因 candidate_index={candidate_index} "
+                    f"在 retrieved_qa 中未找到对应项，跳过该候选"
+                )
+                continue
+
+
+            # text 和 content 始终来自 candidate_qa
+            search_result_item = SearchResultItem(
+                id=item_id,
+                file_id="",
+                file_path="",
+                text=candidate['question'],
+                content=candidate['answer'],
+                metadata={},  # metadata 设置为空字典
+                similarity_score=0.0,
+                distance=0.0,
+                source=""
+            )
+            search_results.append(search_result_item)
+
+
+        writer(get_similar_qa_event(search_results))
+        return skip_reasons

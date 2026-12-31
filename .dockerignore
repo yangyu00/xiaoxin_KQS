@@ -1,0 +1,7 @@
+# 构建上下文白名单：镜像只负责装依赖，唯一需要的文件是 requirements.lock.txt。
+# Dockerfile 由 docker 客户端特殊处理（总会发给 daemon），这里显式列出只为口径可读。
+# 源码 / .env / 凭据 / 日志 / 测试 / 锁以外文档一律不发给 daemon，
+# 因为镜像内 /app 是空挂载点，实际运行内容全部由 -v <项目根>:/app 提供。
+*
+!Dockerfile
+!requirements.lock.txt
